@@ -3,8 +3,8 @@ import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
-import { ScrollArea } from "@note/ui/scroll-area";
 import { Textarea } from "@note/ui/textarea";
+import DialogForm from "./DialogForm.vue";
 import PeoplePicker from "./PeoplePicker.vue";
 import type { ContainerContext } from "@note/plugin-api";
 import { ref, watch } from "vue";
@@ -108,58 +108,44 @@ async function create(): Promise<void> {
                 <DialogDescription>Hangs off {{ roomTitle }}, and is as private as it is.</DialogDescription>
             </DialogHeader>
 
-            <form class="flex min-h-0 flex-col" @submit.prevent="create">
-                <!-- The dialog is only *max*-height, so the viewport's `100%` has nothing definite to resolve
-                     against and the form drew at full length over the footer in a short window. The bound
-                     is on the viewport, in `vh`: the dialog's 80vh less its header, footer and gaps. -->
-                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[calc(80vh-12rem)]">
-                    <!--
-                        `pl-[3px]` is the focus ring, not a margin. Every ring in `@note/ui` is 3px and
-                        **outset**, so a field whose left edge is the scroller's left edge loses that
-                        side of it — and a ring round on three sides and flat on the fourth reads as
-                        the *input* being cut off, which is how this was reported. `pr-1` was already
-                        doing the same job on the other side, for the scrollbar.
-                    -->
-                    <div class="flex flex-col gap-4 pr-1 pl-[3px]">
-                        <!-- Which message it came from, when it came from one. Said here because it is
-                             the one fact this dialog carries that the person cannot see behind it. -->
-                        <p
-                            v-if="fromPreview"
-                            class="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[0.8125rem] text-muted-foreground"
-                        >
-                            Started from “{{ fromPreview }}”
-                        </p>
+            <DialogForm @submit="create">
+                <!-- Which message it came from, when it came from one. Said here because it is
+                     the one fact this dialog carries that the person cannot see behind it. -->
+                <p
+                    v-if="fromPreview"
+                    class="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[0.8125rem] text-muted-foreground"
+                >
+                    Started from “{{ fromPreview }}”
+                </p>
 
-                        <div class="flex flex-col gap-1.5">
-                            <Label for="chat-discussion-name">Name</Label>
-                            <Input
-                                id="chat-discussion-name"
-                                v-model="name"
-                                autocomplete="off"
-                                placeholder="What it is about"
-                                data-testid="chat-new-discussion-name"
-                            />
-                        </div>
+                <div class="flex flex-col gap-1.5">
+                    <Label for="chat-discussion-name">Name</Label>
+                    <Input
+                        id="chat-discussion-name"
+                        v-model="name"
+                        autocomplete="off"
+                        placeholder="What it is about"
+                        data-testid="chat-new-discussion-name"
+                    />
+                </div>
 
-                        <div class="flex flex-col gap-1.5">
-                            <Label for="chat-discussion-message">First message</Label>
-                            <Textarea
-                                id="chat-discussion-message"
-                                v-model="message"
-                                class="min-h-20 text-[0.8125rem]"
-                                placeholder="Optional. Posted as the first thing said in it."
-                            />
-                        </div>
+                <div class="flex flex-col gap-1.5">
+                    <Label for="chat-discussion-message">First message</Label>
+                    <Textarea
+                        id="chat-discussion-message"
+                        v-model="message"
+                        class="min-h-20 text-[0.8125rem]"
+                        placeholder="Optional. Posted as the first thing said in it."
+                    />
+                </div>
 
-                        <div class="flex flex-col gap-1.5">
-                            <Label>People</Label>
-                            <PeoplePicker v-model="members" :ctx="ctx" :server-id="serverId" />
-                        </div>
+                <div class="flex flex-col gap-1.5">
+                    <Label>People</Label>
+                    <PeoplePicker v-model="members" :ctx="ctx" :server-id="serverId" />
+                </div>
 
-                        <p v-if="failure" class="text-[0.8125rem] text-destructive">{{ failure }}</p>
-                    </div>
-                </ScrollArea>
-            </form>
+                <p v-if="failure" class="text-[0.8125rem] text-destructive">{{ failure }}</p>
+            </DialogForm>
 
             <DialogFooter>
                 <Button type="button" variant="ghost" :disabled="busy" @click="emit('update:open', false)">

@@ -48,6 +48,7 @@ export interface DraggableBlock {
     path?: number[];
 }
 
+/** What the host adds to a block drag: the half of it that names containers. */
 export interface BlockDragOptions {
     /**
      * Called at `dragstart`, before anything else. The host fills `dataTransfer` here — it is the only
@@ -190,260 +191,304 @@ export function blockDragTarget(state: EditorState): number | null {
     return state.field(dragField, false)?.drag?.insertBefore ?? null;
 }
 
+/**
+ * Where the drag started, as a block of this document — or nothing, if it is not ours.
+ *
+ * Read from **`composedPath()`** rather than from `event.target`, and that is the whole of
+ * what makes an embedded container able to have drags of its own. `target` is retargeted
+ * at every shadow boundary it crosses, so a word dragged inside a table cell arrives here
+ * as the card the table is mounted in — indistinguishable from the card being dragged by
+ * its caption. The page took it as exactly that: measured on 2026-08-26, dragging text
+ * from one cell to another filled `dataTransfer` with the *table's* id, and every drop of
+ * it was read as an attempt to embed the table inside itself. The path is not retargeted
+ * (every root here is `mode: "open"`), so the element the person actually took hold of is
+ * `path[0]`, several shadow roots down and named.
+ *
+ * The first `.cm-editor` on the way out is whose drag it is. That is the same rule the
+ * caption in `EmbeddedContainer.vue` already states — the strip is chrome, and everything
+ * below it belongs to the container inside — said in a way that also settles a card
+ * nested in a cell, whose caption belongs to the *cell's* editor and not to this one.
+ *
+ * Then it has to be a **grip**: this page's own (`.cm-note-block-handle`) or an embed's
+ * caption (`data-note-embed-grip`). Without that test the table's own chrome — a row grip,
+ * the header checkbox, a stray text selection in a label — would start a drag of the whole
+ * table, because those are inside no editor at all.
+ */
+function blockFrom(view: EditorView, event: DragEvent): DraggableBlock | undefined {
+    const path = event.composedPath().filter((node): node is Element => node instanceof Element);
+    const editor = path.findIndex((element) => element.classList.contains("cm-editor"));
+    if (editor < 0 || path[editor] !== view.dom) {
+        return undefined;
+    }
+    const inside = path.slice(0, editor);
+    const grip =
+        inside.find((element) => element.matches(".cm-note-block-handle, [data-note-embed-grip]")) ??
+        // **A picture is its own grip.** Drawn without chrome (ADR 0011) it has no caption
+        // to take hold of, so the gesture a person makes is to drag the picture — which is
+        // a gesture the browser already knows, and answers by putting the image in the
+        // drag as a file. Taken as a block here instead, it moves rather than arriving
+        // back on the page as a second copy of itself.
+        inside.find((element) => element.matches('.cm-note-embed-block [data-note-embed-chrome="none"]'));
+    if (!grip) {
+        return undefined;
+    }
+
+    /**
+     * An embed is found by the **container it names**, not by where it sits. Its line is
+     * replaced by a `block: true` decoration, and everything the replacement draws — the
+     * grip included — is DOM that CodeMirror does not map back to a position: `posAtDOM`
+     * answers with something that is not this line, `blockAtLine` then matches no block,
+     * and `dragstart` returned without filling `dataTransfer` at all. So an embedded table
+     * could not be dragged anywhere, while every heading above it could.
+     *
+     * An id is the better question anyway. It is what the drag is *for* — the payload
+     * names a container — and it does not go stale when the widget is rebuilt under the
+     * pointer.
+     */
+    const wrapper = inside.find((element) => element.classList.contains("cm-note-embed-block"));
+    const host = wrapper?.querySelector<HTMLElement>("[data-note-embed]");
+    if (host) {
+        return embedBlockAt(view, host);
+    }
+
+    // A grip on an ordinary line is resolved by position, because a heading and a fenced
+    // block are ranges of text and have no id of their own until the host resolves one.
+    return blockAtLine(view.state, view.posAtDOM(grip));
+}
+
+/** The embed block whose mount point is `host`, by the container it names. */
+function embedBlockAt(view: EditorView, host: HTMLElement): DraggableBlock | undefined {
+    const containerId = host.getAttribute("data-note-embed");
+    const embeds = draggableBlocks(view.state).filter((block) => block.kind === "embed");
+    const wanted = embeds.filter((block) => block.containerId === containerId);
+    if (wanted.length < 2) {
+        return wanted[0];
+    }
+    // The same container embedded twice: the two are different blocks in different
+    // places, so the one under the pointer is decided by which mount point this is.
+    // Both lists are the document's block embeds in source order.
+    const mounted = [...view.contentDOM.querySelectorAll(".cm-note-embed-block [data-note-embed]")];
+    const nth = mounted.filter((element) => element.getAttribute("data-note-embed") === containerId).indexOf(host);
+    return wanted[nth] ?? wanted[0];
+}
+
+/** The line the block would land above, or null when the pointer is nowhere useful. */
+function targetFor(view: EditorView, event: DragEvent): number | null {
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (pos == null) {
+        return null;
+    }
+    const line = view.state.doc.lineAt(pos);
+    const block = view.lineBlockAt(line.from);
+    const middle = view.documentTop + (block.top + block.bottom) / 2;
+    return event.clientY < middle ? line.number : line.number + 1;
+}
+
+/**
+ * Whether the pointer is over a container **mounted inside this document**.
+ *
+ * This is the one place a block drag has to stop being sure of itself. Everywhere else in
+ * the page the only thing a drop can mean is "reorder", so claiming it in the capture
+ * phase is right and is what keeps CodeMirror's own `drop` from pasting the drag's
+ * `text/plain` in as well. An embedded container is different: since ADR 0072 a table cell
+ * is a document, and it can take a container exactly as this page can — so a drop aimed at
+ * one has a second, better meaning, and the page must not answer for it.
+ *
+ * Which it did. Measured on 2026-08-26: a card dragged from a page into a cell of a table
+ * on that same page did **nothing at all** — the capture handler took the drop before it
+ * had left the page's own scroller, and reordered the card to where it already was. The
+ * cell never saw the drag; neither did the shell, so there was not even a tab to explain
+ * where it went.
+ *
+ * `.cm-note-embed-block` and not `[data-note-embed]`: a plugin's view lives in a shadow
+ * root, so `event.target` for anything inside it is retargeted on the way out and arrives
+ * as the mount point's ancestor rather than the mount point.
+ */
+function overEmbed(event: DragEvent): boolean {
+    return event.target instanceof Element && event.target.closest(".cm-note-embed-block") !== null;
+}
+
+/** One view's drag in progress, and the three things that can happen to it. */
+interface BlockDragSession {
+    /** The drag this view's state holds, if any. */
+    drag(): DragState | null;
+    /** Guards the deferred `dragstart` dispatch against a drag that is already over. */
+    ended: boolean;
+    /** Ends the drag and puts its rule and decorations away. */
+    clear(): void;
+    /** Takes the drag for this page: the insertion line, and the drop that follows it. */
+    claim(event: DragEvent): void;
+    /** Puts the indicator away without claiming anything: somebody inside is taking this. */
+    standBack(): void;
+    /** Performs the reorder. Only ever reached for a drop this page is answering for. */
+    take(event: DragEvent): void;
+}
+
+/** Builds the session for one view. */
+function createSession(view: EditorView): BlockDragSession {
+    const drag = (): DragState | null => view.state.field(dragField, false)?.drag ?? null;
+    /**
+     * This half's claim on the one rule the page shows (`block-drop.ts`), told apart from the
+     * container drop's claim in the same editor: both draw through `block-rule.ts`, and a
+     * registration keyed by the view had each of them cancelling the other's.
+     */
+    const promise = {};
+
+    const session: BlockDragSession = { drag, ended: true, clear, claim, standBack, take };
+
+    function clear(): void {
+        session.ended = true;
+        ruleGone(promise);
+        if (drag()) {
+            view.dispatch({ effects: setDrag.of(null) });
+        }
+    }
+
+    function claim(event: DragEvent): void {
+        const active = drag();
+        if (!active) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = "move";
+        }
+        const insertBefore = targetFor(view, event);
+        // Registered whether or not it changed, because the register is about *this*
+        // `dragover` — a rule nobody re-claims is a rule the pointer has left behind
+        // (`block-drop.ts`).
+        if (insertBefore === null) {
+            ruleGone(promise);
+        } else {
+            theOnlyRule(promise, standBack);
+        }
+        if (insertBefore !== active.insertBefore) {
+            view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
+        }
+    }
+
+    function standBack(): void {
+        ruleGone(promise);
+        const active = drag();
+        if (active && active.insertBefore !== null) {
+            view.dispatch({ effects: setDrag.of({ ...active, insertBefore: null }) });
+        }
+    }
+
+    function take(event: DragEvent): void {
+        const active = drag();
+        if (!active) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const insertBefore = targetFor(view, event) ?? active.insertBefore;
+        clear();
+        if (insertBefore != null) {
+            moveLines(view, active.first, active.last, insertBefore, "move.block");
+        }
+    }
+
+    return session;
+}
+
+/** The six DOM listeners a view's block drag is made of, keyed by event and phase. */
+interface BlockDragListeners {
+    onDragStart(event: DragEvent): void;
+    onDragOver(event: DragEvent): void;
+    onDragOverLate(event: DragEvent): void;
+    onDrop(event: DragEvent): void;
+    onDropLate(event: DragEvent): void;
+    onDragEnd(): void;
+}
+
+/** The listeners over one session: when to start, claim, stand back, take or clear. */
+function listenersFor(view: EditorView, session: BlockDragSession, options: BlockDragOptions): BlockDragListeners {
+    const { drag, claim, standBack, take, clear } = session;
+    return {
+        onDragStart(event: DragEvent): void {
+            const block = blockFrom(view, event);
+            if (!block) {
+                return;
+            }
+            options.begin?.(event, block);
+
+            const first = view.state.doc.lineAt(block.from).number;
+            // `to` is the start of the next block, so the last line of *this* one is the line
+            // before it — unless the block runs to the end of the document.
+            const end = Math.max(block.from, block.to - 1);
+            const last = view.state.doc.lineAt(end).number;
+            session.ended = false;
+            // Deferred by a tick, as in `task-drag`: decorating the source lines re-renders them,
+            // and the element being re-rendered is the grip the pointer is holding. Replace it
+            // inside the `dragstart` handler and the browser abandons the drag it was starting.
+            setTimeout(() => {
+                if (!session.ended) {
+                    view.dispatch({ effects: setDrag.of({ first, last, insertBefore: null }) });
+                }
+            }, 0);
+        },
+        onDragOver(event: DragEvent): void {
+            if (drag() && !overEmbed(event)) {
+                claim(event);
+            }
+        },
+        /**
+         * The second half of the same decision, one phase later.
+         *
+         * Over an embed the capture handler let the event through, so by the time it comes back up
+         * every target inside has had its say — and `defaultPrevented` is how the rest of the
+         * product asks whether one of them took it (`EditorPane.onDragOverBubble`, the `<td>`
+         * handlers in the table plugin). If nothing did, this is still a drop on the page and the
+         * reorder is still the right answer: an image, a picture card, anything that does not
+         * accept containers is simply a block that can be dragged past.
+         */
+        onDragOverLate(event: DragEvent): void {
+            if (!drag() || !overEmbed(event)) {
+                return;
+            }
+            if (event.defaultPrevented) {
+                standBack();
+                return;
+            }
+            claim(event);
+        },
+        onDrop(event: DragEvent): void {
+            if (drag() && !overEmbed(event)) {
+                take(event);
+            }
+        },
+        onDropLate(event: DragEvent): void {
+            if (!drag() || !overEmbed(event)) {
+                return;
+            }
+            if (event.defaultPrevented) {
+                // The embed took it — a cell of a table, most likely, which has just embedded what
+                // was dropped. Nothing to move here, and the grip's decoration goes.
+                clear();
+                return;
+            }
+            take(event);
+        },
+        onDragEnd: (): void => clear()
+    };
+}
+
+/**
+ * Grips on every block, the in-page reorder, and `options.begin` for everything a drag means
+ * outside this document. See the module comment.
+ */
 export function blockDrag(options: BlockDragOptions = {}): Extension {
     return [
         dragField,
         ViewPlugin.define((view) => {
-            const drag = (): DragState | null => view.state.field(dragField, false)?.drag ?? null;
-            /** Guards the deferred `dragstart` dispatch against a drag that is already over. */
-            let ended = true;
-            /**
-             * This half's claim on the one rule the page shows (`block-drop.ts`), told apart from the
-             * container drop's claim in the same editor: both draw through `block-rule.ts`, and a
-             * registration keyed by the view had each of them cancelling the other's.
-             */
-            const promise = {};
-
-            const clear = (): void => {
-                ended = true;
-                ruleGone(promise);
-                if (drag()) {
-                    view.dispatch({ effects: setDrag.of(null) });
-                }
-            };
-
-            /**
-             * Where the drag started, as a block of this document — or nothing, if it is not ours.
-             *
-             * Read from **`composedPath()`** rather than from `event.target`, and that is the whole of
-             * what makes an embedded container able to have drags of its own. `target` is retargeted
-             * at every shadow boundary it crosses, so a word dragged inside a table cell arrives here
-             * as the card the table is mounted in — indistinguishable from the card being dragged by
-             * its caption. The page took it as exactly that: measured on 2026-08-26, dragging text
-             * from one cell to another filled `dataTransfer` with the *table's* id, and every drop of
-             * it was read as an attempt to embed the table inside itself. The path is not retargeted
-             * (every root here is `mode: "open"`), so the element the person actually took hold of is
-             * `path[0]`, several shadow roots down and named.
-             *
-             * The first `.cm-editor` on the way out is whose drag it is. That is the same rule the
-             * caption in `EmbeddedContainer.vue` already states — the strip is chrome, and everything
-             * below it belongs to the container inside — said in a way that also settles a card
-             * nested in a cell, whose caption belongs to the *cell's* editor and not to this one.
-             *
-             * Then it has to be a **grip**: this page's own (`.cm-note-block-handle`) or an embed's
-             * caption (`data-note-embed-grip`). Without that test the table's own chrome — a row grip,
-             * the header checkbox, a stray text selection in a label — would start a drag of the whole
-             * table, because those are inside no editor at all.
-             */
-            const blockFrom = (event: DragEvent): DraggableBlock | undefined => {
-                const path = event.composedPath().filter((node): node is Element => node instanceof Element);
-                const editor = path.findIndex((element) => element.classList.contains("cm-editor"));
-                if (editor < 0 || path[editor] !== view.dom) {
-                    return undefined;
-                }
-                const inside = path.slice(0, editor);
-                const grip =
-                    inside.find((element) => element.matches(".cm-note-block-handle, [data-note-embed-grip]")) ??
-                    // **A picture is its own grip.** Drawn without chrome (ADR 0011) it has no caption
-                    // to take hold of, so the gesture a person makes is to drag the picture — which is
-                    // a gesture the browser already knows, and answers by putting the image in the
-                    // drag as a file. Taken as a block here instead, it moves rather than arriving
-                    // back on the page as a second copy of itself.
-                    inside.find((element) => element.matches('.cm-note-embed-block [data-note-embed-chrome="none"]'));
-                if (!grip) {
-                    return undefined;
-                }
-
-                /**
-                 * An embed is found by the **container it names**, not by where it sits. Its line is
-                 * replaced by a `block: true` decoration, and everything the replacement draws — the
-                 * grip included — is DOM that CodeMirror does not map back to a position: `posAtDOM`
-                 * answers with something that is not this line, `blockAtLine` then matches no block,
-                 * and `dragstart` returned without filling `dataTransfer` at all. So an embedded table
-                 * could not be dragged anywhere, while every heading above it could.
-                 *
-                 * An id is the better question anyway. It is what the drag is *for* — the payload
-                 * names a container — and it does not go stale when the widget is rebuilt under the
-                 * pointer.
-                 */
-                const wrapper = inside.find((element) => element.classList.contains("cm-note-embed-block"));
-                const host = wrapper?.querySelector<HTMLElement>("[data-note-embed]");
-                if (host) {
-                    const containerId = host.getAttribute("data-note-embed");
-                    const embeds = draggableBlocks(view.state).filter((block) => block.kind === "embed");
-                    const wanted = embeds.filter((block) => block.containerId === containerId);
-                    if (wanted.length < 2) {
-                        return wanted[0];
-                    }
-                    // The same container embedded twice: the two are different blocks in different
-                    // places, so the one under the pointer is decided by which mount point this is.
-                    // Both lists are the document's block embeds in source order.
-                    const mounted = [...view.contentDOM.querySelectorAll(".cm-note-embed-block [data-note-embed]")];
-                    const nth = mounted
-                        .filter((element) => element.getAttribute("data-note-embed") === containerId)
-                        .indexOf(host);
-                    return wanted[nth] ?? wanted[0];
-                }
-
-                // A grip on an ordinary line is resolved by position, because a heading and a fenced
-                // block are ranges of text and have no id of their own until the host resolves one.
-                return blockAtLine(view.state, view.posAtDOM(grip));
-            };
-
-            const onDragStart = (event: DragEvent): void => {
-                const block = blockFrom(event);
-                if (!block) {
-                    return;
-                }
-                options.begin?.(event, block);
-
-                const first = view.state.doc.lineAt(block.from).number;
-                // `to` is the start of the next block, so the last line of *this* one is the line
-                // before it — unless the block runs to the end of the document.
-                const end = Math.max(block.from, block.to - 1);
-                const last = view.state.doc.lineAt(end).number;
-                ended = false;
-                // Deferred by a tick, as in `task-drag`: decorating the source lines re-renders them,
-                // and the element being re-rendered is the grip the pointer is holding. Replace it
-                // inside the `dragstart` handler and the browser abandons the drag it was starting.
-                setTimeout(() => {
-                    if (!ended) {
-                        view.dispatch({ effects: setDrag.of({ first, last, insertBefore: null }) });
-                    }
-                }, 0);
-            };
-
-            /** The line the block would land above, or null when the pointer is nowhere useful. */
-            const targetFor = (event: DragEvent): number | null => {
-                const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-                if (pos == null) {
-                    return null;
-                }
-                const line = view.state.doc.lineAt(pos);
-                const block = view.lineBlockAt(line.from);
-                const middle = view.documentTop + (block.top + block.bottom) / 2;
-                return event.clientY < middle ? line.number : line.number + 1;
-            };
-
-            /**
-             * Whether the pointer is over a container **mounted inside this document**.
-             *
-             * This is the one place a block drag has to stop being sure of itself. Everywhere else in
-             * the page the only thing a drop can mean is "reorder", so claiming it in the capture
-             * phase is right and is what keeps CodeMirror's own `drop` from pasting the drag's
-             * `text/plain` in as well. An embedded container is different: since ADR 0072 a table cell
-             * is a document, and it can take a container exactly as this page can — so a drop aimed at
-             * one has a second, better meaning, and the page must not answer for it.
-             *
-             * Which it did. Measured on 2026-08-26: a card dragged from a page into a cell of a table
-             * on that same page did **nothing at all** — the capture handler took the drop before it
-             * had left the page's own scroller, and reordered the card to where it already was. The
-             * cell never saw the drag; neither did the shell, so there was not even a tab to explain
-             * where it went.
-             *
-             * `.cm-note-embed-block` and not `[data-note-embed]`: a plugin's view lives in a shadow
-             * root, so `event.target` for anything inside it is retargeted on the way out and arrives
-             * as the mount point's ancestor rather than the mount point.
-             */
-            const overEmbed = (event: DragEvent): boolean =>
-                event.target instanceof Element && event.target.closest(".cm-note-embed-block") !== null;
-
-            /** Takes the drag for this page: the insertion line, and the drop that follows it. */
-            const claim = (event: DragEvent): void => {
-                const active = drag();
-                if (!active) {
-                    return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                if (event.dataTransfer) {
-                    event.dataTransfer.dropEffect = "move";
-                }
-                const insertBefore = targetFor(event);
-                // Registered whether or not it changed, because the register is about *this*
-                // `dragover` — a rule nobody re-claims is a rule the pointer has left behind
-                // (`block-drop.ts`).
-                if (insertBefore === null) {
-                    ruleGone(promise);
-                } else {
-                    theOnlyRule(promise, standBack);
-                }
-                if (insertBefore !== active.insertBefore) {
-                    view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
-                }
-            };
-
-            /** Puts the indicator away without claiming anything: somebody inside is taking this. */
-            const standBack = (): void => {
-                ruleGone(promise);
-                const active = drag();
-                if (active && active.insertBefore !== null) {
-                    view.dispatch({ effects: setDrag.of({ ...active, insertBefore: null }) });
-                }
-            };
-
-            const onDragOver = (event: DragEvent): void => {
-                if (drag() && !overEmbed(event)) {
-                    claim(event);
-                }
-            };
-
-            /**
-             * The second half of the same decision, one phase later.
-             *
-             * Over an embed the capture handler let the event through, so by the time it comes back up
-             * every target inside has had its say — and `defaultPrevented` is how the rest of the
-             * product asks whether one of them took it (`EditorPane.onDragOverBubble`, the `<td>`
-             * handlers in the table plugin). If nothing did, this is still a drop on the page and the
-             * reorder is still the right answer: an image, a picture card, anything that does not
-             * accept containers is simply a block that can be dragged past.
-             */
-            const onDragOverLate = (event: DragEvent): void => {
-                if (!drag() || !overEmbed(event)) {
-                    return;
-                }
-                if (event.defaultPrevented) {
-                    standBack();
-                    return;
-                }
-                claim(event);
-            };
-
-            /** Performs the reorder. Only ever reached for a drop this page is answering for. */
-            const take = (event: DragEvent): void => {
-                const active = drag();
-                if (!active) {
-                    return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                const insertBefore = targetFor(event) ?? active.insertBefore;
-                clear();
-                if (insertBefore != null) {
-                    moveLines(view, active.first, active.last, insertBefore, "move.block");
-                }
-            };
-
-            const onDrop = (event: DragEvent): void => {
-                if (drag() && !overEmbed(event)) {
-                    take(event);
-                }
-            };
-
-            const onDropLate = (event: DragEvent): void => {
-                if (!drag() || !overEmbed(event)) {
-                    return;
-                }
-                if (event.defaultPrevented) {
-                    // The embed took it — a cell of a table, most likely, which has just embedded what
-                    // was dropped. Nothing to move here, and the grip's decoration goes.
-                    clear();
-                    return;
-                }
-                take(event);
-            };
-
-            const onDragEnd = (): void => clear();
+            const session = createSession(view);
+            const { onDragStart, onDragOver, onDrop, onDragOverLate, onDropLate, onDragEnd } = listenersFor(
+                view,
+                session,
+                options
+            );
 
             // Capture, for the two reasons `task-drag` documents: a widget whose `ignoreEvent` is true
             // never reaches a handler registered the normal way, and capturing runs before

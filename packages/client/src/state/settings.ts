@@ -24,6 +24,7 @@ export type SettingsSection = (typeof settingsSections)[number];
 export const settingsOpen: Ref<boolean> = ref(false);
 export const settingsSection: Ref<SettingsSection> = ref("general");
 
+/** Opens the settings dialog on a section — the one door every caller uses, whoever it is. */
 export function openSettings(section: SettingsSection = "general"): void {
     settingsSection.value = section;
     settingsOpen.value = true;

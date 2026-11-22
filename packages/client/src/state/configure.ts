@@ -41,6 +41,10 @@ export function requestConfiguration(request: ConfigureRequest): Promise<string 
     });
 }
 
+/**
+ * Settles the open configuration dialog with the container it created or updated, or `null` when it was
+ * cancelled, and closes it.
+ */
 export function answerConfiguration(containerId: string | null): void {
     const resolve = settle;
     settle = undefined;

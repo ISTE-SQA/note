@@ -82,14 +82,19 @@ export function isEmptyWorkspace(group: ViewGroup): boolean {
     return tree.tabCount(group.layout) === 0;
 }
 
+/** Every workspace this account has, open or not, in rail order. */
 export const viewGroups: ComputedRef<ViewGroup[]> = computed(() => [...groupsById.values()].sort(compareSiblings));
+/** The workspaces on the rail right now — the ones a window can switch between. */
 export const openGroups: ComputedRef<ViewGroup[]> = computed(() => viewGroups.value.filter((group) => group.open));
+/** The workspaces kept by "Save workspace" (ADR 0008), whether or not they are open. */
 export const savedGroups: ComputedRef<ViewGroup[]> = computed(() => viewGroups.value.filter((group) => group.pinned));
 
 export const activeGroupId = activeId;
+/** The workspace in front, or `undefined` while the rail's `+` (the start page) is selected. */
 export const activeGroup: ComputedRef<ViewGroup | undefined> = computed(() =>
     activeId.value ? groupsById.get(activeId.value) : undefined
 );
+/** The pane tree of the workspace in front — what every tab and pane mutation below edits. */
 export const activeLayout: ComputedRef<Layout | undefined> = computed(() => activeGroup.value?.layout);
 
 /** The pane an "open here" without a pane id lands in, and the one the tab strip draws as focused. */
@@ -116,6 +121,10 @@ export const activeTabId: ComputedRef<string | undefined> = computed(() => {
     return (layout ? tree.activePane(layout)?.activeTabId : undefined) ?? undefined;
 });
 
+/**
+ * The container in the focused pane's front tab. The orphaned comment above {@link activeTabId} ("The
+ * container the focused pane is showing…") is this one's, including when it is `undefined`.
+ */
 export const activeContainerId: ComputedRef<string | undefined> = computed(() => {
     const layout = activeLayout.value;
     const pane = layout ? tree.activePane(layout) : undefined;
@@ -315,6 +324,12 @@ async function ensureActive(): Promise<ViewGroup | undefined> {
     return activeGroup.value ?? (await createViewGroup());
 }
 
+/**
+ * Brings a workspace to the front and opens it if it was closed.
+ *
+ * The switch is local and immediate; the server is told afterwards and not awaited, and a second switch
+ * within the same second is not reported at all.
+ */
 export async function activateViewGroup(id: string): Promise<void> {
     const group = groupsById.get(id);
     if (!group) {
@@ -403,6 +418,7 @@ export async function closeOtherViewGroups(id: string): Promise<void> {
     await closeGroups(openGroups.value.filter((group) => group.id !== id));
 }
 
+/** Closes every open workspace, leaving the window on the rail's `+`. See {@link closeOtherViewGroups}. */
 export async function closeAllViewGroups(): Promise<void> {
     await closeGroups(openGroups.value);
 }
@@ -427,6 +443,10 @@ async function closeGroups(targets: readonly ViewGroup[]): Promise<void> {
     }
 }
 
+/**
+ * Removes a workspace for good, saved or not, and moves the window to the most recent other one if it
+ * was in front. A failed DELETE is reported, not thrown: the workspace is already gone from this window.
+ */
 export async function deleteViewGroup(id: string): Promise<void> {
     if (!groupsById.has(id)) {
         return;
@@ -865,6 +885,10 @@ export function openContainerIds(): string[] {
 /** Tab id → what the view in that tab says it is presenting inside itself (`ctx.ui.showing`). */
 const presentedInTabs = reactive(new Map<string, readonly string[]>());
 
+/**
+ * Records what the view in a tab says it is showing inside itself (`ctx.ui.showing`); an empty list
+ * forgets the tab. Feeds {@link onScreenContainerIds}.
+ */
 export function presentInTab(tabId: string, containerIds: readonly string[]): void {
     if (containerIds.length === 0) {
         presentedInTabs.delete(tabId);
@@ -899,6 +923,7 @@ export const onScreenContainerIds: ComputedRef<ReadonlySet<string>> = computed((
     return ids;
 });
 
+/** Closes one tab of the active workspace; closing its last tab closes the workspace (§6.1). */
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
 }
@@ -914,6 +939,7 @@ export function closeOtherTabs(paneId: string, keepTabId: string): void {
     closeTabsExcept(paneId, keepTabId);
 }
 
+/** Every tab in `paneId` — the tab strip menu's "Close all". See {@link closeOtherTabs}. */
 export function closeAllTabs(paneId: string): void {
     closeTabsExcept(paneId, undefined);
 }
@@ -947,14 +973,17 @@ function closeTabsExcept(paneId: string, keepTabId: string | undefined): void {
     mutate(activeId.value, (current) => tree.closeTabs(current, paneId, doomed));
 }
 
+/** Puts a tab in front within its pane in the active workspace. */
 export function activateTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.activateTab(layout, paneId, tabId));
 }
 
+/** Turns a preview tab permanent in the active workspace. See {@link tree.promoteTab}. */
 export function promoteTab(tabId: string): void {
     mutate(activeId.value, (layout) => tree.promoteTab(layout, tabId));
 }
 
+/** Reorders or moves a tab in the active workspace. See {@link tree.moveTab} for what `index` counts. */
 export function moveTab(tabId: string, toPaneId: string, index: number): void {
     mutate(activeId.value, (layout) => tree.moveTab(layout, tabId, toPaneId, index));
 }
@@ -974,6 +1003,10 @@ export function openInSplit(paneId: string, direction: tree.SplitDirection, cont
     });
 }
 
+/**
+ * Splits `paneId` and moves an existing tab into the new half — a tab dropped on a pane's edge. The
+ * counterpart of {@link openInSplit} for a tab rather than a container.
+ */
 export function splitWithTab(paneId: string, direction: tree.SplitDirection, tabId: string): void {
     mutate(activeId.value, (layout) => {
         const found = tree.findTab(layout, tabId);
@@ -981,10 +1014,12 @@ export function splitWithTab(paneId: string, direction: tree.SplitDirection, tab
     });
 }
 
+/** Makes `paneId` the focused pane of the active workspace. See {@link tree.focusPane}. */
 export function focusPane(paneId: string): void {
     mutate(activeId.value, (layout) => tree.focusPane(layout, paneId));
 }
 
+/** Stores the sizes a splitter drag produced for the children of `parentId`. See {@link tree.setSizes}. */
 export function setSizes(parentId: string, sizes: number[]): void {
     mutate(activeId.value, (layout) => tree.setSizes(layout, parentId, sizes));
 }

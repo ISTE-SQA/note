@@ -19,6 +19,7 @@ import { ref, type Ref } from "vue";
  */
 export const sidebarVisible: RemovableRef<boolean> = useLocalStorage("note.sidebar-visible", true);
 
+/** Shows or hides the sidebar — the logo, Mod+B and the divider all call this. */
 export function toggleSidebar(): void {
     sidebarVisible.value = !sidebarVisible.value;
 }
@@ -106,6 +107,7 @@ export const sharedHeight: RemovableRef<number> = useLocalStorage("note.sidebar.
  */
 export const sectionMinHeight = 58;
 
+/** Clamps a dragged sidebar section height between {@link sectionMinHeight} and 60% of the window. */
 export function clampSectionHeight(height: number): number {
     const ceiling = Math.max(sectionMinHeight, Math.round((window.innerHeight || 800) * 0.6));
     return Math.round(Math.min(Math.max(height, sectionMinHeight), ceiling));

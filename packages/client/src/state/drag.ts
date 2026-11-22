@@ -48,6 +48,7 @@ export function beginDrag(event: DragEvent, drag: ContainerDrag, label?: string)
     }
 }
 
+/** Forgets the drag in progress. A spring-loaded timer still armed then finds no drag and does nothing. */
 export function endDrag(): void {
     activeDrag.value = undefined;
 }
@@ -160,6 +161,10 @@ const SPRING_DELAY_MS = 550;
 let springKey: string | undefined;
 let springTimer: ReturnType<typeof setTimeout> | undefined;
 
+/**
+ * Runs `action` once the pointer has hovered `key` for `delay` ms of a drag. The comment on
+ * `SPRING_DELAY_MS` above describes this function and its parameters.
+ */
 export function springLoaded(key: string, action: () => void, delay = SPRING_DELAY_MS): void {
     if (springKey === key) {
         return;

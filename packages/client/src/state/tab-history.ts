@@ -60,6 +60,7 @@ export function popViewStep(tabId: string): ViewStep | undefined {
     return top;
 }
 
+/** Whether a view in this tab has a step back registered — what `Alt+←` and the back button act on. */
 export function canGoBack(tabId: string | undefined): boolean {
     return tabId !== undefined && topViewStep(tabId) !== undefined;
 }

@@ -31,6 +31,10 @@ const loaded = ref(false);
 /** Every known type, in the order the registry returned them. */
 export const containerTypes: ComputedRef<ContainerTypeDescriptor[]> = computed(() => [...byType.value.values()]);
 
+/**
+ * The descriptor for a type name, or `undefined` when it is not known (yet) — a missing plugin, or a
+ * listing that has not arrived.
+ */
 export function describeType(type: string | undefined): ContainerTypeDescriptor | undefined {
     return type === undefined ? undefined : byType.value.get(type);
 }

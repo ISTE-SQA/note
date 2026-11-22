@@ -38,6 +38,10 @@ export const currentApproval: ComputedRef<ApprovalRequest | undefined> = compute
     pendingApprovals.value.find((request) => request.chatId === null)
 );
 
+/**
+ * Answers an approval over the socket and removes it from {@link pendingApprovals} straight away, without
+ * waiting for the server's `approvalAnswered`.
+ */
 export function answerApproval(requestId: string, answer: ApprovalAnswer): void {
     // Removed optimistically. The server confirms with `approvalAnswered`, and a second window that
     // answered first sends the same frame — which is why the service ignores an id it has settled

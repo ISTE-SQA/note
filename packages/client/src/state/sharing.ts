@@ -55,6 +55,10 @@ export interface SharedGroup {
     containers: Container[];
 }
 
+/**
+ * The Shared section's rows grouped by owner, in the server's order. An owner the directory did not
+ * name still gets a group, under a placeholder name.
+ */
 export const sharedGroups: ComputedRef<SharedGroup[]> = computed(() => {
     const groups = new Map<string, SharedGroup>();
     for (const container of sharedWithMe.value) {
@@ -100,6 +104,7 @@ export function person(id: string): UserSummary | undefined {
     return people.get(id);
 }
 
+/** Adds people to the directory this module names owners and grantees from. Later entries win. */
 export function rememberPeople(summaries: readonly UserSummary[]): void {
     for (const summary of summaries) {
         people.set(summary.id, summary);
@@ -162,12 +167,15 @@ export async function leaveShare(containerId: string): Promise<void> {
  */
 const sharingId = ref<string | undefined>(undefined);
 
+/** The container the sharing dialog is open on, or `undefined` while it is closed. */
 export const sharingContainerId: ComputedRef<string | undefined> = computed(() => sharingId.value);
 
+/** Opens the shell's one sharing dialog on a container, from whichever menu asked. */
 export function openSharing(containerId: string): void {
     sharingId.value = containerId;
 }
 
+/** Closes the sharing dialog. */
 export function closeSharing(): void {
     sharingId.value = undefined;
 }
@@ -179,6 +187,10 @@ export function ensureSharesLoaded(): void {
     }
 }
 
+/**
+ * Reloads the share overview from `GET /api/containers/shares`. A call while one is in flight is a no-op,
+ * and a failure is logged rather than reported: the sidebar works without this section.
+ */
 export async function refreshShares(): Promise<void> {
     if (loading.value) {
         return;

@@ -24,6 +24,7 @@ export interface ShellCommand {
 
 const registered = reactive(new Map<string, ShellCommand>());
 
+/** Every registered command, the shell's and each loaded plugin's, for the palette to list. */
 export const commands: ComputedRef<ShellCommand[]> = computed(() => [...registered.values()]);
 
 /** The `CommandRegistry` handed to one plugin. Every entry it adds is tagged with the plugin's id. */

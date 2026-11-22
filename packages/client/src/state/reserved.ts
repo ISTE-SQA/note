@@ -74,6 +74,10 @@ function observer(): ResizeObserver {
     return sizes;
 }
 
+/**
+ * Keeps the shell's floating chrome clear of an element for as long as it is reserved; measured live, as
+ * the module comment explains. Returns the function that releases it.
+ */
 export function reserveSpace(element: HTMLElement): () => void {
     elements.push(element);
     observer().observe(element);

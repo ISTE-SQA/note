@@ -17,6 +17,10 @@ export function tabTitle(tab: LayoutTab): string {
     return containersById.get(tab.containerId)?.title || "Untitled";
 }
 
+/**
+ * The glyph a tab shows: its container's icon, or for a plugin view the icon the view declared (a compass
+ * when it declared none).
+ */
 export function tabIcon(tab: LayoutTab): Component {
     if (tab.containerId === null) {
         const label = pluginViewLabel(tab.kind);

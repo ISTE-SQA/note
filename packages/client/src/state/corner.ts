@@ -22,6 +22,10 @@ export interface RegisteredCorner extends CornerButton {
 
 export const cornerButtons = shallowReactive<RegisteredCorner[]>([]);
 
+/**
+ * Adds a plugin's button to the corner, replacing one with the same plugin and id. Returns the function
+ * that removes it again.
+ */
 export function registerCorner(pluginId: string, button: CornerButton): () => void {
     const registered: RegisteredCorner = { ...button, pluginId };
     // Re-registering the same id replaces rather than duplicates: a plugin that reloads its own

@@ -20,6 +20,10 @@ export const pendingPick: ShallowRef<PickerRequest | undefined> = shallowRef(und
 
 let settle: ((containerId: string | null) => void) | undefined;
 
+/**
+ * Opens the shell's container picker and resolves to the chosen id, or `null` when it is cancelled or
+ * replaced by a newer request.
+ */
 export function requestContainer(options?: PickerRequest): Promise<string | null> {
     // A second request cancels the first rather than queueing it: whoever asked can no longer see
     // the question, and answering it later would insert something where nobody is looking.
@@ -30,6 +34,7 @@ export function requestContainer(options?: PickerRequest): Promise<string | null
     });
 }
 
+/** Settles the open pick and closes the picker; `null` means cancelled. Called by the picker dialog. */
 export function answerPick(containerId: string | null): void {
     const resolve = settle;
     settle = undefined;

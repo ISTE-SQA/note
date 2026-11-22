@@ -80,7 +80,9 @@ const undone = shallowRef<Reversible[]>([]);
  */
 let running = false;
 
+/** Whether anything is on the undo stack. An entry on it may still turn out stale when tried; see {@link undo}. */
 export const canUndo: ComputedRef<boolean> = computed(() => done.value.length > 0);
+/** Whether anything is on the redo stack, with the same caveat as {@link canUndo}. */
 export const canRedo: ComputedRef<boolean> = computed(() => undone.value.length > 0);
 
 /** The gesture at the top of the stack, for a menu item that wants to name it. */
@@ -218,6 +220,7 @@ export async function undo(): Promise<UndoOutcome> {
     return step("undo");
 }
 
+/** Puts back the last thing {@link undo} took back, walking past stale entries the same way. */
 export async function redo(): Promise<UndoOutcome> {
     return step("redo");
 }

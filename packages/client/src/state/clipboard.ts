@@ -35,6 +35,7 @@ interface Held {
 
 const held = ref<Held | undefined>(undefined);
 
+/** What the sidebar's container clipboard holds and how, or `undefined` when it is empty. */
 export const clipboard: ComputedRef<Held | undefined> = computed(() => held.value);
 
 /** The title of what is held, for the menu item to name it. Empty when the clipboard is. */
@@ -48,10 +49,12 @@ export const clipboardTitle: ComputedRef<string> = computed(() => {
     return (target ?? container).title || "Untitled";
 });
 
+/** Holds a container to be moved by the next paste, replacing whatever was held. */
 export function cut(containerId: string): void {
     held.value = { containerId, mode: "cut" };
 }
 
+/** Holds a container to be duplicated by each paste until something else replaces it. */
 export function copy(containerId: string): void {
     held.value = { containerId, mode: "copy" };
 }
@@ -80,6 +83,10 @@ export function canPaste(parentId: string | undefined): boolean {
     return current.mode === "cut" || isCopyable(source?.type);
 }
 
+/**
+ * Whether "Paste as link" into this container is allowed: the held thing (through a link) must be
+ * referencable and the destination must take links. Either clipboard mode qualifies.
+ */
 export function canPasteLink(parentId: string | undefined): boolean {
     const id = subjectId();
     if (!held.value || !id || !parentId) {
@@ -108,6 +115,7 @@ export async function paste(parentId: string): Promise<void> {
     await copyContainer(id, parentId);
 }
 
+/** Puts a link to the held container into `parentId`. The clipboard keeps what it holds, even after a cut. */
 export async function pasteLink(parentId: string): Promise<void> {
     const id = subjectId();
     if (!id || !canPasteLink(parentId)) {

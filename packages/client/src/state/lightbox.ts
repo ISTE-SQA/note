@@ -30,6 +30,10 @@ export interface ImagePreview {
 
 export const pendingPreview: ShallowRef<ImagePreview | undefined> = shallowRef(undefined);
 
+/**
+ * Opens the full-window viewer on one picture or a gallery, at `index` clamped into range. Entries
+ * without a `src` are dropped; nothing opens if none is left.
+ */
 export function previewImages(images: PreviewableImage | PreviewableImage[], options?: { index?: number }): void {
     const list = (Array.isArray(images) ? images : [images]).filter((image) => image.src);
     if (list.length === 0) {
@@ -39,6 +43,7 @@ export function previewImages(images: PreviewableImage | PreviewableImage[], opt
     pendingPreview.value = { images: list, index };
 }
 
+/** Closes the full-window viewer. */
 export function closePreview(): void {
     pendingPreview.value = undefined;
 }

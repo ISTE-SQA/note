@@ -80,6 +80,7 @@ export async function updateProfile(patch: UserProfileUpdate): Promise<void> {
     user.value = await api.updateProfile(patch);
 }
 
+/** Writes a partial settings patch and replaces the local user with the server's answer. Throws on failure. */
 export async function updateUserSettings(patch: UserSettingsUpdate): Promise<void> {
     user.value = await api.updateUserSettings(patch);
 }
@@ -250,6 +251,10 @@ async function refreshPatiently(): Promise<AuthResult | undefined> {
     }
 }
 
+/**
+ * Signs in with a password. Throws an {@link ApiRequestError} with code `totp_required` when the account
+ * has a second factor and no code was given — the login view asks for it and calls again.
+ */
 export async function login(email: string, password: string, totpCode?: string): Promise<void> {
     const result = await api.login(email, password, totpCode);
     adopt(result);
@@ -272,11 +277,16 @@ export function rememberUser(updated: User): void {
     user.value = updated;
 }
 
+/** Creates the account an invite names and signs straight into it. */
 export async function redeemInvite(token: string, displayName: string, password: string): Promise<void> {
     const result = await api.redeemInvite(token, displayName, password);
     adopt(result);
 }
 
+/**
+ * Signs out. Locally this always succeeds, even when the server cannot be reached, and it drops the undo
+ * history with the session.
+ */
 export async function logout(): Promise<void> {
     try {
         await api.logout();

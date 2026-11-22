@@ -35,6 +35,10 @@ export function registerPluginViews(pluginId: string, provided: Record<string, P
     }
 }
 
+/**
+ * Drops every view a plugin registered, when it unloads. Tabs of those kinds stay in the layout and draw
+ * the start page until it loads again (see {@link pluginViewFor}).
+ */
 export function releasePluginViewsOf(pluginId: string): void {
     for (const key of [...views.keys()]) {
         if (key.startsWith(`${pluginId}:`)) {

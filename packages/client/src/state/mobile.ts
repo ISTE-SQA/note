@@ -45,11 +45,13 @@ export const pluginOverlays: Ref<number> = ref(0);
 /** Bumped by the bar's Search pressed on its own screen: put the caret back in the box. */
 export const searchAgain: Ref<number> = ref(0);
 
+/** Shows a container-less plugin view (`"<pluginId>:<viewId>"`) as the phone's `"view"` screen. */
 export function showView(kind: string): void {
     screenView.value = kind;
     showScreen("view");
 }
 
+/** Brings a phone screen to the front, and the bars back with it. */
 export function showScreen(screen: MobileScreen): void {
     mobileScreen.value = screen;
     barsHidden.value = false;

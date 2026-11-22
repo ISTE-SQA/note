@@ -26,6 +26,10 @@ import type { Reachability } from "@note/plugin-api";
  */
 export type { Reachability };
 
+/**
+ * The shell's one answer to "am I talking to the server?", derived as the comment above explains: the
+ * copy answering wins, and the socket only tells connected from connecting.
+ */
 export const reachability: ComputedRef<Reachability> = computed(() => {
     // The desktop app has said, in a header on the last answer, that it served it out of the copy.
     // Nothing else in the product knows this as certainly, so it wins.

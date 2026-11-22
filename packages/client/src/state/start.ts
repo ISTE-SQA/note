@@ -21,10 +21,12 @@ export interface StartSeed {
 
 const seeds = reactive(new Map<string, StartSeed>());
 
+/** The seed waiting for a start-page tab, if any. Reading it does not consume it; see {@link consumeSeed}. */
 export function seedFor(tabId: string): StartSeed | undefined {
     return seeds.get(tabId);
 }
 
+/** Drops a tab's seed once the page has taken it, so a re-render does not apply it again. */
 export function consumeSeed(tabId: string): void {
     seeds.delete(tabId);
 }

@@ -42,10 +42,12 @@ function persist(): void {
     }
 }
 
+/** Whether the rail folder with this name is expanded in this browser. */
 export function folderOpen(name: string): boolean {
     return open.has(name);
 }
 
+/** Expands or collapses a rail folder, remembered in local storage for this browser. */
 export function toggleFolder(name: string): void {
     if (!open.delete(name)) {
         open.add(name);
@@ -53,6 +55,7 @@ export function toggleFolder(name: string): void {
     persist();
 }
 
+/** Expands a rail folder if it is not already — used when a drop or an activation lands inside it. */
 export function openFolder(name: string): void {
     if (!open.has(name)) {
         open.add(name);
@@ -129,6 +132,10 @@ export const draggingGroupId = ref<string | undefined>(undefined);
 /** Which half of the rail the workspace in the air came from. See {@link railAccepts}. */
 const draggingSaved = ref<boolean | undefined>(undefined);
 
+/**
+ * Starts dragging a workspace tile: records which one and which half of the rail it came from, and puts
+ * its id on the `dataTransfer` under {@link viewGroupDragType}.
+ */
 export function beginGroupDrag(event: DragEvent, group: ViewGroup): void {
     draggingGroupId.value = group.id;
     draggingSaved.value = group.pinned;
@@ -140,6 +147,7 @@ export function beginGroupDrag(event: DragEvent, group: ViewGroup): void {
     event.dataTransfer.setData("text/plain", group.name || "Workspace");
 }
 
+/** Clears the drag state {@link beginGroupDrag} set; called on `dragend`, whether or not anything accepted it. */
 export function endGroupDrag(): void {
     draggingGroupId.value = undefined;
     draggingSaved.value = undefined;
@@ -171,6 +179,10 @@ export function isGroupDrag(event: DragEvent): boolean {
     return event.dataTransfer?.types.includes(viewGroupDragType) === true;
 }
 
+/**
+ * The id of the workspace being dragged, from the `dataTransfer` if it can be read and from the ref during
+ * `dragover`, when it cannot.
+ */
 export function groupDragPayload(event: DragEvent): string | undefined {
     return event.dataTransfer?.getData(viewGroupDragType) || draggingGroupId.value;
 }
@@ -189,6 +201,10 @@ export type RailDropSide = "before" | "on" | "after";
 /** How much of a tile, top and bottom, means "beside it" rather than "in it". */
 const edge = 0.3;
 
+/**
+ * Where on a rail tile a drag event is, as before / on / after. See the comment above for why the edges
+ * are generous; with `middle: false` there is no "on".
+ */
 export function railSideAt(event: DragEvent, options: { middle: boolean } = { middle: true }): RailDropSide {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;

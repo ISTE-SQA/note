@@ -25,6 +25,10 @@ export const pendingIconPick: ShallowRef<IconPickerRequest | undefined> = shallo
 
 let settle: ((icon: string | null | undefined) => void) | undefined;
 
+/**
+ * Opens the shell's icon grid. Resolves to a name, `null` for "no icon", or `undefined` when cancelled
+ * or replaced by a newer request — see the module comment for why those differ.
+ */
 export function requestIcon(options?: IconPickerRequest): Promise<string | null | undefined> {
     // A second request cancels the first rather than queueing it, exactly as the container picker
     // does: whoever asked can no longer see the question.
@@ -35,6 +39,7 @@ export function requestIcon(options?: IconPickerRequest): Promise<string | null 
     });
 }
 
+/** Settles the open icon pick and closes the grid, with the same three outcomes as {@link requestIcon}. */
 export function answerIconPick(icon: string | null | undefined): void {
     const resolve = settle;
     settle = undefined;

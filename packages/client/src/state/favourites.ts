@@ -24,6 +24,7 @@ const unresolved = ref(new Set<string>());
 
 export const favouriteIds = ids;
 
+/** The favourites as containers, in their saved order, leaving out any that do not resolve. */
 export const favourites: ComputedRef<Container[]> = computed(() =>
     ids.value
         .filter((id) => !unresolved.value.has(id))
@@ -31,6 +32,7 @@ export const favourites: ComputedRef<Container[]> = computed(() =>
         .filter((container): container is Container => container !== undefined)
 );
 
+/** Whether a container is in this user's favourites, resolved or not. */
 export function isFavourite(id: string): boolean {
     return ids.value.includes(id);
 }
@@ -57,11 +59,16 @@ export function ensureFavouritesLoaded(): void {
 /** Watching rather than calling once: the list changes when another tab changes it. */
 watch(ids, ensureFavouritesLoaded, { immediate: false });
 
+/**
+ * Adds a container to the end of the favourites, or takes it out. Saved as a user setting; a failed save
+ * is logged, not thrown.
+ */
 export async function toggleFavourite(id: string): Promise<void> {
     const next = isFavourite(id) ? ids.value.filter((other) => other !== id) : [...ids.value, id];
     await save(next);
 }
 
+/** Takes a container out of the favourites if it is there. Same failure contract as {@link toggleFavourite}. */
 export async function removeFavourite(id: string): Promise<void> {
     if (isFavourite(id)) {
         await save(ids.value.filter((other) => other !== id));

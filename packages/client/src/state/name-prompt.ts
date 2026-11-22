@@ -35,6 +35,10 @@ export function requestName(
     });
 }
 
+/**
+ * Settles the open name prompt with the trimmed answer, `undefined` when it was dismissed or blank, and
+ * closes the dialog.
+ */
 export function answerName(answer: string | undefined): void {
     const resolve = settle;
     settle = undefined;

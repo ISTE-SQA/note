@@ -54,6 +54,7 @@ export const downloadsOpen = ref(false);
  */
 export const justStarted: Ref<string | undefined> = ref(undefined);
 
+/** The downloads still running, for the button's badge and {@link overallProgress}. */
 export const inProgress = computed(() => downloads.value.filter((entry) => entry.state === "progressing"));
 
 /**
@@ -178,8 +179,13 @@ async function act(command: DownloadCommand): Promise<void> {
     }
 }
 
+/** Asks the desktop app to open a finished download. A no-op in a browser; failures are logged, not thrown. */
 export const openDownload = (id: string): Promise<void> => act({ action: "open", id });
+/** Asks the desktop app to show a download in the file manager. Same failure contract as {@link openDownload}. */
 export const revealDownload = (id: string): Promise<void> => act({ action: "reveal", id });
+/** Asks the desktop app to cancel a running download. Same failure contract as {@link openDownload}. */
 export const cancelDownload = (id: string): Promise<void> => act({ action: "cancel", id });
+/** Removes one entry from the desktop app's list; the file stays. Closes the popup if the list empties. */
 export const clearDownload = (id: string): Promise<void> => act({ action: "clear", id });
+/** Clears the whole list in the desktop app, which closes the popup. Files on disk are untouched. */
 export const clearAllDownloads = (): Promise<void> => act({ action: "clearAll" });

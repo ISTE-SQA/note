@@ -67,8 +67,10 @@ const selectedId = ref<string | undefined>(undefined);
 const rootsLoading = ref(false);
 const rootsLoaded = ref(false);
 
+/** The id of the selected sidebar row, read-only for everything outside this module. */
 export const selectedContainerId = computed(() => selectedId.value);
 
+/** The top-level containers this account can see — its own root and the shared roots — resolved from the cache. */
 export const roots: ComputedRef<Container[]> = computed(() => resolve(rootIds.value));
 
 /**
@@ -109,6 +111,7 @@ export const topLevelPending: ComputedRef<boolean> = computed(() => {
  */
 export type TreeScope = "tree" | "favourites" | "shared";
 
+/** The identity of a row in one of the sidebar's trees: the bare id in the main tree, prefixed in the others. */
 export function rowKey(scope: TreeScope, id: string): string {
     return scope === "tree" ? id : `${scope}:${id}`;
 }
@@ -130,6 +133,7 @@ export function childrenOf(id: string): Container[] {
     return resolve(childIds.get(id) ?? []);
 }
 
+/** Whether the children of `id` have been listed at least once, so the cache rather than `hasChildren` is the truth. */
 export function hasLoadedChildren(id: string): boolean {
     return loadedChildren.has(id);
 }
@@ -463,6 +467,7 @@ export function toggleExpanded(id: string, childrenOfId: string = id): void {
     void loadChildren(childrenOfId);
 }
 
+/** Selects a sidebar row. Nothing is revealed or opened; see {@link reveal} for that. */
 export function select(id: string): void {
     selectedId.value = id;
 }
@@ -1060,6 +1065,10 @@ export async function move(id: string, parentId: string, index?: number): Promis
     }
 }
 
+/**
+ * Deletes a container on the server, drops it from the cache and records an undo step. A failure is
+ * reported to the user and answered with `false` rather than thrown.
+ */
 export async function remove(id: string): Promise<boolean> {
     const existing = containersById.get(id);
     try {
@@ -1075,6 +1084,10 @@ export async function remove(id: string): Promise<boolean> {
     }
 }
 
+/**
+ * Brings a deleted container back, puts it into the tree and records an undo step. Like {@link remove},
+ * answers `false` after reporting a failure instead of throwing.
+ */
 export async function restore(id: string): Promise<boolean> {
     try {
         const restored = await api.restoreContainer(id);

@@ -127,6 +127,80 @@ export interface Sniffed {
     height?: number;
 }
 
+/** The byte at `index`, or 0 past the end. */
+function byteAt(bytes: Uint8Array, index: number): number {
+    return bytes[index] ?? 0;
+}
+
+/** `length` bytes from `from`, as Latin-1 text — how the formats spell their signatures. */
+function ascii(bytes: Uint8Array, from: number, length: number): string {
+    return String.fromCharCode(...bytes.subarray(from, from + length));
+}
+
+/** The little-endian 16-bit number at `index`. */
+function le16(bytes: Uint8Array, index: number): number {
+    return byteAt(bytes, index) | (byteAt(bytes, index + 1) << 8);
+}
+
+/** The big-endian 16-bit number at `index`. */
+function be16(bytes: Uint8Array, index: number): number {
+    return (byteAt(bytes, index) << 8) | byteAt(bytes, index + 1);
+}
+
+/** The big-endian unsigned 32-bit number at `index`. */
+function be32(bytes: Uint8Array, index: number): number {
+    return ((byteAt(bytes, index) << 24) | (byteAt(bytes, index + 1) << 16) | be16(bytes, index + 2)) >>> 0;
+}
+
+/** A sniffed type, with its size only when both halves of it are positive. */
+function sized(contentType: string, width: number, height: number): Sniffed {
+    return width > 0 && height > 0 ? { contentType, width, height } : { contentType };
+}
+
+/** The size of a WebP from its first chunk — lossy, lossless or extended; the type alone for any other chunk. */
+function sniffWebp(bytes: Uint8Array): Sniffed {
+    const at = (index: number): number => byteAt(bytes, index);
+    const chunk = ascii(bytes, 12, 4);
+    if (chunk === "VP8X") {
+        return sized(
+            "image/webp",
+            1 + (at(24) | (at(25) << 8) | (at(26) << 16)),
+            1 + (at(27) | (at(28) << 8) | (at(29) << 16))
+        );
+    }
+    if (chunk === "VP8L") {
+        const bits = (at(21) | (at(22) << 8) | (at(23) << 16) | (at(24) << 24)) >>> 0;
+        return sized("image/webp", (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
+    }
+    if (chunk === "VP8 ") {
+        return sized("image/webp", le16(bytes, 26) & 0x3fff, le16(bytes, 28) & 0x3fff);
+    }
+    return { contentType: "image/webp" };
+}
+
+/** The size of a JPEG from its first start-of-frame segment; the type alone when none is found. */
+function sniffJpeg(bytes: Uint8Array): Sniffed {
+    const at = (index: number): number => byteAt(bytes, index);
+    // Walk the segments to the first start-of-frame, which carries the size.
+    let index = 2;
+    while (index + 9 < bytes.length) {
+        if (at(index) !== 0xff) {
+            index += 1;
+            continue;
+        }
+        const marker = at(index + 1);
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+            return sized("image/jpeg", be16(bytes, index + 7), be16(bytes, index + 5));
+        }
+        if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xff) {
+            index += marker === 0xff ? 1 : 2;
+            continue;
+        }
+        index += 2 + be16(bytes, index + 2);
+    }
+    return { contentType: "image/jpeg" };
+}
+
 /**
  * The type and size of a GIF, PNG, JPEG or WebP, from its first bytes. Undefined for anything else,
  * which is how the mirror refuses a "picture" that is an HTML error page.
@@ -135,57 +209,17 @@ export interface Sniffed {
  * GIFs included, and a stored blob labelled wrongly is drawn wrongly by everything downstream.
  */
 export function sniffImage(bytes: Uint8Array): Sniffed | undefined {
-    const at = (index: number): number => bytes[index] ?? 0;
-    const ascii = (from: number, length: number): string => String.fromCharCode(...bytes.subarray(from, from + length));
-    const le16 = (index: number): number => at(index) | (at(index + 1) << 8);
-    const be16 = (index: number): number => (at(index) << 8) | at(index + 1);
-    const be32 = (index: number): number => ((at(index) << 24) | (at(index + 1) << 16) | be16(index + 2)) >>> 0;
-    const sized = (contentType: string, width: number, height: number): Sniffed =>
-        width > 0 && height > 0 ? { contentType, width, height } : { contentType };
-
-    if (ascii(0, 4) === "GIF8") {
-        return sized("image/gif", le16(6), le16(8));
+    if (ascii(bytes, 0, 4) === "GIF8") {
+        return sized("image/gif", le16(bytes, 6), le16(bytes, 8));
     }
-    if (at(0) === 0x89 && ascii(1, 3) === "PNG") {
-        return sized("image/png", be32(16), be32(20));
+    if (byteAt(bytes, 0) === 0x89 && ascii(bytes, 1, 3) === "PNG") {
+        return sized("image/png", be32(bytes, 16), be32(bytes, 20));
     }
-    if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
-        const chunk = ascii(12, 4);
-        if (chunk === "VP8X") {
-            return sized(
-                "image/webp",
-                1 + (at(24) | (at(25) << 8) | (at(26) << 16)),
-                1 + (at(27) | (at(28) << 8) | (at(29) << 16))
-            );
-        }
-        if (chunk === "VP8L") {
-            const bits = (at(21) | (at(22) << 8) | (at(23) << 16) | (at(24) << 24)) >>> 0;
-            return sized("image/webp", (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1);
-        }
-        if (chunk === "VP8 ") {
-            return sized("image/webp", le16(26) & 0x3fff, le16(28) & 0x3fff);
-        }
-        return { contentType: "image/webp" };
+    if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") {
+        return sniffWebp(bytes);
     }
-    if (at(0) === 0xff && at(1) === 0xd8) {
-        // Walk the segments to the first start-of-frame, which carries the size.
-        let index = 2;
-        while (index + 9 < bytes.length) {
-            if (at(index) !== 0xff) {
-                index += 1;
-                continue;
-            }
-            const marker = at(index + 1);
-            if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-                return sized("image/jpeg", be16(index + 7), be16(index + 5));
-            }
-            if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xff) {
-                index += marker === 0xff ? 1 : 2;
-                continue;
-            }
-            index += 2 + be16(index + 2);
-        }
-        return { contentType: "image/jpeg" };
+    if (byteAt(bytes, 0) === 0xff && byteAt(bytes, 1) === 0xd8) {
+        return sniffJpeg(bytes);
     }
     return undefined;
 }

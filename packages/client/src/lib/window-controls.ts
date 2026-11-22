@@ -53,13 +53,6 @@ export function reserveBesideControls(width: number): void {
 export const isDesktop: Ref<boolean> = ref(false);
 
 /**
- * The same question, answered without waiting for {@link startWindowControls}.
- *
- * The login view runs before the shell boots, and the passkey button on it has to know which of the
- * two clients it is being drawn in (ADR 0068). Reading the bridge is cheap and is true from the first
- * frame, where the ref is only true from whenever the shell got round to asking.
- */
-/**
  * Whether the native app around this shell is the Android one (ADR 0211). It says `desktop: true` —
  * it keeps a copy and draws notifications, which is what that flag gates — and names its
  * platform, so the few things that are about a *computer* (an updater, a quit button) can stand aside.
@@ -69,8 +62,11 @@ export function runningOnAndroid(): boolean {
 }
 
 /**
- * Whether the desktop app's bridge is present, read synchronously. The orphaned comment above
- * {@link runningOnAndroid} ("The same question, answered without waiting…") is this function's.
+ * The same question, answered without waiting for {@link startWindowControls}.
+ *
+ * The login view runs before the shell boots, and the passkey button on it has to know which of the
+ * two clients it is being drawn in (ADR 0068). Reading the bridge is cheap and is true from the first
+ * frame, where the ref is only true from whenever the shell got round to asking.
  */
 export function runningInDesktop(): boolean {
     return (globalThis as { note?: NativeBridge }).note?.desktop === true;

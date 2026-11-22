@@ -91,6 +91,9 @@ export function iconNames(): string[] {
     );
 }
 
+/** The components {@link drawIcon} has made, keyed by their joined path data. */
+const drawn = new Map<string, Component>();
+
 /**
  * A glyph a plugin ships with its container type, drawn here rather than named.
  *
@@ -108,12 +111,6 @@ export function iconNames(): string[] {
  * Cached by the joined path data, because a `render` function is compared by identity: a fresh
  * component per call would make every row a different component and remount every icon in the tree
  * on every listing.
- */
-const drawn = new Map<string, Component>();
-
-/**
- * A component that draws a plugin's icon path data on lucide's grid, cached by the path data. See the
- * comment on `drawn` above for why only paths are accepted.
  */
 export function drawIcon(paths: readonly string[]): Component {
     const key = paths.join("|");
@@ -201,13 +198,6 @@ export function containerIconName(container: IconSubject): string | null {
 }
 
 /**
- * {@link containerIconName}, resolved. Starts the icon set loading, so a caller needs nothing else.
- *
- * A type's own glyph is used only when nothing more specific has been asked for: an icon put on the
- * container, or this user's override for the type, both name a lucide icon and both mean somebody
- * chose it. The plugin's drawing is the default, which is exactly where a manifest's opinion belongs.
- */
-/**
  * A **type's** glyph — for a menu offering to make one, rather than for a container that is one.
  *
  * The "New…" menu, the search filters and the tree's own create menu all draw a type, and all three
@@ -224,8 +214,11 @@ export function typeIcon(type: { type: string; icon: string; iconPaths?: string[
 }
 
 /**
- * The component for {@link containerIconName}: the type's drawn glyph when nothing more specific was
- * chosen, otherwise the named lucide icon. Starts the icon set loading.
+ * {@link containerIconName}, resolved. Starts the icon set loading, so a caller needs nothing else.
+ *
+ * A type's own glyph is used only when nothing more specific has been asked for: an icon put on the
+ * container, or this user's override for the type, both name a lucide icon and both mean somebody
+ * chose it. The plugin's drawing is the default, which is exactly where a manifest's opinion belongs.
  */
 export function containerIcon(container: IconSubject): Component {
     ensureIcons();

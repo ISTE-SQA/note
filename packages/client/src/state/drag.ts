@@ -136,6 +136,12 @@ export function leftElement(event: DragEvent): boolean {
 
 // --- hovering with something in your hand ---------------------------------------------------------
 
+/** How long a hover rests before {@link springLoaded} acts, unless its caller passes a `delay`. */
+const SPRING_DELAY_MS = 550;
+
+let springKey: string | undefined;
+let springTimer: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * **Spring-loaded targets.** Resting a drag over something closed opens it.
  *
@@ -148,22 +154,16 @@ export function leftElement(event: DragEvent): boolean {
  *
  * One timer for the whole window rather than one per row: only one thing can be hovered at a time, and
  * a shared timer means moving from a row to its neighbour restarts the wait instead of leaving a
- * fuse burning behind you. `dragend`/`drop` clear it through {@link endDrag}.
+ * fuse burning behind you. `dragend`/`drop` clear it through {@link cancelSpring}, in the window
+ * listeners at the end of this module — not through {@link endDrag}, which only clears `activeDrag`.
+ * One of those events that never reaches the window leaves the timer to fire, and its callback acts
+ * only while {@link dragging} is still true.
  *
  * @param key    identifies what is being hovered — a row id, a tab id. Re-arming with the same key
  *               keeps the existing timer running, which is what makes a steady hover count.
  * @param action what to do once the pointer has stayed there long enough.
  * @param delay  how long "long enough" is. The default is chosen to sit above an accidental pass and
  *               below a wait anybody notices.
- */
-const SPRING_DELAY_MS = 550;
-
-let springKey: string | undefined;
-let springTimer: ReturnType<typeof setTimeout> | undefined;
-
-/**
- * Runs `action` once the pointer has hovered `key` for `delay` ms of a drag. The comment on
- * `SPRING_DELAY_MS` above describes this function and its parameters.
  */
 export function springLoaded(key: string, action: () => void, delay = SPRING_DELAY_MS): void {
     if (springKey === key) {

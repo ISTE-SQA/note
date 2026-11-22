@@ -104,13 +104,6 @@ export const activePaneId: ComputedRef<string | undefined> = computed(() => {
 });
 
 /**
- * The container the focused pane is showing — the answer to "where am I?" for anything outside the
- * panes that wants to keep up with them, which so far is the sidebar following along (§6.2).
- *
- * `undefined` for a blank tab, the start page and the agent's own tab: those are places in the shell,
- * not places in the tree, and a follower should stay where it is rather than clear itself.
- */
-/**
  * The tab the focused pane is showing, for anything that needs to name the *view* rather than what is
  * in it — the search panel is keyed by view (ADR 0059), so `Ctrl+F` has to resolve one.
  */
@@ -122,8 +115,11 @@ export const activeTabId: ComputedRef<string | undefined> = computed(() => {
 });
 
 /**
- * The container in the focused pane's front tab. The orphaned comment above {@link activeTabId} ("The
- * container the focused pane is showing…") is this one's, including when it is `undefined`.
+ * The container the focused pane is showing — the answer to "where am I?" for anything outside the
+ * panes that wants to keep up with them, which so far is the sidebar following along (§6.2).
+ *
+ * `undefined` for a blank tab, the start page and the agent's own tab: those are places in the shell,
+ * not places in the tree, and a follower should stay where it is rather than clear itself.
  */
 export const activeContainerId: ComputedRef<string | undefined> = computed(() => {
     const layout = activeLayout.value;

@@ -243,36 +243,7 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         ...(host.native && { native: host.native })
     });
 
-    // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
-    // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
-    // thing somebody asked for when they chose to keep a copy.
-    sealer = loadKey(host.box, session.storeKey(), (value) => session!.rememberStoreKey(value));
-    if (!sealer) {
-        log.warn("no OS keyring; this machine keeps no local copy");
-    }
-    /*
-     * And it belongs to an account (ADR 0112). It is opened for whoever the session says is signed
-     * in — now, when a launch remembers somebody, or at the sign-in that first says who — and when a
-     * different account signs in on this installation the open copy is closed and that account's is
-     * opened instead. The closed one is not deleted: it is still its owner's copy, and a backup is
-     * the second thing a copy is for (ADR 0045).
-     */
-    const remembered = session.user();
-    if (sealer && remembered) {
-        openCopy({ id: remembered.id, email: remembered.email });
-    } else if (sealer) {
-        log.info("nobody is signed in yet; the local copy opens at sign-in");
-    }
-    session.onUserChanged((user) => {
-        if (!sealer || copyAccount?.id === user.id) {
-            return;
-        }
-        if (copyAccount) {
-            log.info({ from: copyAccount.email, to: user.email }, "another account signed in; swapping the local copy");
-        }
-        void closeCopy();
-        openCopy({ id: user.id, email: user.email });
-    });
+    prepareCopy(session);
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
     // that decides what to drop on every request spends more time deciding than fetching.
@@ -288,6 +259,43 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
     running = await origin.start();
     log.info({ sinceLaunchMs: sinceLaunch() }, "the local origin is serving");
     return running;
+}
+
+/**
+ * Loads the copy's key from the keyring and opens the copy for whoever `current` says is signed in,
+ * swapping it when another account signs in; leaves `sealer` undefined when there is no keyring.
+ */
+function prepareCopy(current: Session): void {
+    // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
+    // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
+    // thing somebody asked for when they chose to keep a copy.
+    sealer = loadKey(host.box, current.storeKey(), (value) => session!.rememberStoreKey(value));
+    if (!sealer) {
+        log.warn("no OS keyring; this machine keeps no local copy");
+    }
+    /*
+     * And it belongs to an account (ADR 0112). It is opened for whoever the session says is signed
+     * in — now, when a launch remembers somebody, or at the sign-in that first says who — and when a
+     * different account signs in on this installation the open copy is closed and that account's is
+     * opened instead. The closed one is not deleted: it is still its owner's copy, and a backup is
+     * the second thing a copy is for (ADR 0045).
+     */
+    const remembered = current.user();
+    if (sealer && remembered) {
+        openCopy({ id: remembered.id, email: remembered.email });
+    } else if (sealer) {
+        log.info("nobody is signed in yet; the local copy opens at sign-in");
+    }
+    current.onUserChanged((user) => {
+        if (!sealer || copyAccount?.id === user.id) {
+            return;
+        }
+        if (copyAccount) {
+            log.info({ from: copyAccount.email, to: user.email }, "another account signed in; swapping the local copy");
+        }
+        void closeCopy();
+        openCopy({ id: user.id, email: user.email });
+    });
 }
 
 /**

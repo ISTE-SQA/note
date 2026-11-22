@@ -747,67 +747,8 @@ export class AclService {
 
         // A tree deep enough to reach this is a corrupt one; the bound is what stops a cycle spinning.
         for (let level = 0; level < maxTreeDepth && frontier.size > 0; level += 1) {
-            /*
-             * One row per ancestor, and no aggregate: `acl_grant_unique` makes a user's grant on a
-             * container unique, so this left join cannot multiply a row and the `max()` the CTE
-             * needed would be grouping a single value.
-             *
-             * `sql.param`, because drizzle spreads a bare array into one placeholder per element —
-             * which for a page of a thousand is a thousand parameters and a syntax error where the
-             * cast should be. One parameter, one array, one plan.
-             */
-            const rows = await this.db.execute<{
-                id: string;
-                parent_id: string | null;
-                owns: boolean;
-                level: number | null;
-            }>(sql`
-                select
-                    c.id,
-                    c.parent_id,
-                    (c.owner_id = ${userId}) as owns,
-                    case g.level
-                        when 'admin' then 3
-                        when 'edit' then 2
-                        when 'view' then 1
-                        else 0
-                    end as level
-                from ${containers} c
-                left join ${aclGrants} g
-                    on g.container_id = c.id
-                    and g.subject_type = 'user'
-                    and g.subject_id = ${userId}
-                where c.id = any(${sql.param([...frontier.keys()])}::uuid[])
-            `);
-
-            const next = new Map<string, string[]>();
-            for (const row of rows) {
-                const riding = frontier.get(row.id);
-                if (!riding) {
-                    continue;
-                }
-                // Ownership anywhere on the chain is admin — the rule `resolve` states with
-                // `bool_or` — and a grant is worth whatever it was made at.
-                const here = row.owns ? adminRank : (row.level ?? 0);
-                const climbing: string[] = [];
-                for (const origin of riding) {
-                    const held = Math.max(strongest.get(origin) ?? 0, here);
-                    strongest.set(origin, held);
-                    if (held < adminRank) {
-                        climbing.push(origin);
-                    }
-                }
-                if (climbing.length === 0 || row.parent_id === null) {
-                    continue;
-                }
-                const waiting = next.get(row.parent_id);
-                if (waiting) {
-                    waiting.push(...climbing);
-                } else {
-                    next.set(row.parent_id, climbing);
-                }
-            }
-            frontier = next;
+            const rows = await this.frontierRows(userId, [...frontier.keys()]);
+            frontier = climbOneLevel(rows, frontier, strongest);
         }
 
         for (const [origin, rank] of strongest) {
@@ -818,6 +759,88 @@ export class AclService {
         }
         return levels;
     }
+
+    /** Each frontier container's parent, whether this user owns it, and the rank of their grant on it. */
+    private async frontierRows(userId: string, ids: string[]): Promise<FrontierRow[]> {
+        /*
+         * One row per ancestor, and no aggregate: `acl_grant_unique` makes a user's grant on a
+         * container unique, so this left join cannot multiply a row and the `max()` the CTE
+         * needed would be grouping a single value.
+         *
+         * `sql.param`, because drizzle spreads a bare array into one placeholder per element —
+         * which for a page of a thousand is a thousand parameters and a syntax error where the
+         * cast should be. One parameter, one array, one plan.
+         */
+        const rows = await this.db.execute<FrontierRow>(sql`
+            select
+                c.id,
+                c.parent_id,
+                (c.owner_id = ${userId}) as owns,
+                case g.level
+                    when 'admin' then 3
+                    when 'edit' then 2
+                    when 'view' then 1
+                    else 0
+                end as level
+            from ${containers} c
+            left join ${aclGrants} g
+                on g.container_id = c.id
+                and g.subject_type = 'user'
+                and g.subject_id = ${userId}
+            where c.id = any(${sql.param(ids)}::uuid[])
+        `);
+        return rows;
+    }
+}
+
+/**
+ * One row of {@link AclService.resolveMany}'s climb: a frontier container and what this user has on it.
+ * A type alias rather than an interface, because `execute` wants a row that is a `Record`.
+ */
+type FrontierRow = {
+    id: string;
+    parent_id: string | null;
+    owns: boolean;
+    level: number | null;
+};
+
+/**
+ * Hands each frontier row's rank to the candidates riding on it, raising `strongest`, and answers the
+ * next frontier: the parents of those rows, with the candidates still short of admin grouped under them.
+ */
+function climbOneLevel(
+    rows: FrontierRow[],
+    frontier: Map<string, string[]>,
+    strongest: Map<string, number>
+): Map<string, string[]> {
+    const next = new Map<string, string[]>();
+    for (const row of rows) {
+        const riding = frontier.get(row.id);
+        if (!riding) {
+            continue;
+        }
+        // Ownership anywhere on the chain is admin — the rule `resolve` states with
+        // `bool_or` — and a grant is worth whatever it was made at.
+        const here = row.owns ? adminRank : (row.level ?? 0);
+        const climbing: string[] = [];
+        for (const origin of riding) {
+            const held = Math.max(strongest.get(origin) ?? 0, here);
+            strongest.set(origin, held);
+            if (held < adminRank) {
+                climbing.push(origin);
+            }
+        }
+        if (climbing.length === 0 || row.parent_id === null) {
+            continue;
+        }
+        const waiting = next.get(row.parent_id);
+        if (waiting) {
+            waiting.push(...climbing);
+        } else {
+            next.set(row.parent_id, climbing);
+        }
+    }
+    return next;
 }
 
 /**

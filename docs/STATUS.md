@@ -15,13 +15,19 @@ plugin moved to the root with the shared plugin config). Typecheck (which now co
 build, lint, jscpd and knip are green, and all 4,785 unit and server integration tests pass (`projection`'s "takes a heading's node out" failed once under full load and passes alone — a settle race in the test, seen before this pass too). **Still not run:
 `test:e2e`, `test:desktop`, `test:offline`** (no `.env`), and `origin.ts`, `core.ts`, the gateway and
 the Vue splits (Conversation, Composer, MailList, CalendarView, ContainerRow) are exactly what they
-cover. Found and not fixed (behaviour): a folder sorted by title orders a link by its target's title
-even when the reader may not see the target, so with sharing live someone who can edit a shared
-folder can narrow an unshared title down by placing siblings (`containers/service/listing.ts`,
-`sortExpression`); `closeCopy` leaves `blobCopy`/`accessSweep`, so the offline report shows a closed
-copy's file progress; `relayUpstream` awaits `pipe()`, which is not a promise. 118
-`.catch(() => undefined)` without a reason remain, 29 of them `getContainer` treating any failure as
-"not there".
+cover. **Then fixed (behaviour, deliberately):** a title-sorted folder ordered a link by a target the
+reader could not read — with sharing live, a way to narrow down an unshared title — and now reads
+through only to targets in reach (`linkReach`); the agent's approval sentence named containers
+through the unchecked `row`, so a model could show a person the title of something not theirs
+(`approvalTitle`); `relayUpstream` awaited `pipe()`; `closeCopy` kept the file copy's progress; one
+failed projection flush stopped every later one; a failed schema-version read _deleted_ the local
+database (now only a missing `meta` table starts again, anything else is set aside); RocketChat's
+`fetchMessage` read an outage as "message gone" (a quote retitled for good, a send repeated); a
+failing type registry let a derived container be deleted. All 118 silent `.catch`es now say why, log,
+or let only a 404 through (`findContainer` in the SDK, `absentIfNotFound` on the server) — which
+fixed, among others, a Drafts link deleted on any 500, a draft duplicated on a failed read, a cancel
+answering "stopped" during an outage, and a one-time mending mark written after a failed pass.
+Left: `mediawiki` reads a failed `getSecrets` as "no credential".
 
 **2026-11-22 (later) — the code was refactored for the ICSA showcase; behaviour is meant to be unchanged.**
 Every function outside the tests is ≤ 50 lines (`max-lines-per-function`, an error now; it was 254

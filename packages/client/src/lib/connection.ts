@@ -165,6 +165,21 @@ export class SocketRefusal extends Error {
     }
 }
 
+/** The `request` frame for call `id` of `op`, carrying only the parts of `call` that are set. */
+function requestFrame(id: string, op: SocketOp, call: SocketCall): ClientRequest {
+    return {
+        channel: "system",
+        type: "request",
+        id,
+        op,
+        ...(call.params && { params: call.params }),
+        ...(call.query && { query: call.query }),
+        ...(call.body !== undefined && { body: call.body }),
+        ...(call.ifNoneMatch && { ifNoneMatch: call.ifNoneMatch }),
+        ...(call.idempotencyKey && { idempotencyKey: call.idempotencyKey })
+    };
+}
+
 interface Call {
     readonly frame: ClientRequest;
     readonly read: boolean;
@@ -341,68 +356,78 @@ export class Connection {
         });
 
         socket.addEventListener("message", (event) => {
-            if (event.data instanceof ArrayBuffer) {
-                const frame = decodeBinaryFrame(new Uint8Array(event.data));
-                if (!frame) {
-                    logger.warn("dropped malformed binary frame");
-                    return;
-                }
-                for (const listener of this.binaryListeners) {
-                    listener(frame);
-                }
-                return;
-            }
-
-            let parsed: unknown;
-            try {
-                parsed = JSON.parse(String(event.data));
-            } catch {
-                logger.warn("dropped malformed frame");
-                return;
-            }
-            const result = serverMessageSchema.safeParse(parsed);
-            if (!result.success) {
-                logger.warn("dropped unrecognised frame", parsed);
-                return;
-            }
-            this.handle(result.data);
+            this.receiveFrame(event.data);
         });
 
         socket.addEventListener("close", (event) => {
-            // A socket this object has already abandoned — see `abandon`. Its close arrives whenever
-            // the network finally admits it, which can be minutes after a replacement is connected
-            // and working, and acting on it then would tear down the good one.
-            if (this.socket !== socket) {
-                return;
-            }
-            this.ready = false;
-            this.helloSent = false;
-            this.socket = undefined;
-            /*
-             * **Every way a socket ends has to settle what it was carrying**, and this is the ordinary
-             * one — a server restarting, a laptop's lid, a proxy timing out. `abandon` covers the
-             * socket that dies without saying so; without this, a graceful close left a write waiting
-             * for its own thirty-second backstop while the shell was already reconnected and healthy.
-             * The test that found it took eight seconds to pass, which is what a missing wake-up
-             * looks like from the outside.
-             */
-            this.lostSocket("the socket closed");
-            if (this.closedByUs) {
-                this.state.value = "closed";
-                return;
-            }
-            if (event.code === wsCloseCodes.unauthorized) {
-                // Our token was rejected. Refreshing and retrying is right; if the session is really
-                // gone the refresh fails and `connect` gives up on the next attempt.
-                logger.info("socket unauthorized; refreshing session");
-            }
-            this.scheduleReconnect();
+            this.socketClosed(socket, event);
         });
 
         socket.addEventListener("error", () => {
             // `close` always follows; reconnection is handled there so it happens exactly once.
             logger.debug("socket error");
         });
+    }
+
+    /** One inbound frame: binary to the binary listeners, JSON to {@link handle}; a malformed one is dropped. */
+    private receiveFrame(data: unknown): void {
+        if (data instanceof ArrayBuffer) {
+            const frame = decodeBinaryFrame(new Uint8Array(data));
+            if (!frame) {
+                logger.warn("dropped malformed binary frame");
+                return;
+            }
+            for (const listener of this.binaryListeners) {
+                listener(frame);
+            }
+            return;
+        }
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(String(data));
+        } catch {
+            logger.warn("dropped malformed frame");
+            return;
+        }
+        const result = serverMessageSchema.safeParse(parsed);
+        if (!result.success) {
+            logger.warn("dropped unrecognised frame", parsed);
+            return;
+        }
+        this.handle(result.data);
+    }
+
+    /** A `close` of `socket`: ignored for an abandoned socket, otherwise settles its calls and closes or reconnects. */
+    private socketClosed(socket: WebSocket, event: CloseEvent): void {
+        // A socket this object has already abandoned — see `abandon`. Its close arrives whenever
+        // the network finally admits it, which can be minutes after a replacement is connected
+        // and working, and acting on it then would tear down the good one.
+        if (this.socket !== socket) {
+            return;
+        }
+        this.ready = false;
+        this.helloSent = false;
+        this.socket = undefined;
+        /*
+         * **Every way a socket ends has to settle what it was carrying**, and this is the ordinary
+         * one — a server restarting, a laptop's lid, a proxy timing out. `abandon` covers the
+         * socket that dies without saying so; without this, a graceful close left a write waiting
+         * for its own thirty-second backstop while the shell was already reconnected and healthy.
+         * The test that found it took eight seconds to pass, which is what a missing wake-up
+         * looks like from the outside.
+         */
+        this.lostSocket("the socket closed");
+        if (this.closedByUs) {
+            this.state.value = "closed";
+            return;
+        }
+        if (event.code === wsCloseCodes.unauthorized) {
+            // Our token was rejected. Refreshing and retrying is right; if the session is really
+            // gone the refresh fails and `connect` gives up on the next attempt.
+            logger.info("socket unauthorized; refreshing session");
+        }
+        this.scheduleReconnect();
     }
 
     close(): void {
@@ -454,17 +479,7 @@ export class Connection {
         }
 
         const id = crypto.randomUUID();
-        const frame: ClientRequest = {
-            channel: "system",
-            type: "request",
-            id,
-            op,
-            ...(call.params && { params: call.params }),
-            ...(call.query && { query: call.query }),
-            ...(call.body !== undefined && { body: call.body }),
-            ...(call.ifNoneMatch && { ifNoneMatch: call.ifNoneMatch }),
-            ...(call.idempotencyKey && { idempotencyKey: call.idempotencyKey })
-        };
+        const frame = requestFrame(id, op, call);
         return new Promise<SocketAnswer>((resolve, reject) => {
             const settle = (finish: () => void) => {
                 const entry = this.calls.get(id);

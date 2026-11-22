@@ -1,8 +1,9 @@
 /**
- * The SDK never picks a logging library for its host. A plugin service already has one — pino on our
- * own services, whatever the third party chose on theirs — so the SDK takes the four methods it needs
- * and defaults to silence. `console` is not an option here (see the repo's `no-console` rule), and a
- * library that logged to stdout uninvited would corrupt hosts that use stdout as a protocol.
+ * The SDK never picks a logging library for its host. A plugin service already has one — on our own
+ * eight services the process's console, through {@link consoleLogger} which each one calls explicitly,
+ * whatever the third party chose on theirs — so the SDK takes the four methods it needs and defaults
+ * to silence. Logging to `console` uninvited is not an option here (see the repo's `no-console`
+ * rule): a library that wrote to stdout on its own would corrupt hosts that use stdout as a protocol.
  */
 export interface Logger {
     debug(message: string, ...args: unknown[]): void;

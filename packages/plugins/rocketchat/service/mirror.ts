@@ -1295,7 +1295,7 @@ export class ChatMirror {
             }
         }
         if (broken.length > 0) {
-            const { settings } = await this.accountOf(serverId);
+            const { server, settings } = await this.accountOf(serverId);
             const source = this.connect(settings);
             try {
                 for (const container of broken.slice(0, QUOTES_PER_TURN)) {

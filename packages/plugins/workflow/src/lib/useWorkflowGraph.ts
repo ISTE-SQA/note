@@ -25,7 +25,7 @@ import {
 import { UndoManager } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref, type ShallowRef } from "vue";
 
 /**
  * How the document arrived, as far as this canvas needs to say so.
@@ -189,6 +189,29 @@ export function useWorkflowGraph(
         plan: planned,
         problemsByNode,
 
+        ...nodeEdits(graph, write),
+        ...wireEdits(write, canConnect),
+
+        setEnabled(enabled) {
+            write((doc) => setEnabled(doc, enabled));
+        },
+
+        canConnect,
+
+        undo: () => step("undo"),
+        redo: () => step("redo")
+    };
+}
+
+/** The binding's edits of nodes: each one change to the graph document, made through `write`. */
+type NodeEdits = Pick<
+    WorkflowGraphBinding,
+    "addFromTemplate" | "addContainer" | "arrange" | "configure" | "rename" | "remove"
+>;
+
+/** The node edits {@link useWorkflowGraph} hands the canvas, over its `graph` snapshot and the document's `write`. */
+function nodeEdits(graph: Ref<WorkflowGraph>, write: GraphDocument["write"]): NodeEdits {
+    return {
         addFromTemplate(template, at) {
             const node = nodeFromTemplate(template, at);
             write((doc) => putNode(doc, node));
@@ -224,8 +247,16 @@ export function useWorkflowGraph(
 
         remove(nodeId) {
             write((doc) => removeNode(doc, nodeId));
-        },
+        }
+    };
+}
 
+/** The binding's edits of wires: each one change to the graph document, made through `write`. */
+type WireEdits = Pick<WorkflowGraphBinding, "connect" | "disconnect" | "route">;
+
+/** The wire edits {@link useWorkflowGraph} hands the canvas; `connect` draws only what `canConnect` allows. */
+function wireEdits(write: GraphDocument["write"], canConnect: WorkflowGraphBinding["canConnect"]): WireEdits {
+    return {
         connect(edge) {
             if (!canConnect({ node: edge.from, port: edge.fromPort }, { node: edge.to, port: edge.toPort })) {
                 return false;
@@ -240,16 +271,7 @@ export function useWorkflowGraph(
 
         route(edgeId, waypoints) {
             write((doc) => routeEdge(doc, edgeId, waypoints));
-        },
-
-        setEnabled(enabled) {
-            write((doc) => setEnabled(doc, enabled));
-        },
-
-        canConnect,
-
-        undo: () => step("undo"),
-        redo: () => step("redo")
+        }
     };
 }
 
@@ -269,17 +291,13 @@ interface GraphDocument {
     step(direction: "undo" | "redo"): boolean;
 }
 
-/**
- * The document half of {@link useWorkflowGraph}: opens the container's graph document whenever the id
- * changes, keeps `graph` re-read from it, and answers the writes and the undo history.
- */
-function openGraphDocument(
-    ctx: ContainerContext,
-    containerId: Ref<string>,
-    { graph, status, loaded }: GraphRefs
-): GraphDocument {
-    const handle = shallowRef<DocumentHandle>();
-    let stopUpdates: (() => void) | undefined;
+/** What the document half of {@link useWorkflowGraph} holds while a container's document is open. */
+interface GraphDocumentState {
+    readonly ctx: ContainerContext;
+    readonly containerId: Ref<string>;
+    readonly refs: GraphRefs;
+    readonly handle: ShallowRef<DocumentHandle | undefined>;
+    stopUpdates: (() => void) | undefined;
     /**
      * The undo history for this document.
      *
@@ -287,110 +305,128 @@ function openGraphDocument(
      * to one peer id, so carrying one across a change of container would offer to take back edits to
      * a graph that is no longer on screen.
      *
-     * How much one Ctrl-Z takes back is decided per write rather than once here — see {@link write}.
+     * How much one Ctrl-Z takes back is decided per write rather than once here — see {@link writeGraph}.
      */
-    let history: UndoManager | undefined;
+    history: UndoManager | undefined;
+}
 
-    /** Re-reads the graph from the open document, or the empty graph when none is open. */
-    function refresh(): void {
-        graph.value = handle.value ? readGraph(handle.value.doc) : emptyGraph();
+/** Re-reads the graph from the open document, or the empty graph when none is open. */
+function refresh(state: GraphDocumentState): void {
+    const { handle, refs } = state;
+    refs.graph.value = handle.value ? readGraph(handle.value.doc) : emptyGraph();
+}
+
+/**
+ * Applies a change to the document and re-reads. See the note about local writes above.
+ *
+ * `merging` is what makes Ctrl-Z mean the right amount. Loro decides whether the commit about to
+ * be made joins the previous undo step by comparing their times against the merge interval *as it
+ * stands at that moment* — so the interval is set per write rather than once:
+ *
+ * - **a gesture** — a box dropped, a wire drawn, a step added or deleted — is always its own step,
+ *   because each one is a separate thing a person did and taking back two of them because they
+ *   happened within a second of each other is not what "undo" means on a canvas;
+ * - **typing** — a prompt, a label — merges for a second, because the alternative is one undo step
+ *   per letter.
+ */
+function writeGraph(state: GraphDocumentState, change: GraphChange, merging: "gesture" | "typing" = "gesture"): void {
+    const open = state.handle.value;
+    if (!open) {
+        return;
     }
+    state.history?.setMergeInterval(merging === "typing" ? 1000 : 0);
+    change(open.doc);
+    // Loro batches into a transaction that commits on the microtask; committing here is what
+    // makes the change visible to the very next `readGraph` rather than one tick later.
+    open.doc.commit();
+    refresh(state);
+}
 
-    /**
-     * Applies a change to the document and re-reads. See the note about local writes above.
-     *
-     * `merging` is what makes Ctrl-Z mean the right amount. Loro decides whether the commit about to
-     * be made joins the previous undo step by comparing their times against the merge interval *as it
-     * stands at that moment* — so the interval is set per write rather than once:
-     *
-     * - **a gesture** — a box dropped, a wire drawn, a step added or deleted — is always its own step,
-     *   because each one is a separate thing a person did and taking back two of them because they
-     *   happened within a second of each other is not what "undo" means on a canvas;
-     * - **typing** — a prompt, a label — merges for a second, because the alternative is one undo step
-     *   per letter.
-     */
-    function write(
-        change: (doc: NonNullable<typeof handle.value>["doc"]) => void,
-        merging: "gesture" | "typing" = "gesture"
-    ): void {
-        const open = handle.value;
-        if (!open) {
-            return;
-        }
-        history?.setMergeInterval(merging === "typing" ? 1000 : 0);
-        change(open.doc);
-        // Loro batches into a transaction that commits on the microtask; committing here is what
-        // makes the change visible to the very next `readGraph` rather than one tick later.
-        open.doc.commit();
-        refresh();
+/** Closes whatever document was open and, when `id` names a container, opens its document. */
+function switchDocument(state: GraphDocumentState, id: string): void {
+    const { ctx, containerId, handle } = state;
+    const { graph, status, loaded } = state.refs;
+    state.stopUpdates?.();
+    handle.value = undefined;
+    state.history = undefined;
+    graph.value = emptyGraph();
+    status.value = "opening";
+    if (!id) {
+        return;
     }
-
-    watch(
-        containerId,
-        (id) => {
-            stopUpdates?.();
-            handle.value = undefined;
-            history = undefined;
-            graph.value = emptyGraph();
-            status.value = "opening";
-            if (!id) {
+    loaded.value = false;
+    // The lease is the platform's to release: `ctx.document` ties it to this view's lifetime,
+    // which is why nothing here has to remember to give it back (`onDispose`).
+    void ctx
+        .document(id)
+        .then((opened) => {
+            if (containerId.value !== id) {
                 return;
             }
-            loaded.value = false;
-            // The lease is the platform's to release: `ctx.document` ties it to this view's lifetime,
-            // which is why nothing here has to remember to give it back (`onDispose`).
-            void ctx
-                .document(id)
-                .then((opened) => {
-                    if (containerId.value !== id) {
-                        return;
-                    }
-                    handle.value = opened;
-                    history = new UndoManager(opened.doc, {});
-                    stopUpdates = opened.onRemoteUpdate(() => refresh());
-                    refresh();
-                    return opened.ready.then(() => {
-                        if (containerId.value !== id) {
-                            return;
-                        }
-                        status.value = "ready";
-                        refresh();
-                        loaded.value = true;
-                    });
-                })
-                .catch(() => {
-                    // A document that cannot be opened still has to stop the canvas waiting for it;
-                    // `status` is what says why.
-                    status.value = "forbidden";
-                    loaded.value = true;
-                });
-        },
-        { immediate: true }
-    );
+            handle.value = opened;
+            state.history = new UndoManager(opened.doc, {});
+            state.stopUpdates = opened.onRemoteUpdate(() => refresh(state));
+            refresh(state);
+            return opened.ready.then(() => {
+                if (containerId.value !== id) {
+                    return;
+                }
+                status.value = "ready";
+                refresh(state);
+                loaded.value = true;
+            });
+        })
+        .catch(() => {
+            // A document that cannot be opened still has to stop the canvas waiting for it;
+            // `status` is what says why.
+            status.value = "forbidden";
+            loaded.value = true;
+        });
+}
+
+/**
+ * Runs an undo or a redo and re-reads the graph.
+ *
+ * The re-read is the same one every local write does: Loro's subscription is for changes that
+ * arrive from somewhere else, and this change came from here.
+ */
+function stepHistory(state: GraphDocumentState, direction: "undo" | "redo"): boolean {
+    const { history } = state;
+    if (!history) {
+        return false;
+    }
+    const moved = direction === "undo" ? history.undo() : history.redo();
+    if (moved) {
+        refresh(state);
+    }
+    return moved;
+}
+
+/**
+ * The document half of {@link useWorkflowGraph}: opens the container's graph document whenever the id
+ * changes, keeps `graph` re-read from it, and answers the writes and the undo history.
+ */
+function openGraphDocument(ctx: ContainerContext, containerId: Ref<string>, refs: GraphRefs): GraphDocument {
+    const state: GraphDocumentState = {
+        ctx,
+        containerId,
+        refs,
+        handle: shallowRef<DocumentHandle>(),
+        stopUpdates: undefined,
+        history: undefined
+    };
+
+    watch(containerId, (id) => switchDocument(state, id), { immediate: true });
 
     onBeforeUnmount(() => {
-        stopUpdates?.();
-        history = undefined;
+        state.stopUpdates?.();
+        state.history = undefined;
     });
 
-    /**
-     * Runs an undo or a redo and re-reads the graph.
-     *
-     * The re-read is the same one every local write does: Loro's subscription is for changes that
-     * arrive from somewhere else, and this change came from here.
-     */
-    function step(direction: "undo" | "redo"): boolean {
-        if (!history) {
-            return false;
-        }
-        const moved = direction === "undo" ? history.undo() : history.redo();
-        if (moved) {
-            refresh();
-        }
-        return moved;
-    }
-
-    return { write, step };
+    return {
+        write: (change, merging) => writeGraph(state, change, merging),
+        step: (direction) => stepHistory(state, direction)
+    };
 }
 
 /**

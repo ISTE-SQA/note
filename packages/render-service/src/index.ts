@@ -1,7 +1,8 @@
 import { Worker } from "bullmq";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
+import type { Config } from "./config.js";
 import { loadConfig } from "./config.js";
-import { createLogger } from "./logger.js";
+import { createLogger, type Logger } from "./logger.js";
 import { PlatformClient } from "./platform.js";
 import { RenderRefusal, Renderer } from "./renderer.js";
 import { ShellProxy } from "./shell-proxy.js";
@@ -44,48 +45,15 @@ async function main(): Promise<void> {
     }
     const renderer = new Renderer(config, log, pageOrigin);
 
-    const worker = new Worker<ExportJobPayload>(
-        queueName,
-        async (job) => {
-            const exportJobId = job.data.exportJobId;
-            if (!exportJobId) {
-                // Nothing to report a failure against; a malformed payload is a platform bug.
-                throw new Error("an export job arrived with no export job id");
-            }
-
-            // Fetching the details is also what moves the job to `running`, so a job whose renderer
-            // died mid-render is distinguishable from one that was never picked up.
-            const details = await platform.details(exportJobId);
-            log.info({ exportJobId, containerId: details.containerId, mimeType: details.mimeType }, "rendering");
-
-            let bytes: Uint8Array;
-            try {
-                bytes = await renderer.render(details);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                await platform.failure(exportJobId, describe(error));
-                if (error instanceof RenderRefusal) {
-                    // Deterministic: retrying would produce the same refusal twice more and delay
-                    // nothing but the answer.
-                    log.info({ exportJobId, reason: message }, "render refused");
-                    return;
-                }
-                throw error;
-            }
-
-            await platform.result(exportJobId, bytes);
-            log.info({ exportJobId, size: bytes.byteLength }, "rendered");
+    const worker = new Worker<ExportJobPayload>(queueName, (job) => renderJob(job.data, { platform, renderer, log }), {
+        connection: {
+            url: config.REDIS_URL,
+            // BullMQ blocks on Redis for its `brpoplpush`; a retry limit would abort those reads.
+            maxRetriesPerRequest: null
         },
-        {
-            connection: {
-                url: config.REDIS_URL,
-                // BullMQ blocks on Redis for its `brpoplpush`; a retry limit would abort those reads.
-                maxRetriesPerRequest: null
-            },
-            prefix: queuePrefix,
-            concurrency: config.RENDER_CONCURRENCY
-        }
-    );
+        prefix: queuePrefix,
+        concurrency: config.RENDER_CONCURRENCY
+    });
 
     worker.on("failed", (job, error) => {
         log.error({ err: error, jobId: job?.id, exportJobId: job?.data.exportJobId }, "export job failed");
@@ -95,24 +63,7 @@ async function main(): Promise<void> {
         log.error({ err: error }, "worker error");
     });
 
-    /**
-     * A liveness probe, and the only HTTP this process serves. A worker with no port is a worker an
-     * orchestrator cannot tell apart from a hung one (M9 deploys this to Kubernetes), and the e2e
-     * suite needs something to wait for before it asks for an export.
-     *
-     * Deliberately not a readiness probe: it does not touch Redis or launch Chromium. "This process
-     * is alive" is the whole claim, and a probe that restarted the pod over a Redis blip would be
-     * worse than none — BullMQ reconnects by itself.
-     */
-    const health = createServer((request, response) => {
-        if (request.url === "/health") {
-            response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ status: "ok", queue: queueName }));
-            return;
-        }
-        response.writeHead(404).end();
-    });
-    health.listen(config.RENDER_HEALTH_PORT, config.RENDER_HEALTH_HOST);
+    const health = serveHealth(config);
 
     let shuttingDown = false;
     const shutdown = async (signal: string): Promise<void> => {
@@ -137,6 +88,68 @@ async function main(): Promise<void> {
     });
 
     log.info({ queue: `${queuePrefix}:${queueName}`, concurrency: config.RENDER_CONCURRENCY }, "render service ready");
+}
+
+/**
+ * One export job: its details fetched (which marks it running), rendered, and the result or the
+ * failure reported to the platform. A refusal is reported and not retried; anything else is
+ * rethrown so BullMQ retries it.
+ */
+async function renderJob(
+    data: ExportJobPayload,
+    deps: { platform: PlatformClient; renderer: Renderer; log: Logger }
+): Promise<void> {
+    const { platform, renderer, log } = deps;
+    const exportJobId = data.exportJobId;
+    if (!exportJobId) {
+        // Nothing to report a failure against; a malformed payload is a platform bug.
+        throw new Error("an export job arrived with no export job id");
+    }
+
+    // Fetching the details is also what moves the job to `running`, so a job whose renderer
+    // died mid-render is distinguishable from one that was never picked up.
+    const details = await platform.details(exportJobId);
+    log.info({ exportJobId, containerId: details.containerId, mimeType: details.mimeType }, "rendering");
+
+    let bytes: Uint8Array;
+    try {
+        bytes = await renderer.render(details);
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await platform.failure(exportJobId, describe(error));
+        if (error instanceof RenderRefusal) {
+            // Deterministic: retrying would produce the same refusal twice more and delay
+            // nothing but the answer.
+            log.info({ exportJobId, reason: message }, "render refused");
+            return;
+        }
+        throw error;
+    }
+
+    await platform.result(exportJobId, bytes);
+    log.info({ exportJobId, size: bytes.byteLength }, "rendered");
+}
+
+/**
+ * A liveness probe, and the only HTTP this process serves. A worker with no port is a worker an
+ * orchestrator cannot tell apart from a hung one (M9 deploys this to Kubernetes), and the e2e
+ * suite needs something to wait for before it asks for an export.
+ *
+ * Deliberately not a readiness probe: it does not touch Redis or launch Chromium. "This process
+ * is alive" is the whole claim, and a probe that restarted the pod over a Redis blip would be
+ * worse than none — BullMQ reconnects by itself.
+ */
+function serveHealth(config: Config): Server {
+    const health = createServer((request, response) => {
+        if (request.url === "/health") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ status: "ok", queue: queueName }));
+            return;
+        }
+        response.writeHead(404).end();
+    });
+    health.listen(config.RENDER_HEALTH_PORT, config.RENDER_HEALTH_HOST);
+    return health;
 }
 
 /**

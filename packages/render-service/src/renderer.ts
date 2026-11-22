@@ -1,4 +1,4 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import type { Config } from "./config.js";
 import { safeUrl, type Logger } from "./logger.js";
 import { PDF, PNG, type RenderJobDetails } from "./platform.js";
@@ -22,6 +22,27 @@ import { pageUrl } from "./shell-proxy.js";
  * which is Chromium's own pagination and the right answer for a thousand rows.
  */
 const maxPageHeightPx = 200 * 96;
+
+/**
+ * Whether the export page is ready, or the reason it says it never will be — whichever it sets
+ * first. Undefined means ready.
+ */
+function readiness(page: Page, timeoutMs: number): Promise<string | undefined> {
+    return Promise.race([
+        page
+            .waitForSelector('[data-export-ready="true"]', {
+                state: "attached",
+                timeout: timeoutMs
+            })
+            .then(() => undefined),
+        page
+            .waitForSelector("[data-export-error]", {
+                state: "attached",
+                timeout: timeoutMs
+            })
+            .then(async (handle) => (await handle.getAttribute("data-export-error")) ?? "unknown")
+    ]);
+}
 
 export class Renderer {
     private browser: Browser | undefined;
@@ -71,20 +92,7 @@ export class Renderer {
             // raced against the page's way of saying it never will. Without the second half every
             // "no plugin provides this container type" would arrive as a timeout with no reason in
             // it. `Promise.race` handles both rejections itself, so the loser cannot go unhandled.
-            const refusal = await Promise.race([
-                page
-                    .waitForSelector('[data-export-ready="true"]', {
-                        state: "attached",
-                        timeout: this.config.RENDER_TIMEOUT_MS
-                    })
-                    .then(() => undefined),
-                page
-                    .waitForSelector("[data-export-error]", {
-                        state: "attached",
-                        timeout: this.config.RENDER_TIMEOUT_MS
-                    })
-                    .then(async (handle) => (await handle.getAttribute("data-export-error")) ?? "unknown")
-            ]);
+            const refusal = await readiness(page, this.config.RENDER_TIMEOUT_MS);
             if (refusal !== undefined) {
                 // The page has decided; a second attempt would ask the same question again.
                 throw new RenderRefusal(refusal);
@@ -126,31 +134,7 @@ export class Renderer {
                 );
             }
 
-            // `screen`, not `print`. What the export page shows *is* the exportable projection —
-            // laid out at a page-like width with a white background — and emulating print media here
-            // would hand the plugin's stylesheet a second, untested layout to be wrong in.
-            await page.emulateMedia({ media: "screen" });
-
-            // A projection with a size of its own (`data-export-page="fit"`, `ExportView.vue`) is
-            // printed on a page cut to it. Its padding is the margin, so the page adds none.
-            const fitted = page.locator('.note-export[data-export-page="fit"] .note-export-page');
-            const box = (await fitted.count()) > 0 ? await fitted.boundingBox() : null;
-            if (box) {
-                return await page.pdf({
-                    // Rounded up: a page a fraction of a pixel shorter than its content breaks the
-                    // last line onto a second page.
-                    width: `${Math.ceil(box.width) + 1}px`,
-                    height: `${Math.min(Math.ceil(box.height) + 1, maxPageHeightPx)}px`,
-                    printBackground: true,
-                    margin: { top: "0", bottom: "0", left: "0", right: "0" }
-                });
-            }
-
-            return await page.pdf({
-                format: this.config.RENDER_PAGE_FORMAT,
-                printBackground: true,
-                margin: { top: "16mm", bottom: "16mm", left: "14mm", right: "14mm" }
-            });
+            return await this.printPdf(page);
         } catch (error) {
             if (error instanceof RenderRefusal) {
                 throw error;
@@ -162,6 +146,38 @@ export class Renderer {
             // that was in its URL.
             await context.close().catch(() => undefined);
         }
+    }
+
+    /**
+     * The page as a PDF, on screen media: on a page cut to the projection when it has a size of its
+     * own, and otherwise on the configured format with the house margins.
+     */
+    private async printPdf(page: Page): Promise<Buffer> {
+        // `screen`, not `print`. What the export page shows *is* the exportable projection —
+        // laid out at a page-like width with a white background — and emulating print media here
+        // would hand the plugin's stylesheet a second, untested layout to be wrong in.
+        await page.emulateMedia({ media: "screen" });
+
+        // A projection with a size of its own (`data-export-page="fit"`, `ExportView.vue`) is
+        // printed on a page cut to it. Its padding is the margin, so the page adds none.
+        const fitted = page.locator('.note-export[data-export-page="fit"] .note-export-page');
+        const box = (await fitted.count()) > 0 ? await fitted.boundingBox() : null;
+        if (box) {
+            return await page.pdf({
+                // Rounded up: a page a fraction of a pixel shorter than its content breaks the
+                // last line onto a second page.
+                width: `${Math.ceil(box.width) + 1}px`,
+                height: `${Math.min(Math.ceil(box.height) + 1, maxPageHeightPx)}px`,
+                printBackground: true,
+                margin: { top: "0", bottom: "0", left: "0", right: "0" }
+            });
+        }
+
+        return await page.pdf({
+            format: this.config.RENDER_PAGE_FORMAT,
+            printBackground: true,
+            margin: { top: "16mm", bottom: "16mm", left: "14mm", right: "14mm" }
+        });
     }
 
     async close(): Promise<void> {

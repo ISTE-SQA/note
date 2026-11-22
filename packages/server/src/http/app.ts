@@ -378,9 +378,9 @@ function buildIdentityServices(
     const authService = new AuthService(db, config, server.log);
     const passkeyService = new PasskeyService(db, config, server.log);
     // The transcript is the chat container's own `chat@1` document, so this needs the CRDT service and
-    // a way onto the wire. `sync` is built two hundred lines below — it needs the websocket plugin —
-    // and referencing it from inside the closure is safe for the same reason `attachContent` is: no
-    // chat is written before the server is listening.
+    // a way onto the wire. `sync` is built later in `buildApp` — it needs the websocket plugin — and
+    // reaching it through `late` from inside the closure is safe for the same reason `attachContent`
+    // is: no chat is written before the server is listening.
     const chatService = new ChatService(
         db,
         data.acl,

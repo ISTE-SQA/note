@@ -61,39 +61,6 @@ import { childCounts, toDto } from "./service.js";
  * why `container_removal` carries a `created_at` at all.
  */
 /**
- * Every container an account may read: the seeds, and everything beneath them.
- *
- * ### Why this is a loop and not a recursive CTE
- *
- * It was one, and the rule it expressed was right — the seeds are what this account owns and what has
- * been granted to it, and readability is inherited down the tree. What was wrong was what Postgres
- * did with it. A recursive CTE's cardinality is guessed at ten times the seed, so for an account
- * owning ten thousand containers the recursive term is estimated at **712,789 rows against 2,677
- * actual**, and against an estimate like that a merge join looks cheaper than index lookups. The plan
- * it chose sequentially scanned and *externally sorted the entire `container` table* once per level
- * of depth — `Seq Scan on container child (actual rows=65341)`, `Sort Method: external sort
- * Disk: 2944kB`, `loops=4` — and did it again for every page of the copy.
- *
- * That is a cliff rather than a slope: for an account with one container the planner picks the index
- * and the same query costs 1.3 ms, and it is only once *your own* set is large that it gives up and
- * reads the instance. So the cost of a big account's copy was set by how much **everybody else** had,
- * which is exactly backwards.
- *
- * A level at a time, the frontier is a real array rather than an estimate, so every level is an index
- * range scan on `container_parent_sort_idx` over the frontier — and nothing outside the readable set
- * is ever touched. Measured on the development instance (64,100 containers), whole readable set:
- *
- * | readable | as a CTE, per copy | as a descent |
- * |---|---|---|
- * | 5,276 | 492 ms | **23 ms** |
- * | 10,068 | 990 ms | **28 ms** |
- * | 15,565 | 1,536 ms | **42 ms** |
- *
- * A descent still dedupes, for a reason that is not about cycles — see the comment on `seen` below.
- * The loop is bounded anyway, because a corrupt parent chain must not be able to spin a request for
- * ever.
- */
-/**
  * How long a copy's readable set is kept between its pages, and how many ids may be held at once.
  *
  * The set is derived per **copy**, not per page, and this is what makes that possible without a
@@ -212,6 +179,39 @@ function upperBound(sorted: readonly string[], after: string): number {
     return low;
 }
 
+/**
+ * Every container an account may read: the seeds, and everything beneath them.
+ *
+ * ### Why this is a loop and not a recursive CTE
+ *
+ * It was one, and the rule it expressed was right — the seeds are what this account owns and what has
+ * been granted to it, and readability is inherited down the tree. What was wrong was what Postgres
+ * did with it. A recursive CTE's cardinality is guessed at ten times the seed, so for an account
+ * owning ten thousand containers the recursive term is estimated at **712,789 rows against 2,677
+ * actual**, and against an estimate like that a merge join looks cheaper than index lookups. The plan
+ * it chose sequentially scanned and *externally sorted the entire `container` table* once per level
+ * of depth — `Seq Scan on container child (actual rows=65341)`, `Sort Method: external sort
+ * Disk: 2944kB`, `loops=4` — and did it again for every page of the copy.
+ *
+ * That is a cliff rather than a slope: for an account with one container the planner picks the index
+ * and the same query costs 1.3 ms, and it is only once *your own* set is large that it gives up and
+ * reads the instance. So the cost of a big account's copy was set by how much **everybody else** had,
+ * which is exactly backwards.
+ *
+ * A level at a time, the frontier is a real array rather than an estimate, so every level is an index
+ * range scan on `container_parent_sort_idx` over the frontier — and nothing outside the readable set
+ * is ever touched. Measured on the development instance (64,100 containers), whole readable set:
+ *
+ * | readable | as a CTE, per copy | as a descent |
+ * |---|---|---|
+ * | 5,276 | 492 ms | **23 ms** |
+ * | 10,068 | 990 ms | **28 ms** |
+ * | 15,565 | 1,536 ms | **42 ms** |
+ *
+ * A descent still dedupes, for a reason that is not about cycles — see the comment on `seen` below.
+ * The loop is bounded anyway, because a corrupt parent chain must not be able to spin a request for
+ * ever.
+ */
 async function readableIds(tx: Executor, userId: string): Promise<string[]> {
     const seeds = await tx.execute<{ id: string; live: boolean }>(sql`
         select c.id, c.deleted_at is null as live from ${containers} c where c.owner_id = ${userId}

@@ -614,7 +614,7 @@ async function userFrame(
             return;
         case "agentApprove":
             await deps.agent.approve(owner, message);
-            break;
+            return;
         case "agentFinalize":
             await deps.agent.finalize(owner, message.chatId);
             return;

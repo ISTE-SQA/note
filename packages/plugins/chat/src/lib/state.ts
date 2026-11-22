@@ -1,62 +1,39 @@
-import { bound, describeError, logger, platform } from "./context.js";
+import { bound, logger, platform } from "./context.js";
+import { api, report } from "./chat-api.js";
 import { importMessageTables } from "./message-tables.js";
-import type { PlatformChannel, PluginContext } from "@note/plugin-api";
-import type {
-    AgentEvent,
-    AgentMode,
-    AgentModel,
-    AgentModelsResponse,
-    Chat,
-    ChatNode,
-    ChatStep,
-    ChatSummary,
-    ChatTranscript
-} from "@note/protocol";
 import {
-    computed,
-    nextTick,
-    ref,
-    shallowRef,
-    triggerRef,
-    watch,
-    type ComputedRef,
-    type Ref,
-    type ShallowRef
-} from "vue";
+    buildTurns,
+    childrenOf,
+    linkNode,
+    putNode,
+    revive,
+    unfinished,
+    type ChatTurn,
+    type LiveTurn,
+    type SessionState
+} from "./session-tree.js";
+import { readUnsent, writeUnsent, type UnsentPrompt } from "./unsent.js";
+import type { PlatformChannel, PluginContext } from "@note/plugin-api";
+import type { AgentEvent, AgentMode, Chat, ChatNode, ChatStep } from "@note/protocol";
+import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
+
+// Moved out of this module; kept importable from here until the importers name the new paths.
+export type { ChatTurn } from "./session-tree.js";
+export {
+    agentBlank,
+    agentButtonLabel,
+    agentRequests,
+    draftChatPending,
+    newChat,
+    openAgent,
+    recentChats,
+    refreshRecentChats,
+    showChat,
+    startDraftChat
+} from "./agent-tab.js";
+export { agentModels, agentProvider, defaultModel, ensureAgentModelsLoaded } from "./agent-models.js";
 
 let channel: PlatformChannel | undefined;
-
-/**
- * The platform routes this plugin reads and writes, as methods.
- *
- * A shim over `ctx.core.request` rather than a call at each site, because the paths are the same
- * paths the shell's own client used and spelling them inline would spread `/api/chats/${…}` through
- * six files. `platform.api` in the manifest is what permits them; anything else is refused by the
- * shell before it is sent.
- */
-const api = {
-    chatTranscript: (containerId: string): Promise<ChatTranscript> =>
-        platform().core.request<ChatTranscript>(`/api/chats/${encodeURIComponent(containerId)}`),
-    createChat: (body: Record<string, unknown> = {}): Promise<Chat> =>
-        platform().core.request<Chat>("/api/chats", { method: "POST", body }),
-    updateChat: (containerId: string, patch: Record<string, unknown>): Promise<Chat> =>
-        platform().core.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}`, {
-            method: "PATCH",
-            body: patch
-        }),
-    setActiveChatNode: (containerId: string, body: Record<string, unknown>): Promise<void> =>
-        platform().core.request<void>(`/api/chats/${encodeURIComponent(containerId)}/active`, {
-            method: "POST",
-            body
-        }),
-    forkChat: (containerId: string, body: Record<string, unknown>): Promise<Chat> =>
-        platform().core.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}/fork`, {
-            method: "POST",
-            body
-        }),
-    listChats: (): Promise<ChatSummary[]> => platform().core.request<ChatSummary[]>("/api/chats"),
-    agentModels: (): Promise<AgentModelsResponse> => platform().core.request<AgentModelsResponse>("/api/agent/models")
-};
 
 /**
  * The agent's chats, client side (Note.md §8.1).
@@ -76,32 +53,6 @@ const api = {
  * One session per chat container, cached: the agent panel and a chat open in a tab are two views of
  * the same conversation and must not be two copies of it.
  */
-
-/** A message as the timeline renders it, with everything the version switcher needs. */
-export interface ChatTurn {
-    node: ChatNode;
-    /** True while this is the answer being streamed rather than a stored one. */
-    streaming: boolean;
-    /** This message and its siblings — the versions of this turn — oldest first. */
-    versions: ChatNode[];
-    /** Which of them is showing. */
-    version: number;
-}
-
-/** What a turn looks like while it is happening. Discarded when the settled node arrives. */
-interface LiveTurn {
-    nodeId: string;
-    parentId: string;
-    /**
-     * What the model has said **in the round it is in** — the answer, unless a tool call follows, in
-     * which case it was narration and becomes a `said` row on the rail. Both buffers empty at every
-     * call for the same reason: a round is over, and what it produced is now a row.
-     */
-    answer: string;
-    thinking: string;
-    steps: ChatStep[];
-    startedAt: number;
-}
 
 /**
  * One chat container's conversation as every view of it shares it: the tree, the running turn, and
@@ -184,6 +135,14 @@ export function chatSession(chatId: string): ChatSession {
  */
 export function turnResuming(chatId: string): void {
     sessions.get(chatId)?.resuming();
+}
+
+/**
+ * The session for a chat container if one has been made, and none otherwise — for a reader that must
+ * not create a transcript just by asking (the agent's tab, in `agent-tab.ts`).
+ */
+export function knownSession(chatId: string): ChatSession | undefined {
+    return sessions.get(chatId);
 }
 
 /**
@@ -282,172 +241,6 @@ function sendWhenOnline(s: SessionState): void {
 function adoptChat(s: SessionState, seeded: Chat): void {
     s.chat.value = seeded;
     s.loaded = true;
-}
-
-/**
- * What the functions of one chat session share — the state `createChatSession` used to close over,
- * made an explicit object so each operation can be a function of its own below.
- */
-interface SessionState {
-    readonly chatId: string;
-    readonly chat: Ref<Chat | undefined>;
-    /** Every node of the tree, including the versions that are not on the active path. */
-    readonly nodes: ShallowRef<Map<string, ChatNode>>;
-    readonly live: Ref<LiveTurn | undefined>;
-    readonly loading: Ref<boolean>;
-    /** See the declaration in `createChatSession`. */
-    readonly unsent: Ref<UnsentPrompt | undefined>;
-    readonly steering: Ref<{ id: string; text: string }[]>;
-    /** The active conversation, root first ({@link buildTurns}). */
-    readonly turns: ComputedRef<ChatTurn[]>;
-    /** The context the *next* turn carries; set by the panel from its view group. */
-    context: string[];
-    loaded: boolean;
-    refreshing: Promise<void> | undefined;
-}
-
-/** Stores or replaces one node of the tree, and tells the views the tree changed. */
-function putNode(s: SessionState, node: ChatNode): void {
-    s.nodes.value.set(node.id, node);
-    triggerRef(s.nodes);
-}
-
-/** Points a parent — or the chat itself, for a root — at its new active child. */
-function linkNode(s: SessionState, parentId: string | null, childId: string): void {
-    if (parentId === null) {
-        if (s.chat.value) {
-            s.chat.value = { ...s.chat.value, activeChildId: childId };
-        }
-        return;
-    }
-    const parent = s.nodes.value.get(parentId);
-    if (parent) {
-        s.nodes.value.set(parentId, { ...parent, activeChildId: childId });
-        triggerRef(s.nodes);
-    }
-}
-
-/** The children of a branch point, oldest first — the versions the switcher walks. */
-function childrenOf(s: SessionState, parentId: string | null): ChatNode[] {
-    return [...s.nodes.value.values()]
-        .filter((node) => node.parentId === parentId)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-}
-
-/**
- * A live turn again, built from the node the server has stored.
- *
- * The inverse of what `parked` does. A window that watched a turn stop on a question threw its
- * live turn away — correctly: nothing was streaming, and the stored node was the whole truth —
- * and the events of every round *after* the answer then had nothing to be applied to. They were
- * dropped, and the transcript went on saying "Waiting for you" until the turn settled.
- *
- * The stored node is where to start from rather than an empty turn: it is a round old at worst,
- * and `overlay` takes the longer of the two, so starting empty would make the answer so far
- * disappear until the next token arrived.
- */
-function revive(s: SessionState, nodeId: string): LiveTurn | undefined {
-    const node = s.nodes.value.get(nodeId);
-    if (!node || node.role !== "agent" || node.parentId === null) {
-        return undefined;
-    }
-    return {
-        nodeId: node.id,
-        parentId: node.parentId,
-        answer: node.content,
-        thinking: "",
-        steps: node.steps,
-        startedAt: Date.now()
-    };
-}
-
-/** The stored node, with whatever this window has watched arrive since it was written. */
-function overlay(node: ChatNode, running: LiveTurn): ChatNode {
-    const steps = running.thinking.trim()
-        ? [...running.steps, { kind: "thinking" as const, text: running.thinking }]
-        : running.steps;
-    return {
-        ...node,
-        content: running.answer.length > node.content.length ? running.answer : node.content,
-        steps: steps.length >= node.steps.length ? steps : node.steps
-    };
-}
-
-/**
- * The active conversation, root first, as the timeline draws it: the path the pointers describe, with
- * the turn in flight laid over it.
- */
-function buildTurns(s: SessionState): ChatTurn[] {
-    const list: ChatTurn[] = [];
-    let parentId: string | null = null;
-    let currentId = s.chat.value?.activeChildId ?? null;
-    // Bounded by the node count: the pointers are written by four different operations and a cycle
-    // among them would otherwise hang the render rather than show a wrong conversation.
-    for (let depth = 0; currentId && depth <= s.nodes.value.size; depth += 1) {
-        const node: ChatNode | undefined = s.nodes.value.get(currentId);
-        if (!node) {
-            break;
-        }
-        const versions = childrenOf(s, parentId);
-        const unfinishedNode = node.status === "running" || node.status === "awaiting";
-        list.push({
-            // The stored node is a **round** old at worst (ADR 0009): the server writes it at
-            // every round boundary, and the tokens between those boundaries only exist on the
-            // socket. So when this window is watching the same turn, what it has seen is laid
-            // over what was stored — and "laid over" means the longer of the two, because a
-            // window that joined late has seen less than the row holds and one that has been
-            // here all along has seen more.
-            node: unfinishedNode && s.live.value?.nodeId === node.id ? overlay(node, s.live.value) : node,
-            // A stored node can be unfinished: a window that reloaded mid-turn reads one, and it
-            // should still offer Stop and "answer now" rather than the copy buttons that belong
-            // to a settled answer.
-            streaming: unfinishedNode,
-            versions,
-            version: Math.max(
-                0,
-                versions.findIndex((candidate) => candidate.id === node.id)
-            )
-        });
-        parentId = node.id;
-        currentId = node.activeChildId;
-    }
-
-    // The turn in flight, which has no stored node yet. Appended only when it belongs at the end
-    // of *this* path — a turn started on a branch the user has since switched away from keeps
-    // streaming into that branch, and showing it here would attach it to the wrong prompt.
-    const running = s.live.value;
-    if (running && (list.at(-1)?.node.id === running.parentId || list.length === 0)) {
-        list.push({
-            node: {
-                id: running.nodeId,
-                chatId: s.chatId,
-                parentId: running.parentId,
-                activeChildId: null,
-                role: "agent",
-                content: running.answer,
-                steps: running.thinking.trim()
-                    ? [...running.steps, { kind: "thinking", text: running.thinking }]
-                    : running.steps,
-                // A running turn has no document yet: it is written when the answer settles.
-                containerId: null,
-                status: "running",
-                model: s.chat.value?.model ?? null,
-                error: null,
-                context: [],
-                createdAt: new Date(running.startedAt).toISOString()
-            },
-            streaming: true,
-            versions: [],
-            version: 0
-        });
-    }
-    return list;
-}
-
-/** True while the transcript's last word is an answer the server has not finished writing. */
-function unfinished(s: SessionState): boolean {
-    const last = s.turns.value.at(-1)?.node;
-    return last?.status === "running" || last?.status === "awaiting";
 }
 
 /** The first read of the transcript; once it has happened, a re-read ({@link refreshTranscript}). */
@@ -1018,323 +811,11 @@ function markResuming(s: SessionState): void {
     s.live.value ??= revive(s, last.id);
 }
 
-/** Logs a failure and tells the person, with the error's own description. */
-function report(message: string, error: unknown): void {
-    logger.warn(message, error);
-    platform().ui.toast(message, { kind: "error", description: describeError(error) });
-}
-
-/**
- * A prompt written with no server, kept until there is one.
- *
- * **Why this is not the outbox.** The desktop app's outbox (ADR 0042) replays *HTTP requests*, and a
- * prompt is not one: `agentSend` is a socket frame, because a turn has to stream and a request that
- * returns once cannot. So the queue for this lives here, in the plugin that owns the conversation.
- *
- * It is not the socket's own queue either, though that would nearly work — {@link Connection.send}
- * holds frames while the socket is down and flushes them on `welcome`, which is why a prompt written
- * offline already reached the agent on reconnect *within one session*. What it cannot survive is a
- * reload or a restart, which is most of what "offline" means to somebody who closed a laptop. Two
- * queues would then double-send, so this one is the only one: nothing goes to the socket until there
- * is a socket to go to.
- *
- * In `localStorage` because it is a fact about this browser and this machine rather than about the
- * account — the same reasoning as the offline setting and the what-changed record — and keyed by chat
- * so that two conversations do not overwrite each other's waiting prompt.
- */
-interface UnsentPrompt {
-    userNodeId: string;
-    agentNodeId: string;
-    parentId: string | null;
-    text: string;
-    model?: string;
-    context: string[];
-    writtenAt: string;
-}
-
-const unsentPrefix = "note.agent.unsent";
-
-/** The `localStorage` key a chat's unsent prompt is kept under. */
-function unsentKey(chatId: string): string {
-    return `${unsentPrefix}.${chatId}`;
-}
-
-/** The prompt a chat is holding, if this browser has one. */
-function readUnsent(chatId: string): UnsentPrompt | undefined {
-    try {
-        const held = localStorage.getItem(unsentKey(chatId));
-        return held ? (JSON.parse(held) as UnsentPrompt) : undefined;
-    } catch {
-        // A private window, cleared site data, a policy. The cost is one prompt not restored, which is
-        // strictly better than a throw on the way into a conversation.
-        return undefined;
-    }
-}
-
-/** Keeps a chat's unsent prompt, or forgets it when given none. */
-function writeUnsent(chatId: string, prompt: UnsentPrompt | undefined): void {
-    try {
-        if (prompt) {
-            localStorage.setItem(unsentKey(chatId), JSON.stringify(prompt));
-        } else {
-            localStorage.removeItem(unsentKey(chatId));
-        }
-    } catch {
-        // Full, or refused. It still goes on reconnect within this session; only the restart survives
-        // it, and there is nothing useful to tell somebody about that here.
-    }
-}
-
 /** The `agent` channel, opened on first use so that a session built before `activate` still works. */
 function socket(): PlatformChannel {
     channel ??= platform().core.channel("agent");
     return channel;
 }
-
-// --- the agent's tab ---------------------------------------------------------------------------------
-
-/**
- * The agent is a **tab** (§8.1), and this is everything that follows from that.
- *
- * It used to be a split pane on the right with a header of its own, which made it the one part of the
- * shell that did not obey the shell's own rules: it could not be moved, split, reordered or dragged to
- * a second monitor's pane, it needed a button to be "opened as a tab" — an admission that the tab was
- * the better shape — and it spent a strip of every window on a title bar saying "Agent" beside a close
- * button the tab strip already provides. A conversation is a thing you look at, so it goes where the
- * things you look at go, and the corner button is the door to it rather than a panel toggle.
- *
- * The tab exists before the conversation does. `layout.kind === "chat"` with no container is a draft:
- * an empty transcript with a live composer, costing nothing, because a conversation begins when
- * somebody says something. The first message creates the container and points this same tab at it.
- */
-
-/** The person's recent chats, for the agent's list; refreshed by {@link refreshRecentChats}. */
-export const recentChats: Ref<ChatSummary[]> = ref([]);
-
-/** Re-reads {@link recentChats}; a failure leaves the list as it was. */
-export async function refreshRecentChats(): Promise<void> {
-    try {
-        recentChats.value = await api.listChats();
-    } catch (error) {
-        logger.warn("could not list recent chats", error);
-    }
-}
-
-/**
- * Bumped by every request for the agent, including the ones made while its tab is already in front.
- *
- * A flag cannot express "asked again" — a watcher on a boolean that is already `true` never fires —
- * and asking again is exactly what pressing the button a second time means: put the cursor in the box.
- */
-export const agentRequests: Ref<number> = ref(0);
-
-/**
- * Says "again" — after the layout has caught up.
- *
- * The order matters and is easy to get wrong. Whoever answers this reads whether it is the tab in
- * front, and that reaches it as a prop: activating a tab and bumping the counter in the same tick has
- * the listener asking the question one render too early and deciding, correctly for the frame it is
- * looking at, that the request was not for it.
- */
-async function askAgain(): Promise<void> {
-    await nextTick();
-    agentRequests.value += 1;
-}
-
-/**
- * The agent's tab, through the platform (ADR 0052).
- *
- * `VIEW` is this plugin's own view — the draft, the conversation that has not started — and the tab
- * holding it is the agent's tab whether or not there is a container in it yet. That is the whole of
- * what used to be `layout.kind === "chat"`, and it is the shell's to store, find, activate and put a
- * container into, because it is the shell's layout.
- *
- * `placement: "column"` is a request rather than an instruction: the shell decides whether the window
- * can afford a pane of its own beside everything that is open, and gives a tab in the pane already
- * there when it cannot. Those numbers moved with it — they are about how wide a pane may get, which
- * is not a thing a bundle can know.
- */
-const VIEW = "chat";
-
-const agentTab = (): ComputedRef<{ tabId: string; containerId: string | null; visible: boolean } | undefined> =>
-    platform().ui.views.tab(VIEW) as ComputedRef<
-        { tabId: string; containerId: string | null; visible: boolean } | undefined
-    >;
-
-/**
- * The agent on screen with **nothing in it** — nothing said yet, waiting for a first question.
- *
- * This, and not merely "open", is when the floating button has nothing left to offer: the door is
- * open and the room behind it is empty. With a conversation on screen the button still means
- * something — *ask something else* — and hiding it there left the one place where a new chat is the
- * obvious next thing to want as the one place with no button for it.
- *
- * Empty is emptiness, not the absence of a container: a chat with no messages and a draft with no
- * chat are the same screen (`ChatView` draws one template for both), so they answer the same here.
- * A session nobody has opened yet is not called empty — it is unknown, and the button showing for a
- * moment longer is the cheaper mistake.
- */
-export const agentBlank: ComputedRef<boolean> = computed(() => {
-    const open = bound() ? agentTab().value : undefined;
-    if (!open || !open.visible) {
-        return false;
-    }
-    if (!open.containerId) {
-        return true;
-    }
-    const session = sessions.get(open.containerId);
-    return session !== undefined && !session.loading.value && session.turns.value.length === 0;
-});
-
-/**
- * What the corner button means right now.
- *
- * Over a finished conversation it is not "the agent" — you are in it — it is *ask something else*.
- * The word on the tooltip has to say which, or the button is a shrug.
- */
-export const agentButtonLabel: ComputedRef<string> = computed(() =>
-    bound() && agentTab().value?.visible ? "New chat" : "Agent"
-);
-
-/**
- * Opens the agent, and what that means is **a new conversation**.
- *
- * It used to mean "where you were last": the id of the last chat was kept in local storage and the
- * button went back to it, on the argument that returning to a half-finished conversation is what
- * somebody pressing it usually wants. Reported on 2026-08-29 as the opposite — "the agent button
- * should always open a new agent chat, not just the last one where I did stuff". It is the right
- * report. A button in the corner of every screen is how a question gets asked, and a question is
- * nearly always a *new* one; going back to a conversation is a thing you do by name, from the recent
- * list or the sidebar, because you know which one you mean. The door led to the room you left rather
- * than to a fresh one, and the way back to the fresh one was a second button inside it.
- *
- * A draft costs nothing — no container is made until something is said — so this is cheap however
- * often it is pressed, and nothing is destroyed by it: the conversation it replaces in the tab is a
- * container, one row in the sidebar and one entry in the recent list away.
- *
- * The exception is the agent already on screen with nothing in it. There is no newer chat than an
- * empty one, so that is a request to put the cursor in the box.
- */
-export async function openAgent(): Promise<void> {
-    const open = agentTab().value;
-    if (open?.visible && agentBlank.value) {
-        await askAgain();
-        return;
-    }
-    if (open) {
-        // In the group already, in front or behind: it becomes a draft and comes forward.
-        await newChat();
-        return;
-    }
-    await platform().ui.views.open(VIEW, { placement: "column" });
-    // Said even for a tab that has just been made. The view is mounted in a shadow root of its own
-    // now (ADR 0052), so "was I on screen when I was created" is a question with a less certain
-    // answer than it used to have — and "put the cursor in the box" is what opening the agent means
-    // however it got there.
-    await askAgain();
-}
-
-/** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
-async function openChatTab(containerId: string): Promise<void> {
-    // The column is asked for only when there is no tab to bring forward; an open one stays put.
-    await platform().ui.views.open(VIEW, { placement: "column", containerId });
-}
-
-/** The recent-chats menu: show one of them where the agent already is. */
-export function showChat(containerId: string): void {
-    void openChatTab(containerId);
-}
-
-/**
- * "New chat" — the agent's tab goes back to being a draft, in place.
- *
- * Nothing is created and nothing is destroyed: the conversation that was there is a container with a
- * row in the sidebar and an entry in the recent list, exactly where it was a moment ago.
- */
-export async function newChat(): Promise<void> {
-    const views = platform().ui.views;
-    if (agentTab().value) {
-        views.setContainer(VIEW, null);
-        await views.open(VIEW);
-        await askAgain();
-        return;
-    }
-    await views.open(VIEW, { placement: "column" });
-    await askAgain();
-}
-
-/**
- * Makes a chat container. The one place a conversation comes into existence.
- *
- * The session is seeded from the response rather than fetched: a brand-new chat has nothing to load,
- * and a round trip here would leave whoever is about to send the first message looking at a blank.
- */
-async function createChat(): Promise<string | undefined> {
-    try {
-        const chat = await api.createChat({});
-        chatSession(chat.containerId).adopt(chat);
-        void refreshRecentChats();
-        return chat.containerId;
-    } catch (error) {
-        report("Could not start a chat", error);
-        return undefined;
-    }
-}
-
-/** True while a first message is waiting for its container. There is nothing to type into yet. */
-export const draftChatPending: Ref<boolean> = ref(false);
-
-/**
- * Turns a draft into a real conversation, in the tab the draft is in.
- *
- * Called by the draft's composer *as it sends*, so the round trip happens between pressing Enter and
- * the message appearing rather than when the tab was opened.
- */
-export async function startDraftChat(): Promise<string | undefined> {
-    draftChatPending.value = true;
-    try {
-        const containerId = await createChat();
-        if (containerId) {
-            // The same tab, now showing the conversation it just made. Not an open and not a close:
-            // the draft *became* the chat, and the tab strip should not blink.
-            platform().ui.views.setContainer(VIEW, containerId);
-        }
-        return containerId;
-    } finally {
-        draftChatPending.value = false;
-    }
-}
-
-// --- the models on offer ---------------------------------------------------------------------------
-
-/** The models the agent may use, once {@link ensureAgentModelsLoaded} has read them. */
-export const agentModels: Ref<AgentModel[]> = ref([]);
-/** Which provider is answering. `mock` is worth saying out loud rather than pretending otherwise. */
-export const agentProvider: Ref<"mock" | "litellm" | undefined> = ref(undefined);
-
-let modelsLoad: Promise<void> | undefined;
-
-/** Reads the agent's models and provider once; a failed read is forgotten, so the next call tries again. */
-export function ensureAgentModelsLoaded(): Promise<void> {
-    // No sign-in check: a plugin's bundle is only ever loaded behind the router's auth guard, so
-    // there is a session by the time anything here can be called.
-    modelsLoad ??= api
-        .agentModels()
-        .then((response) => {
-            agentModels.value = response.models;
-            agentProvider.value = response.provider;
-        })
-        .catch((error: unknown) => {
-            modelsLoad = undefined;
-            logger.warn("could not load the agent's models", error);
-        });
-    return modelsLoad;
-}
-
-/** The default model's id, for a chat that has not chosen one. */
-export const defaultModel: ComputedRef<string | undefined> = computed(
-    () => agentModels.value.find((model) => model.isDefault)?.id ?? agentModels.value[0]?.id
-);
 
 // --- the socket ------------------------------------------------------------------------------------
 

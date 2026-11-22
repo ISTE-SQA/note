@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { match, url } from "@note/protocol";
+import { match, url, type SyncContainers } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { socketHeld } from "./away.js";
 import { buildDefaults } from "./build-defaults.js";
@@ -433,7 +433,6 @@ let sealer: Sealer | undefined;
 let copyAccount: { id: string; email: string } | undefined;
 /** What a restore that is running has done so far, so the settings panel can draw a bar (ADR 0045). */
 let restoring: RestoreProgress | undefined;
-/** Where one account's copy lives: its own directory, so that opening one never touches another. */
 /**
  * The walk's progress, with a denominator from whichever half of the copy knows one.
  *
@@ -450,6 +449,7 @@ function withTotal(
     return { ...progress, ...(total !== undefined && { total }), completedAt };
 }
 
+/** Where one account's copy lives: its own directory, so that opening one never touches another. */
 function copyDirectory(userData: string, accountId: string): string {
     return join(userData, "local", "accounts", accountId);
 }
@@ -543,6 +543,49 @@ function openCopy(account: { id: string; email: string }): void {
     // where the local copy does — an installation that keeps nothing forwards the socket instead, and
     // is exactly as offline-capable as a browser tab, which is what "nothing" means.
     documents = new LocalDocuments(store, log);
+    const opened = openDatabase(dir, key, held, store, documents);
+    const openedStore = store;
+    const permissionRefresh = newPermissionRefresh();
+    blobCopy = newBlobCopy(held);
+    gateway = newGateway(held, documents, openedStore, permissionRefresh);
+    const { uploads, queued } = openOutbox(dir, key, held, openedStore, documents, opened);
+    origin.attachCopy({
+        store,
+        gateway,
+        search: opened.search,
+        projection: opened.projection,
+        model: opened.model,
+        containers: offlineContainers,
+        uploads,
+        forget: forgetContainer,
+        outbox: {
+            queue: queued,
+            // Which actions may wait is the plugin's declaration, read from the registry the
+            // shell has already fetched — which the local copy is holding, so this works with no
+            // server, which is the only time it is asked.
+            deferrable: (pluginId, action) => deferrableActions(pluginId).includes(action)
+        }
+    });
+
+    startBackground(held, openedStore, documents, origin, permissionRefresh);
+    log.info(
+        { account: account.email, dir, ms: Date.now() - openingAt, sinceLaunchMs: sinceLaunch() },
+        "opened the local copy"
+    );
+}
+
+/**
+ * The copy's database, the projection that fills it, the model and the index that read it — opened
+ * off the launch path — and the snapshots beside them. The three readers are returned as well as
+ * kept, for the parts of {@link openCopy} that are built from them.
+ */
+function openDatabase(
+    dir: string,
+    key: Sealer,
+    held: Session,
+    openedStore: LocalStore,
+    docs: LocalDocuments
+): { projection: Projection; model: ContainerModel; search: LocalSearch } {
     /**
      * The local copy's database (ADR 0041), and the index that lives in it.
      *
@@ -554,12 +597,12 @@ function openCopy(account: { id: string; email: string }): void {
     // The copy's directory, not a file: the database is a Postgres datadir whose blocks are sealed
     // (ADR 0041), and it knows the two names inside it — the one it uses and the one it imports from.
     database = new LocalDatabase(dir, key, log, { thread: true });
-    projection = new Projection(database, store, documents, log);
+    projection = new Projection(database, openedStore, docs, log);
     model = new ContainerModel(database, () => filterFieldsIn(store?.get("/api/container-types")));
     search = new LocalSearch(database, () => excerptTypesIn(store?.get("/api/container-types")));
     // A document's text moving is a row that needs reading again. The listing half comes through
     // the proxy; this is the half the CRDT peer owns.
-    documents.onChanged((containerId) => projection?.touched(containerId));
+    docs.onChanged((containerId) => projection?.touched(containerId));
     void database
         .open()
         .then(async ({ loaded }) => {
@@ -575,13 +618,17 @@ function openCopy(account: { id: string; email: string }): void {
             // what happened before any of this existed. It is not a reason to refuse to start.
             log.error({ err: error }, "the local database could not be opened; searching needs the server");
         });
-    snapshots = new Snapshots(store, documents, held, log, model);
-    const openedStore = store;
+    snapshots = new Snapshots(openedStore, docs, held, log, model);
+    return { projection, model, search };
+}
+
+/** Re-reads what a share change moved, and verifies what this copy holds is still readable (ADR 0103). */
+function newPermissionRefresh(): PermissionRefresh {
     /*
      * A share changed above rows this copy holds (ADR 0103). The server re-sends the one container the
      * grant is on; this notices its level moved and reads again what is beneath it.
      */
-    const permissionRefresh = new PermissionRefresh({
+    return new PermissionRefresh({
         held: (ids) => model!.permissions(ids),
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [],
         fetch: async (path) => origin?.peek(path),
@@ -591,13 +638,17 @@ function openCopy(account: { id: string; email: string }): void {
         forget: forgetContainer,
         log
     });
+}
+
+/** The files half of the copy's read path, fed over the gateway's socket (ADR 0103). */
+function newBlobCopy(held: Session): BlobCopy {
     /*
      * The files half of the read path (ADR 0103). It writes through the proxy's own `keep`, which is
      * what puts a listing in front of the projection and a body under the URL the shell asks at —
      * `origin` is attached below and exists by the time anything arrives, because nothing arrives
      * before a socket is welcomed.
      */
-    blobCopy = new BlobCopy({
+    return new BlobCopy({
         wanted: () => held.policy().mode === "all" && backgroundAllowed(),
         holds: (paths) => origin?.holdsAll(paths) ?? new Set<string>(),
         keep: (path, contentType, body, encoding) => origin?.keep(path, contentType, body, encoding),
@@ -607,9 +658,21 @@ function openCopy(account: { id: string; email: string }): void {
         listed: (after, limit) => model!.listedBlobs(after, limit),
         log
     });
-    gateway = new SyncGateway({
+}
+
+/**
+ * The peer in the middle's socket (ADR 0042): online state for the windows, and the container,
+ * blob, registry and launch-read pushes into the copy.
+ */
+function newGateway(
+    held: Session,
+    docs: LocalDocuments,
+    openedStore: LocalStore,
+    permissionRefresh: PermissionRefresh
+): SyncGateway {
+    return new SyncGateway({
         session: held,
-        documents,
+        documents: docs,
         log,
         // The window's socket ends in this process, so it is open whether or not there is a
         // server and the shell cannot tell the difference from where it stands. This is the only
@@ -648,85 +711,7 @@ function openCopy(account: { id: string; email: string }): void {
         containers: {
             since: () => pushSince(openedStore),
             asHeld: (rows) => (outbox ? batchWithPendingEdits(rows, outbox.pendingEdits()) : rows),
-            apply: async (batch) => {
-                if (typeof batch.total === "number") {
-                    pushTotal = batch.total;
-                }
-                const live = batch.rows.filter((row) => !row.deletedAt);
-                // Before the write, because afterwards the level it replaced is gone. See
-                // `store/permission-refresh.ts`.
-                const moved = await permissionRefresh.changed(live).catch(() => [] as string[]);
-                await projection?.apply(live);
-                if (moved.length > 0) {
-                    void permissionRefresh.refresh(moved).catch((error: unknown) => {
-                        log.warn({ err: error }, "could not read a shared subtree again");
-                    });
-                }
-                for (const row of batch.rows) {
-                    // Truthiness, not `!== null`: a row is in the trash when it says so, and a field
-                    // an older server did not send is not a deletion.
-                    if (row.deletedAt) {
-                        forgetContainer(row.id);
-                    }
-                }
-                for (const id of batch.removed) {
-                    forgetContainer(id);
-                }
-                /*
-                 * Containers a move or a withdrawn share took out of what this account reads
-                 * (ADR 0103). Not `removed`: they still exist, and something beneath one may still be
-                 * readable through another grant — so the id is forgotten and what was held beneath it
-                 * is asked about again, through the ACL. Ids this copy never held cost nothing.
-                 *
-                 * Not awaited: it is a request, and the batch in front of it must not wait on one.
-                 */
-                if (batch.unreadable && batch.unreadable.length > 0) {
-                    void permissionRefresh.withdraw(batch.unreadable).catch((error: unknown) => {
-                        log.warn({ err: error }, "could not apply what this account may no longer read");
-                    });
-                }
-                for (const document of batch.documents) {
-                    gateway?.adopt(document.containerId, document.kind);
-                }
-                /*
-                 * **A live frame is somebody's change, and says nothing about where this copy stands**
-                 * (ADR 0103). It is sent to every connected reader the moment a container changes,
-                 * with `watermark: 0` and `complete: true` for the installed apps that read those two
-                 * fields unconditionally — so taking them at face value reset this copy's mark to
-                 * zero, which cost a full ACL-scoped copy on every reconnect, and marked every level
-                 * listed on the strength of one row.
-                 *
-                 * Its rows, removals and unreadable ids are applied above like any other frame. Only
-                 * the position is not this frame's to give.
-                 */
-                const position = pushedPosition(batch);
-                if (!position) {
-                    return;
-                }
-                /*
-                 * **The push's watermark last, and only what was actually applied.**
-                 *
-                 * Written per batch rather than at the end, so a connection that drops half way
-                 * through a first copy has still made progress and the next one continues. Written
-                 * after the rows, so a crash in between costs a repeat rather than a gap — every
-                 * operation above is idempotent, and the copy would rather do a batch twice than
-                 * never.
-                 */
-                rememberPush(openedStore, position.watermark);
-                if (position.complete) {
-                    /*
-                     * Level with the server, so every level this copy holds is known in full — the
-                     * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
-                     * 0103). It is true because the set is closed: the copy holds every container
-                     * this account can read, so it holds every child of every one of them.
-                     *
-                     * **The whole copy, not this frame's rows** — `complete` rides the last frame of
-                     * the last page, so marking `batch.rows` marked the final few hundred and left
-                     * every level before them refusing offline.
-                     */
-                    await projection?.markEveryLevelListed();
-                }
-            }
+            apply: (batch) => applyPushed(batch, openedStore, permissionRefresh)
         },
         // What those containers hold, over the same socket (ADR 0103). Its presence is what asks
         // for the files at all — an installation with no copy passes nothing here and is sent
@@ -754,16 +739,118 @@ function openCopy(account: { id: string; email: string }): void {
             refresh: (read) => origin?.refreshLaunchRead(read) ?? Promise.resolve(false)
         }
     });
+}
+
+/**
+ * One pushed frame of containers into the copy (ADR 0103): rows applied, the gone forgotten, the
+ * unreadable re-asked, documents adopted, and the push's position written last.
+ */
+async function applyPushed(
+    batch: SyncContainers,
+    openedStore: LocalStore,
+    permissionRefresh: PermissionRefresh
+): Promise<void> {
+    if (typeof batch.total === "number") {
+        pushTotal = batch.total;
+    }
+    const live = batch.rows.filter((row) => !row.deletedAt);
+    // Before the write, because afterwards the level it replaced is gone. See
+    // `store/permission-refresh.ts`.
+    const moved = await permissionRefresh.changed(live).catch(() => [] as string[]);
+    await projection?.apply(live);
+    if (moved.length > 0) {
+        void permissionRefresh.refresh(moved).catch((error: unknown) => {
+            log.warn({ err: error }, "could not read a shared subtree again");
+        });
+    }
+    for (const row of batch.rows) {
+        // Truthiness, not `!== null`: a row is in the trash when it says so, and a field
+        // an older server did not send is not a deletion.
+        if (row.deletedAt) {
+            forgetContainer(row.id);
+        }
+    }
+    for (const id of batch.removed) {
+        forgetContainer(id);
+    }
+    /*
+     * Containers a move or a withdrawn share took out of what this account reads
+     * (ADR 0103). Not `removed`: they still exist, and something beneath one may still be
+     * readable through another grant — so the id is forgotten and what was held beneath it
+     * is asked about again, through the ACL. Ids this copy never held cost nothing.
+     *
+     * Not awaited: it is a request, and the batch in front of it must not wait on one.
+     */
+    if (batch.unreadable && batch.unreadable.length > 0) {
+        void permissionRefresh.withdraw(batch.unreadable).catch((error: unknown) => {
+            log.warn({ err: error }, "could not apply what this account may no longer read");
+        });
+    }
+    for (const document of batch.documents) {
+        gateway?.adopt(document.containerId, document.kind);
+    }
+    /*
+     * **A live frame is somebody's change, and says nothing about where this copy stands**
+     * (ADR 0103). It is sent to every connected reader the moment a container changes,
+     * with `watermark: 0` and `complete: true` for the installed apps that read those two
+     * fields unconditionally — so taking them at face value reset this copy's mark to
+     * zero, which cost a full ACL-scoped copy on every reconnect, and marked every level
+     * listed on the strength of one row.
+     *
+     * Its rows, removals and unreadable ids are applied above like any other frame. Only
+     * the position is not this frame's to give.
+     */
+    const position = pushedPosition(batch);
+    if (!position) {
+        return;
+    }
+    /*
+     * **The push's watermark last, and only what was actually applied.**
+     *
+     * Written per batch rather than at the end, so a connection that drops half way
+     * through a first copy has still made progress and the next one continues. Written
+     * after the rows, so a crash in between costs a repeat rather than a gap — every
+     * operation above is idempotent, and the copy would rather do a batch twice than
+     * never.
+     */
+    rememberPush(openedStore, position.watermark);
+    if (position.complete) {
+        /*
+         * Level with the server, so every level this copy holds is known in full — the
+         * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
+         * 0103). It is true because the set is closed: the copy holds every container
+         * this account can read, so it holds every child of every one of them.
+         *
+         * **The whole copy, not this frame's rows** — `complete` rides the last frame of
+         * the last page, so marking `batch.rows` marked the final few hundred and left
+         * every level before them refusing offline.
+         */
+        await projection?.markEveryLevelListed();
+    }
+}
+
+/**
+ * The outbox and what lives on it: the offline containers, this machine's uploads, and the
+ * courier that delivers both. Answers with the uploads and the outbox, which the origin is given.
+ */
+function openOutbox(
+    dir: string,
+    key: Sealer,
+    held: Session,
+    openedStore: LocalStore,
+    docs: LocalDocuments,
+    opened: { projection: Projection; model: ContainerModel }
+): { uploads: LocalUploads; queued: Outbox } {
     outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);
     // What this machine changed with no server stays changed here until it is delivered, whatever
     // the server says about the container meanwhile (`store/pending-edits.ts`).
     const queued = outbox;
-    projection.layOver(() => queued.pendingEdits());
-    offlineContainers = new OfflineContainers(store, documents, outbox, log, projection, model);
+    opened.projection.layOver(() => queued.pendingEdits());
+    offlineContainers = new OfflineContainers(openedStore, docs, outbox, log, opened.projection, opened.model);
     // Files taken on this machine and delivered from it (ADR 0227). Their bytes are the one thing in
     // the copy that exists nowhere else until they are delivered, so the size limit keeps them.
-    const uploads = new LocalUploads(store, outbox, log);
-    store.keepWhile(() => uploads.keptPaths());
+    const uploads = new LocalUploads(openedStore, outbox, log);
+    openedStore.keepWhile(() => uploads.keptPaths());
     courier = new Courier({
         session: held,
         outbox,
@@ -773,7 +860,7 @@ function openCopy(account: { id: string; email: string }): void {
         // the gateway is what sees it. A courier with no token waits, which is the same thing it
         // does with no network.
         token: () => (networkAllowed() ? gateway?.token : undefined),
-        store,
+        store: openedStore,
         onChange: () => host.broadcast("note:outbox-changed"),
         delivered: (item, answer) => {
             if (item.method === "PUT") {
@@ -795,25 +882,20 @@ function openCopy(account: { id: string; email: string }): void {
     // Something may have been waiting since the last time this machine was on. Tried once at
     // startup rather than only on the sweep, so opening the app is enough to send it.
     setTimeout(() => void courier?.drain(), 2_000).unref?.();
+    return { uploads, queued };
+}
 
-    origin.attachCopy({
-        store,
-        gateway,
-        search,
-        projection,
-        model,
-        containers: offlineContainers,
-        uploads,
-        forget: forgetContainer,
-        outbox: {
-            queue: outbox,
-            // Which actions may wait is the plugin's declaration, read from the registry the
-            // shell has already fetched — which the local copy is holding, so this works with no
-            // server, which is the only time it is asked.
-            deferrable: (pluginId, action) => deferrableActions(pluginId).includes(action)
-        }
-    });
-
+/**
+ * The copy's background work, on its timers: the "Everything" walk, the access sweep, and the
+ * plugins' own code (ADRs 0041, 0102, 0103) — and what starts them again at once.
+ */
+function startBackground(
+    held: Session,
+    openedStore: LocalStore,
+    docs: LocalDocuments,
+    attachedTo: LocalOrigin,
+    permissionRefresh: PermissionRefresh
+): void {
     /**
      * The "Everything" walk (ADR 0041), when that is the setting.
      *
@@ -827,15 +909,14 @@ function openCopy(account: { id: string; email: string }): void {
      */
     /** Whether a pass has run to the end since this copy was opened. See `consider` below. */
     let walkedThisLaunch = false;
-    const attachedTo = origin;
     backfill = new Backfill({
         warm: (path) => attachedTo.warm(path),
         // Not `warm` with a flag: see `LocalOrigin.peek` for the release that flag spent being dropped.
         peek: (path) => attachedTo.peek(path),
         held: (path) => attachedTo.held(path),
         keep: (path, contentType, body) => attachedTo.keep(path, contentType, body),
-        store,
-        documents,
+        store: openedStore,
+        documents: docs,
         log,
         // What the change feed's removals drop. See `forgetContainer`.
         forget: forgetContainer,
@@ -863,29 +944,7 @@ function openCopy(account: { id: string; email: string }): void {
      * machine was not connected (ADR 0103). In every mode that keeps rows, because every one of them
      * now keeps pushed rows — "Everything" is about bodies, not about who may read what.
      */
-    accessSweep = new AccessSweep({
-        wanted: () => held.policy().mode !== "nothing",
-        shares: async () => backfill?.reconcileSharesNow(),
-        held: async () => (copyAccount ? ((await model?.notOwnedBy(copyAccount.id)) ?? []) : []),
-        verify: async (ids) => (await permissionRefresh.verify(ids)) ?? false,
-        owned: async () => (copyAccount ? ((await model?.ownedBy(copyAccount.id)) ?? []) : []),
-        // Failed items too: a create the server refused is still the only copy of what was written.
-        // Except a failed delete — it was meant to go, and the server saying it is not there agrees.
-        owed: () =>
-            new Set(
-                (outbox?.all() ?? [])
-                    .filter((item) => !(item.state === "failed" && item.method === "DELETE"))
-                    .map((item) => item.containerId)
-            ),
-        ownCheckedAt: {
-            read: () => {
-                const at = Number(openedStore.meta(ownCheckedKey));
-                return Number.isFinite(at) && at > 0 ? at : undefined;
-            },
-            write: (at) => openedStore.setMeta(ownCheckedKey, String(at))
-        },
-        log
-    });
+    accessSweep = newAccessSweep(held, openedStore, permissionRefresh);
     const consider = (): void => {
         if (held.policy().mode !== "all" || !backgroundAllowed()) {
             return;
@@ -934,7 +993,55 @@ function openCopy(account: { id: string; email: string }): void {
      * or upgraded, so there is no reason to ask often either. Five minutes picks up an upgrade
      * while somebody is still at the machine.
      */
-    pluginAssets = new PluginAssets({
+    pluginAssets = newPluginAssets(openedStore, attachedTo);
+    const copyPlugins = (): void => {
+        if (held.policy().mode === "nothing" || !backgroundAllowed()) {
+            return;
+        }
+        void pluginAssets?.run();
+    };
+    // What a connection that stops being metered — or a person who allows it — starts again at once,
+    // rather than at the next tick of three timers.
+    resumeBackground = () => {
+        consider();
+        copyPlugins();
+        gateway?.askAgain();
+    };
+    setTimeout(copyPlugins, 25_000).unref?.();
+    copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
+    copyingPlugins.unref?.();
+}
+
+/** The reconnect's access sweep over what this copy holds (ADR 0103). See `store/access-sweep.ts`. */
+function newAccessSweep(held: Session, openedStore: LocalStore, permissionRefresh: PermissionRefresh): AccessSweep {
+    return new AccessSweep({
+        wanted: () => held.policy().mode !== "nothing",
+        shares: async () => backfill?.reconcileSharesNow(),
+        held: async () => (copyAccount ? ((await model?.notOwnedBy(copyAccount.id)) ?? []) : []),
+        verify: async (ids) => (await permissionRefresh.verify(ids)) ?? false,
+        owned: async () => (copyAccount ? ((await model?.ownedBy(copyAccount.id)) ?? []) : []),
+        // Failed items too: a create the server refused is still the only copy of what was written.
+        // Except a failed delete — it was meant to go, and the server saying it is not there agrees.
+        owed: () =>
+            new Set(
+                (outbox?.all() ?? [])
+                    .filter((item) => !(item.state === "failed" && item.method === "DELETE"))
+                    .map((item) => item.containerId)
+            ),
+        ownCheckedAt: {
+            read: () => {
+                const at = Number(openedStore.meta(ownCheckedKey));
+                return Number.isFinite(at) && at > 0 ? at : undefined;
+            },
+            write: (at) => openedStore.setMeta(ownCheckedKey, String(at))
+        },
+        log
+    });
+}
+
+/** The copier of the plugins' own code (ADR 0102), with its prune and its watermark in the store. */
+function newPluginAssets(openedStore: LocalStore, attachedTo: LocalOrigin): PluginAssets {
+    return new PluginAssets({
         warm: (path) => attachedTo.warm(path),
         holds: (path) => attachedTo.holds(path),
         // What the prune reads and writes. The store is the only thing that knows which files of a
@@ -955,26 +1062,6 @@ function openCopy(account: { id: string; email: string }): void {
         },
         log
     });
-    const copyPlugins = (): void => {
-        if (held.policy().mode === "nothing" || !backgroundAllowed()) {
-            return;
-        }
-        void pluginAssets?.run();
-    };
-    // What a connection that stops being metered — or a person who allows it — starts again at once,
-    // rather than at the next tick of three timers.
-    resumeBackground = () => {
-        consider();
-        copyPlugins();
-        gateway?.askAgain();
-    };
-    setTimeout(copyPlugins, 25_000).unref?.();
-    copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
-    copyingPlugins.unref?.();
-    log.info(
-        { account: account.email, dir, ms: Date.now() - openingAt, sinceLaunchMs: sinceLaunch() },
-        "opened the local copy"
-    );
 }
 
 /**
@@ -1328,49 +1415,69 @@ const measureStorage = (): Promise<LocalStorageReport | undefined> => {
     return measuring;
 };
 
+/**
+ * The offline settings, changed when `next` says to — a policy, or the metered switch on its own —
+ * and in any case reported, with what the copy holds and what it is doing about it. A `next` that
+ * is neither is refused with `{ ok: false }` and changes nothing.
+ */
 export async function offline(next: unknown): Promise<unknown> {
     // The metered switch travels on the same call, on its own: `{ meteredSync: true }` changes it and
     // nothing else (ADR 0211). A shell only offers it when the answer below carries `metered`.
     if (next && typeof next === "object" && "meteredSync" in next && !("mode" in next)) {
-        const allowed = (next as { meteredSync?: unknown }).meteredSync === true;
-        const was = backgroundAllowed();
-        session?.setMeteredSync(allowed);
-        host.broadcast("note:offline-changed");
-        if (!was && backgroundAllowed()) {
-            resumeBackground?.();
-        } else if (was && !backgroundAllowed()) {
-            backfill?.stop("The connection is metered, so it stopped where it was.");
-        }
-        applyAway();
+        setMeteredSync(next as { meteredSync?: unknown });
     } else if (next !== undefined) {
         const policy = parsePolicy(next);
         if (!policy) {
             return { ok: false, message: "That is not an offline setting." };
         }
-        session?.setPolicy(policy);
-        // Applied at once rather than on the next tick of the timer: somebody who has just turned
-        // the local copy off means now, and somebody who has just lowered the limit wants the
-        // disk back.
-        store?.enforce(policy);
-        // And the walk, which is the other half of the same immediacy: somebody who has just
-        // asked for everything is watching the settings line to see it start.
-        if (policy.mode === "all" && backgroundAllowed()) {
-            backfill?.start();
-            // And the files, which are the socket's half of the same immediacy (ADR 0103). The
-            // listings arrive with the rows, and the rows are asked for once per connection — so
-            // a copy switched on mid-connection has to ask again or wait for a reconnection that
-            // may be days away.
-            gateway?.askAgain();
-        } else {
-            backfill?.stop("The setting changed, so it stopped where it was.");
-        }
-        // The plugins' code follows the same immediacy, in both directions: turning the copy on
-        // starts fetching it now rather than in five minutes, and turning it off has already
-        // thrown it away with everything else.
-        if (policy.mode !== "nothing" && backgroundAllowed()) {
-            void pluginAssets?.run();
-        }
+        applyPolicy(policy);
     }
+    return offlineReport();
+}
+
+/** The metered switch changed, and the background work started or stopped to match. */
+function setMeteredSync(next: { meteredSync?: unknown }): void {
+    const allowed = next.meteredSync === true;
+    const was = backgroundAllowed();
+    session?.setMeteredSync(allowed);
+    host.broadcast("note:offline-changed");
+    if (!was && backgroundAllowed()) {
+        resumeBackground?.();
+    } else if (was && !backgroundAllowed()) {
+        backfill?.stop("The connection is metered, so it stopped where it was.");
+    }
+    applyAway();
+}
+
+/** A new offline policy, applied at once: the store's limit, the walk, the files and the plugins. */
+function applyPolicy(policy: OfflinePolicy): void {
+    session?.setPolicy(policy);
+    // Applied at once rather than on the next tick of the timer: somebody who has just turned
+    // the local copy off means now, and somebody who has just lowered the limit wants the
+    // disk back.
+    store?.enforce(policy);
+    // And the walk, which is the other half of the same immediacy: somebody who has just
+    // asked for everything is watching the settings line to see it start.
+    if (policy.mode === "all" && backgroundAllowed()) {
+        backfill?.start();
+        // And the files, which are the socket's half of the same immediacy (ADR 0103). The
+        // listings arrive with the rows, and the rows are asked for once per connection — so
+        // a copy switched on mid-connection has to ask again or wait for a reconnection that
+        // may be days away.
+        gateway?.askAgain();
+    } else {
+        backfill?.stop("The setting changed, so it stopped where it was.");
+    }
+    // The plugins' code follows the same immediacy, in both directions: turning the copy on
+    // starts fetching it now rather than in five minutes, and turning it off has already
+    // thrown it away with everything else.
+    if (policy.mode !== "nothing" && backgroundAllowed()) {
+        void pluginAssets?.run();
+    }
+}
+
+/** What {@link offline} answers with: the setting, what it has cost, and what the copy is doing. */
+async function offlineReport(): Promise<unknown> {
     return {
         ok: true,
         policy: session?.policy() ?? null,

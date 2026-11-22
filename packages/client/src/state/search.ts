@@ -29,8 +29,10 @@ export const paletteSeed: Ref<string> = ref("");
 const types = shallowRef<ContainerTypeDescriptor[]>([]);
 let typesPending: Promise<void> | undefined;
 
+/** The cached catalogue; empty until {@link ensureContainerTypes} has answered. */
 export const containerTypes: ComputedRef<readonly ContainerTypeDescriptor[]> = computed(() => types.value);
 
+/** Fetches the catalogue once per tab; a failed fetch may be retried. */
 export function ensureContainerTypes(): Promise<void> {
     typesPending ??= api
         .listContainerTypes()
@@ -45,10 +47,12 @@ export function ensureContainerTypes(): Promise<void> {
     return typesPending;
 }
 
+/** The catalogue's entry for a type, if it has one yet. */
 export function describeContainerType(type: string): ContainerTypeDescriptor | undefined {
     return types.value.find((descriptor) => descriptor.type === type);
 }
 
+/** What narrows a search besides its words. */
 export interface SearchFilters {
     /** Container types to keep. Empty means every type the user can see. */
     types: string[];
@@ -67,11 +71,13 @@ export interface SearchFilters {
     createdTo?: string;
 }
 
+/** Where a controller's current search is. */
 export type SearchStatus = "idle" | "loading" | "ready" | "error";
 
 /** What actually performs a search. Injected so the controller can be tested without a network. */
 export type SearchRunner = (query: SearchQuery, signal: AbortSignal) => Promise<SearchResponse>;
 
+/** How a surface's controller differs from the default one. */
 export interface SearchControllerOptions {
     runner?: SearchRunner;
     /** Hits per page. The API caps it at 50. */
@@ -88,6 +94,7 @@ export interface SearchControllerOptions {
  */
 export const defaultDebounceMs = 180;
 
+/** One surface's search: see {@link createSearchController}. */
 export interface SearchController {
     readonly term: Ref<string>;
     /** Reactive; mutate in place. Every change re-runs the query through the same debounce. */
@@ -142,11 +149,135 @@ export function toSearchQuery(
     return query;
 }
 
-export function createSearchController(options: SearchControllerOptions = {}): SearchController {
-    const runner: SearchRunner = options.runner ?? ((query, signal) => api.search(query, signal));
-    const limit = options.limit ?? 20;
-    const debounceMs = options.debounceMs ?? defaultDebounceMs;
+/** One controller's refs and its debounce-and-abort bookkeeping, shared by the functions below. */
+interface SearchState {
+    readonly runner: SearchRunner;
+    readonly limit: number;
+    readonly debounceMs: number;
+    readonly term: Ref<string>;
+    readonly filters: SearchFilters;
+    readonly hits: Ref<SearchHit[]>;
+    readonly status: Ref<SearchStatus>;
+    readonly error: Ref<string | undefined>;
+    readonly hasMore: Ref<boolean>;
+    readonly loadingMore: Ref<boolean>;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    inFlight: AbortController | undefined;
+    /**
+     * Every run takes a ticket. `AbortController` already stops the request, but the runner is an
+     * injected function and a rejected fetch still resolves through a microtask or two, so the ticket
+     * is what guarantees a superseded answer can never be written into `hits`.
+     */
+    ticket: number;
+}
 
+/**
+ * Whether anything besides the words narrows this search. A filter is a question on its own —
+ * "every document changed this week" — and since Milestone 6 the API takes one with an empty `q`.
+ */
+function anyFilter(filters: SearchFilters): boolean {
+    return (
+        filters.types.length > 0 ||
+        filters.containerId !== undefined ||
+        filters.from !== undefined ||
+        filters.to !== undefined
+    );
+}
+
+/** Aborts the request in flight, if any. */
+function cancelInFlight(state: SearchState): void {
+    state.inFlight?.abort();
+    state.inFlight = undefined;
+}
+
+/** Clears a debounced run that has not started. */
+function cancelPending(state: SearchState): void {
+    if (state.timer !== undefined) {
+        clearTimeout(state.timer);
+        state.timer = undefined;
+    }
+}
+
+/** Supersedes whatever is in flight and empties the results back to `idle`. */
+function resetResults(state: SearchState): void {
+    state.ticket += 1;
+    state.hits.value = [];
+    state.hasMore.value = false;
+    state.loadingMore.value = false;
+    state.status.value = "idle";
+    state.error.value = undefined;
+}
+
+/** One run: the first page when `offset` is 0, the next page otherwise. */
+async function run(state: SearchState, offset: number): Promise<void> {
+    cancelPending(state);
+    cancelInFlight(state);
+
+    const trimmed = state.term.value.trim();
+    if (trimmed === "" && !anyFilter(state.filters)) {
+        // An empty box with nothing narrowing it is not a question — the API answers it with
+        // nothing, and asking would cost a round trip to be told so. The surface decides what to
+        // show instead: the start page offers what you have been opening.
+        resetResults(state);
+        return;
+    }
+
+    const controller = new AbortController();
+    state.inFlight = controller;
+    const mine = (state.ticket += 1);
+    if (offset === 0) {
+        state.status.value = "loading";
+    } else {
+        state.loadingMore.value = true;
+    }
+
+    try {
+        const response = await state.runner(
+            toSearchQuery(trimmed, state.filters, { limit: state.limit, offset }),
+            controller.signal
+        );
+        if (mine !== state.ticket) {
+            return;
+        }
+        state.hits.value = offset === 0 ? response.hits : [...state.hits.value, ...response.hits];
+        state.hasMore.value = response.hasMore;
+        state.status.value = "ready";
+        state.error.value = undefined;
+    } catch (thrown) {
+        // An abort arrives here as an ordinary rejection — `ApiClient` turns every fetch failure
+        // into an `ApiRequestError`, including `AbortError` — so the signal, not the error, is
+        // what tells a cancellation apart from a server that is down.
+        if (mine !== state.ticket || controller.signal.aborted) {
+            return;
+        }
+        logger.warn("search failed", thrown);
+        state.status.value = "error";
+        state.error.value = thrown instanceof ApiRequestError ? thrown.message : "Search failed";
+    } finally {
+        if (state.inFlight === controller) {
+            state.inFlight = undefined;
+        }
+        if (mine === state.ticket) {
+            state.loadingMore.value = false;
+        }
+    }
+}
+
+/** Debounces a fresh first-page run. */
+function schedule(state: SearchState): void {
+    cancelPending(state);
+    // Aborted here rather than when the timer fires: the moment the term changes, the answer on
+    // its way is about a question that no longer exists, and holding the socket open for it only
+    // delays the one that matters.
+    cancelInFlight(state);
+    state.timer = setTimeout(() => {
+        state.timer = undefined;
+        void run(state, 0);
+    }, state.debounceMs);
+}
+
+/** A search surface's controller: its own term, filters and results, debounced and abortable. */
+export function createSearchController(options: SearchControllerOptions = {}): SearchController {
     const term = ref("");
     const filters = reactive<SearchFilters>({ types: [...(options.types ?? [])] });
     const hits = shallowRef<SearchHit[]>([]);
@@ -155,120 +286,34 @@ export function createSearchController(options: SearchControllerOptions = {}): S
     const hasMore = ref(false);
     const loadingMore = ref(false);
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight: AbortController | undefined;
-    /**
-     * Every run takes a ticket. `AbortController` already stops the request, but the runner is an
-     * injected function and a rejected fetch still resolves through a microtask or two, so the ticket
-     * is what guarantees a superseded answer can never be written into `hits`.
-     */
-    let ticket = 0;
-
-    /**
-     * Whether anything besides the words narrows this search. A filter is a question on its own —
-     * "every document changed this week" — and since Milestone 6 the API takes one with an empty `q`.
-     */
-    function anyFilter(): boolean {
-        return (
-            filters.types.length > 0 ||
-            filters.containerId !== undefined ||
-            filters.from !== undefined ||
-            filters.to !== undefined
-        );
-    }
-
-    function cancelInFlight(): void {
-        inFlight?.abort();
-        inFlight = undefined;
-    }
-
-    function cancelPending(): void {
-        if (timer !== undefined) {
-            clearTimeout(timer);
-            timer = undefined;
-        }
-    }
-
-    async function run(offset: number): Promise<void> {
-        cancelPending();
-        cancelInFlight();
-
-        const trimmed = term.value.trim();
-        if (trimmed === "" && !anyFilter()) {
-            // An empty box with nothing narrowing it is not a question — the API answers it with
-            // nothing, and asking would cost a round trip to be told so. The surface decides what to
-            // show instead: the start page offers what you have been opening.
-            ticket += 1;
-            hits.value = [];
-            hasMore.value = false;
-            loadingMore.value = false;
-            status.value = "idle";
-            error.value = undefined;
-            return;
-        }
-
-        const controller = new AbortController();
-        inFlight = controller;
-        const mine = (ticket += 1);
-        if (offset === 0) {
-            status.value = "loading";
-        } else {
-            loadingMore.value = true;
-        }
-
-        try {
-            const response = await runner(toSearchQuery(trimmed, filters, { limit, offset }), controller.signal);
-            if (mine !== ticket) {
-                return;
-            }
-            hits.value = offset === 0 ? response.hits : [...hits.value, ...response.hits];
-            hasMore.value = response.hasMore;
-            status.value = "ready";
-            error.value = undefined;
-        } catch (thrown) {
-            // An abort arrives here as an ordinary rejection — `ApiClient` turns every fetch failure
-            // into an `ApiRequestError`, including `AbortError` — so the signal, not the error, is
-            // what tells a cancellation apart from a server that is down.
-            if (mine !== ticket || controller.signal.aborted) {
-                return;
-            }
-            logger.warn("search failed", thrown);
-            status.value = "error";
-            error.value = thrown instanceof ApiRequestError ? thrown.message : "Search failed";
-        } finally {
-            if (inFlight === controller) {
-                inFlight = undefined;
-            }
-            if (mine === ticket) {
-                loadingMore.value = false;
-            }
-        }
-    }
-
-    function schedule(): void {
-        cancelPending();
-        // Aborted here rather than when the timer fires: the moment the term changes, the answer on
-        // its way is about a question that no longer exists, and holding the socket open for it only
-        // delays the one that matters.
-        cancelInFlight();
-        timer = setTimeout(() => {
-            timer = undefined;
-            void run(0);
-        }, debounceMs);
-    }
+    const state: SearchState = {
+        runner: options.runner ?? ((query, signal) => api.search(query, signal)),
+        limit: options.limit ?? 20,
+        debounceMs: options.debounceMs ?? defaultDebounceMs,
+        term,
+        filters,
+        hits,
+        status,
+        error,
+        hasMore,
+        loadingMore,
+        timer: undefined,
+        inFlight: undefined,
+        ticket: 0
+    };
 
     const stop = watch(
         () =>
             [
                 term.value,
-                filters.types.join(" "),
+                filters.types.join(" "),
                 filters.containerId,
                 filters.from,
                 filters.to,
                 filters.createdFrom,
                 filters.createdTo
             ] as const,
-        () => schedule()
+        () => schedule(state)
     );
 
     return {
@@ -280,28 +325,23 @@ export function createSearchController(options: SearchControllerOptions = {}): S
         hasMore,
         loadingMore,
         runNow(): void {
-            void run(0);
+            void run(state, 0);
         },
         loadMore(): void {
             if (!hasMore.value || loadingMore.value || status.value === "loading") {
                 return;
             }
-            void run(hits.value.length);
+            void run(state, hits.value.length);
         },
         clear(): void {
-            cancelPending();
-            cancelInFlight();
-            ticket += 1;
-            hits.value = [];
-            hasMore.value = false;
-            loadingMore.value = false;
-            status.value = "idle";
-            error.value = undefined;
+            cancelPending(state);
+            cancelInFlight(state);
+            resetResults(state);
         },
         dispose(): void {
             stop();
-            cancelPending();
-            cancelInFlight();
+            cancelPending(state);
+            cancelInFlight(state);
         }
     };
 }

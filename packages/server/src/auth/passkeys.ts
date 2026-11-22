@@ -154,17 +154,7 @@ export class PasskeyService {
         }
 
         const { credential, credentialDeviceType, credentialBackedUp, aaguid } = verification.registrationInfo;
-        const [existing] = await this.db
-            .select({ userId: webauthnCredentials.userId })
-            .from(webauthnCredentials)
-            .where(eq(webauthnCredentials.credentialId, credential.id))
-            .limit(1);
-        if (existing) {
-            // Registered already — to this account (the browser ignored `excludeCredentials`) or, far
-            // more interestingly, to another one. Same answer either way; the log carries the rest.
-            this.log.warn({ userId, otherUserId: existing.userId }, "a passkey was registered twice");
-            throw conflict("That authenticator is already registered");
-        }
+        await this.refuseRegistered(userId, credential.id);
 
         const [row] = await this.db
             .insert(webauthnCredentials)
@@ -183,6 +173,21 @@ export class PasskeyService {
             .returning();
         this.log.info({ userId, passkeyId: row!.id, deviceType: credentialDeviceType }, "a passkey was registered");
         return toPasskeyDto(row!);
+    }
+
+    /** Throws `conflict` when the credential is already registered, to this account or to any other. */
+    private async refuseRegistered(userId: string, credentialId: string): Promise<void> {
+        const [existing] = await this.db
+            .select({ userId: webauthnCredentials.userId })
+            .from(webauthnCredentials)
+            .where(eq(webauthnCredentials.credentialId, credentialId))
+            .limit(1);
+        if (existing) {
+            // Registered already — to this account (the browser ignored `excludeCredentials`) or, far
+            // more interestingly, to another one. Same answer either way; the log carries the rest.
+            this.log.warn({ userId, otherUserId: existing.userId }, "a passkey was registered twice");
+            throw conflict("That authenticator is already registered");
+        }
     }
 
     /**

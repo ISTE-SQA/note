@@ -1,4 +1,4 @@
-import type { BrowserWindow } from "electron";
+import type { BrowserWindow, WebContents } from "electron";
 import type { Logger } from "./logger.js";
 
 /**
@@ -30,27 +30,7 @@ const PER_MINUTE = 60;
  */
 export function watchRenderer(window: BrowserWindow, log: Logger, sinceLaunch: () => number): void {
     const contents = window.webContents;
-    let windowStart = Date.now();
-    let written = 0;
-    let dropped = 0;
-
-    const allowed = (): boolean => {
-        const now = Date.now();
-        if (now - windowStart >= 60_000) {
-            if (dropped > 0) {
-                log.warn({ dropped }, "the window said more than this log keeps; the rest of that minute was left out");
-            }
-            windowStart = now;
-            written = 0;
-            dropped = 0;
-        }
-        if (written >= PER_MINUTE) {
-            dropped += 1;
-            return false;
-        }
-        written += 1;
-        return true;
-    };
+    const allowed = rateLimiter(log);
 
     contents.on("console-message", (details) => {
         const message = details.message;
@@ -72,6 +52,39 @@ export function watchRenderer(window: BrowserWindow, log: Logger, sinceLaunch: (
         }
     });
 
+    watchPageMilestones(contents, log, sinceLaunch);
+}
+
+/**
+ * A gate that lets `PER_MINUTE` lines through per minute, counted from its creation; the first call
+ * of a new minute logs how many of the last one it held back.
+ */
+function rateLimiter(log: Logger): () => boolean {
+    let windowStart = Date.now();
+    let written = 0;
+    let dropped = 0;
+
+    return (): boolean => {
+        const now = Date.now();
+        if (now - windowStart >= 60_000) {
+            if (dropped > 0) {
+                log.warn({ dropped }, "the window said more than this log keeps; the rest of that minute was left out");
+            }
+            windowStart = now;
+            written = 0;
+            dropped = 0;
+        }
+        if (written >= PER_MINUTE) {
+            dropped += 1;
+            return false;
+        }
+        written += 1;
+        return true;
+    };
+}
+
+/** Logs the page's own milestones — loading, ready, loaded, failed, gone, hung — on the launch clock. */
+function watchPageMilestones(contents: WebContents, log: Logger, sinceLaunch: () => number): void {
     contents.on("did-start-loading", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window started loading"));
     contents.on("dom-ready", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window's document is ready"));
     contents.on("did-finish-load", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window finished loading"));

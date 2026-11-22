@@ -147,36 +147,30 @@ function closeTip(element: HTMLElement): void {
     }
 }
 
-/**
- * `data-tip="Close"` on any element, anywhere in the product, shell or plugin (ADR 0018).
- *
- * One listener on the document, installed once by `App.vue`. It reads `event.composedPath()` rather
- * than `event.target`, which is the whole point: a pointer event that starts inside a plugin's shadow
- * root arrives here retargeted to the host element, and the path is the only thing that still knows
- * which button it was. Plugins therefore need no wiring at all — a `data-tip` attribute is a tooltip,
- * the same one the shell draws for itself, wherever it is written.
- *
- * `data-tip-side="right"` moves it, for the cases where above is the wrong place.
- *
- * A control labelled *only* by its tip still needs an `aria-label`: this draws a label for eyes, in the
- * shell's DOM, where the element it describes may be behind a shadow boundary that `aria-describedby`
- * cannot cross.
- */
-export function installTips(): () => void {
-    /** The element whose tip is open or pending *through delegation*, so a move away can close it. */
-    let hovered: HTMLElement | undefined;
+/** The nearest element on the event's path with a label of its own: a `data-tip` or a `title`. */
+function tipped(event: Event): HTMLElement | undefined {
+    for (const node of event.composedPath()) {
+        if (node instanceof HTMLElement && (node.dataset.tip || node.title)) {
+            return node;
+        }
+    }
+    return undefined;
+}
 
+/** What a delegated tip says. */
+function tipLabel(element: HTMLElement): string {
+    return element.dataset.tip ?? "";
+}
+
+/** Where a delegated tip goes. */
+function sideOf(element: HTMLElement): TooltipSide {
+    return (element.dataset.tipSide as TooltipSide) ?? "top";
+}
+
+/** Holds one element's `title` at a time while the pointer is on it; see `borrow` below. */
+function createTitleLoan(): { borrow(element: HTMLElement): void; giveBack(): void } {
     /** Whose `title` is currently being held, and what it said. Restored the moment the pointer moves. */
     let borrowed: { element: HTMLElement; title: string } | undefined;
-
-    const tipped = (event: Event): HTMLElement | undefined => {
-        for (const node of event.composedPath()) {
-            if (node instanceof HTMLElement && (node.dataset.tip || node.title)) {
-                return node;
-            }
-        }
-        return undefined;
-    };
 
     /**
      * Takes an element's `title` for as long as the pointer is on it, so the browser draws nothing.
@@ -214,8 +208,29 @@ export function installTips(): () => void {
         }
     };
 
-    const label = (element: HTMLElement): string => element.dataset.tip ?? "";
-    const sideOf = (element: HTMLElement): TooltipSide => (element.dataset.tipSide as TooltipSide) ?? "top";
+    return { borrow, giveBack };
+}
+
+/**
+ * `data-tip="Close"` on any element, anywhere in the product, shell or plugin (ADR 0018).
+ *
+ * One listener on the document, installed once by `App.vue`. It reads `event.composedPath()` rather
+ * than `event.target`, which is the whole point: a pointer event that starts inside a plugin's shadow
+ * root arrives here retargeted to the host element, and the path is the only thing that still knows
+ * which button it was. Plugins therefore need no wiring at all — a `data-tip` attribute is a tooltip,
+ * the same one the shell draws for itself, wherever it is written.
+ *
+ * `data-tip-side="right"` moves it, for the cases where above is the wrong place.
+ *
+ * A control labelled *only* by its tip still needs an `aria-label`: this draws a label for eyes, in the
+ * shell's DOM, where the element it describes may be behind a shadow boundary that `aria-describedby`
+ * cannot cross.
+ */
+export function installTips(): () => void {
+    /** The element whose tip is open or pending *through delegation*, so a move away can close it. */
+    let hovered: HTMLElement | undefined;
+
+    const { borrow, giveBack } = createTitleLoan();
 
     /**
      * Which element the pointer is on, from `pointerover` **and** from `pointermove`.
@@ -248,7 +263,7 @@ export function installTips(): () => void {
         hovered = element;
         if (element) {
             borrow(element);
-            openTip(element, () => label(element), sideOf(element), false);
+            openTip(element, () => tipLabel(element), sideOf(element), false);
         }
     };
 
@@ -258,7 +273,7 @@ export function installTips(): () => void {
         // to the focus a closing dialog hands back to the button that opened it, which is a label with
         // no pointer to leave it and no blur coming (`lib/gesture`).
         if (element && focusWasWalkedHere() && element.matches(":focus-visible")) {
-            openTip(element, () => label(element), sideOf(element), true);
+            openTip(element, () => tipLabel(element), sideOf(element), true);
         }
     };
 

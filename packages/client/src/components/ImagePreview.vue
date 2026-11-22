@@ -411,6 +411,28 @@ function onPointerMove(event: PointerEvent): void {
     }
 }
 
+/** A pinch let go of: the zoom settles, and a finger still down carries on as a drag. */
+function endPinch(): void {
+    pinch = undefined;
+    settle();
+    // The finger still down carries on as a drag from where it is now, and is not a tap.
+    const [id, rest] = [...pointers.entries()][0] ?? [];
+    single =
+        id !== undefined && rest
+            ? { id, start: rest, startPan: { ...pan.value }, onImage: false, touch: true, moved: true }
+            : undefined;
+}
+
+/** A moved press let go at `point`: a clear sideways touch swipe over a fitted picture steps the gallery. */
+function swipeGallery(gesture: Single, point: Point): void {
+    // A swipe across a fitted picture on a phone is the gallery's: the arrows are small targets there.
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
+    if (gesture.touch && fitting.value && count.value > 1 && Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+        stepPreview(dx < 0 ? 1 : -1);
+    }
+}
+
 function onPointerUp(event: PointerEvent): void {
     if (!pointers.delete(event.pointerId)) {
         return;
@@ -420,14 +442,7 @@ function onPointerUp(event: PointerEvent): void {
     }
 
     if (pinch) {
-        pinch = undefined;
-        settle();
-        // The finger still down carries on as a drag from where it is now, and is not a tap.
-        const [id, rest] = [...pointers.entries()][0] ?? [];
-        single =
-            id !== undefined && rest
-                ? { id, start: rest, startPan: { ...pan.value }, onImage: false, touch: true, moved: true }
-                : undefined;
+        endPinch();
         return;
     }
 
@@ -440,18 +455,7 @@ function onPointerUp(event: PointerEvent): void {
     const point = { x: event.clientX, y: event.clientY };
 
     if (gesture.moved) {
-        // A swipe across a fitted picture on a phone is the gallery's: the arrows are small targets there.
-        const dx = point.x - gesture.start.x;
-        const dy = point.y - gesture.start.y;
-        if (
-            gesture.touch &&
-            fitting.value &&
-            count.value > 1 &&
-            Math.abs(dx) > 60 &&
-            Math.abs(dx) > 1.5 * Math.abs(dy)
-        ) {
-            stepPreview(dx < 0 ? 1 : -1);
-        }
+        swipeGallery(gesture, point);
         return;
     }
 

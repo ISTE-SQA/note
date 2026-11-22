@@ -48,6 +48,7 @@ const ticketAudience = "note-release-upload";
 /** Long enough to send a few hundred megabytes on a bad connection, short enough to be a ticket. */
 const ticketTtlSeconds = 3600;
 
+/** Desktop releases: upload tickets, publishing an artefact with its channel file, and serving the latest. */
 export class ReleaseService {
     constructor(
         private readonly db: Database,
@@ -116,6 +117,53 @@ export class ReleaseService {
         const expected = channelDigest(input.channelFile, input.fileName);
         const key = releaseKey(input.version, input.platform, input.fileName);
 
+        const { size, sha512 } = await this.storeAndDigest(input, key);
+
+        // The channel file is what the updater trusts; the artefact is what it downloads. If they
+        // disagree the upgrade fails on a user's machine with a checksum error and no way to tell
+        // whether the file or the metadata is wrong. Cheaper to refuse the upload.
+        if (size !== input.size) {
+            await this.storage.delete(key);
+            throw badRequest(`Expected ${input.size} bytes of ${input.fileName} and received ${size}`);
+        }
+        if (expected && expected !== sha512) {
+            await this.storage.delete(key);
+            throw badRequest(
+                `${input.fileName} does not match the digest in ${releaseChannelFile[input.platform]}. Upload the artefacts from one build.`
+            );
+        }
+
+        // Read before the upsert, because the upsert is what destroys it. Re-publishing a version
+        // after fixing the build may rename the artefact, and the row is the only thing that knew the
+        // old name — once it has been overwritten the object is unreachable and unnameable.
+        const [replaced] = await this.db
+            .select()
+            .from(desktopReleases)
+            .where(and(eq(desktopReleases.version, input.version), eq(desktopReleases.platform, input.platform)))
+            .limit(1);
+
+        const row = await this.upsertRelease(input, size, sha512);
+
+        this.log.info(
+            { audit: "release.publish", version: input.version, platform: input.platform, size },
+            "desktop release published"
+        );
+
+        // The artefact this one replaced, if re-publishing gave it a different name. The row for it
+        // is gone — the upsert took it — so this is the last moment anything can name the object.
+        if (replaced && replaced.fileName !== input.fileName) {
+            await this.discard(releaseKey(replaced.version, replaced.platform, replaced.fileName));
+        }
+        await this.prune(input.platform, row!.id);
+
+        return this.decorate(row!, undefined);
+    }
+
+    /**
+     * Writes the artefact to the store and digests it in the same pass, through a `PassThrough` tee.
+     * Answers the bytes actually received and their SHA-512, base64.
+     */
+    private async storeAndDigest(input: PublishInput, key: string): Promise<{ size: number; sha512: string }> {
         const hash = createHash("sha512");
         const toStore = new PassThrough();
         const toHash = new PassThrough();
@@ -144,30 +192,11 @@ export class ReleaseService {
         // refuses a body that turns out to be a different size, so a wrong number fails here.
         await Promise.all([this.storage.write(key, toStore, input.contentType, input.size), digesting]);
         const sha512 = hash.digest("base64");
+        return { size, sha512 };
+    }
 
-        // The channel file is what the updater trusts; the artefact is what it downloads. If they
-        // disagree the upgrade fails on a user's machine with a checksum error and no way to tell
-        // whether the file or the metadata is wrong. Cheaper to refuse the upload.
-        if (size !== input.size) {
-            await this.storage.delete(key);
-            throw badRequest(`Expected ${input.size} bytes of ${input.fileName} and received ${size}`);
-        }
-        if (expected && expected !== sha512) {
-            await this.storage.delete(key);
-            throw badRequest(
-                `${input.fileName} does not match the digest in ${releaseChannelFile[input.platform]}. Upload the artefacts from one build.`
-            );
-        }
-
-        // Read before the upsert, because the upsert is what destroys it. Re-publishing a version
-        // after fixing the build may rename the artefact, and the row is the only thing that knew the
-        // old name — once it has been overwritten the object is unreachable and unnameable.
-        const [replaced] = await this.db
-            .select()
-            .from(desktopReleases)
-            .where(and(eq(desktopReleases.version, input.version), eq(desktopReleases.platform, input.platform)))
-            .limit(1);
-
+    /** Inserts the release row, or replaces the one for the same version and platform. */
+    private async upsertRelease(input: PublishInput, size: number, sha512: string) {
         const [row] = await this.db
             .insert(desktopReleases)
             .values({
@@ -201,20 +230,7 @@ export class ReleaseService {
                 }
             })
             .returning();
-
-        this.log.info(
-            { audit: "release.publish", version: input.version, platform: input.platform, size },
-            "desktop release published"
-        );
-
-        // The artefact this one replaced, if re-publishing gave it a different name. The row for it
-        // is gone — the upsert took it — so this is the last moment anything can name the object.
-        if (replaced && replaced.fileName !== input.fileName) {
-            await this.discard(releaseKey(replaced.version, replaced.platform, replaced.fileName));
-        }
-        await this.prune(input.platform, row!.id);
-
-        return this.decorate(row!, undefined);
+        return row;
     }
 
     /**

@@ -1,17 +1,12 @@
-import { betweenMany } from "@note/container-model";
-import { createHash } from "node:crypto";
 import {
-    codeBlockTitle,
     deriveTitle,
     documentCodeBlocks,
     documentSections,
     findEmbeds,
     toPlainText,
-    type DocumentCodeBlock,
-    type DocumentSection,
     type EmbedMode
 } from "@note/editor-model";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -22,6 +17,13 @@ import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent, ContainerService } from "./service.js";
 import type { TreeService } from "./tree.js";
+import { codeType, sectionType } from "./projection/section-pairing.js";
+import {
+    containedByDocument,
+    reconcileSectionLevel,
+    type SectionLevel,
+    type Transaction
+} from "./projection/sections.js";
 
 /**
  * What the server derives from a container's CRDT document without a browser in the loop (Note.md D2):
@@ -45,16 +47,6 @@ interface ReferenceChanges {
     returned: string[];
 }
 
-/**
- * One level of a document's outline as the tree document should hold it: a parent and its live
- * children, in the order the text puts them in. Filled as the level is reconciled and handed to
- * {@link TreeService.arrange} once the columns are written.
- */
-interface SectionLevel {
-    parentId: string;
-    children: string[];
-}
-
 /** The CRDT layout this projection understands. */
 const markdownSchema = "document@1";
 /** The Loro text container holding a document's markdown source. */
@@ -64,208 +56,6 @@ const contentContainer = "content";
  * set of titles the server considers unclaimed — see {@link DocumentProjection.applyDerivedTitle}.
  */
 const untitled = "Untitled";
-/** The core type one heading of a markdown document becomes (ADR 0011). */
-const sectionType = "document.section";
-/** A fenced block of a document, whose text the document itself already carries (ADR 0084). */
-const codeType = "document.code";
-
-/**
- * A short digest of a code block's text, kept in its row so the next settle can recognise it.
- *
- * This is what gives an **unnamed** block an identity worth having. A section is matched by its
- * heading, and most code blocks have no heading to be matched by — so without this every fence would
- * be identified by its position alone, and inserting one at the top of a page would silently hand
- * every id below it to the wrong block, breaking every embed and link that pointed at them.
- *
- * A digest rather than the text: a row that carried a copy of the block would be a second store of
- * the document's own content, to be kept in step with it forever. Sixteen hex characters is far more
- * than enough to tell the fences of one page apart, and a collision costs an identity swap between two
- * identical blocks — which are, by construction, the same text.
- */
-function digestOf(code: string): string {
-    return createHash("sha256").update(code).digest("hex").slice(0, 16);
-}
-
-/** The transaction handle Drizzle hands a callback — spelled out so the recursion below can take one. */
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
-/** A child row of one level of a document's tree, as the section reconciliation reads it. */
-type LevelRow = Pick<typeof containers.$inferSelect, "id" | "type" | "title" | "config" | "sortKey">;
-
-/** A fenced block of the document, with its index among all of the document's blocks. */
-interface IndexedCodeBlock {
-    block: DocumentCodeBlock;
-    index: number;
-}
-
-/**
- * The containers a document embeds: where in the text each is written (`placed`), and where in the
- * tree each sits now (`inside`).
- */
-interface EmbeddedPlacement {
-    placed: ReadonlyMap<string, number>;
-    inside: ReadonlyMap<string, { parentId: string; sortKey: string }>;
-}
-
-/** One position in a level's order: a wanted section, an embedded container, or a fenced block. */
-interface LevelSlot {
-    at: number;
-    section?: number;
-    embed?: string;
-    code?: number;
-}
-
-/** The key and the position in the level that each section and each fenced block was given. */
-interface SlotKeys {
-    keyOfSection: Map<number, string>;
-    keyOfCode: Map<number, string>;
-    atOfSection: Map<number, number>;
-    atOfCode: Map<number, number>;
-}
-
-/** What every write to one level of the reconciliation shares. */
-interface LevelWrite {
-    tx: Transaction;
-    document: { id: string; rootId: string; ownerId: string };
-    parentId: string;
-    level: SectionLevel;
-    changed: ContainerChangeEvent[];
-    forgotten: string[];
-}
-
-/** Whether a text offset falls inside a level's range but outside every one of its wanted sections. */
-function directlyUnder(at: number, range: { from: number; to: number }, wanted: readonly DocumentSection[]): boolean {
-    return at >= range.from && at < range.to && !wanted.some((section) => at >= section.from && at < section.to);
-}
-
-/**
- * Pairs each wanted section of a level with the row that already stands for it, by name and then by
- * position, so a section keeps its id through a move or through a rename.
- */
-function pairSections(
-    wanted: readonly DocumentSection[],
-    existing: readonly LevelRow[]
-): { paired: Map<number, LevelRow>; taken: Set<string> } {
-    const paired = new Map<number, LevelRow>();
-    const taken = new Set<string>();
-
-    // Pass one: by name, so a section that was moved keeps its id.
-    for (const [index, section] of wanted.entries()) {
-        const match = existing.find((row) => !taken.has(row.id) && row.title === section.title);
-        if (match) {
-            paired.set(index, match);
-            taken.add(match.id);
-        }
-    }
-    // Pass two: by position, so a section that was renamed keeps its id. The unpaired rows are
-    // walked in their own order against the unpaired slots in theirs, which is what makes a
-    // rename in place a rename rather than a delete and an insert.
-    const spare = existing.filter((row) => !taken.has(row.id));
-    for (const [index] of wanted.entries()) {
-        if (paired.has(index)) {
-            continue;
-        }
-        const match = spare.shift();
-        if (match) {
-            paired.set(index, match);
-            taken.add(match.id);
-        }
-    }
-    return { paired, taken };
-}
-
-/** Pairs a level's fenced blocks with its code rows: by name, then by digest, then by position. */
-function pairCodeBlocks(
-    mineCode: readonly IndexedCodeBlock[],
-    existingCode: readonly LevelRow[]
-): { pairedCode: Map<number, LevelRow>; takenCode: Set<string> } {
-    const pairedCode = new Map<number, LevelRow>();
-    const takenCode = new Set<string>();
-    const claim = (slot: number, match: LevelRow | undefined): void => {
-        if (match) {
-            pairedCode.set(slot, match);
-            takenCode.add(match.id);
-        }
-    };
-    const digests = new Map(existingCode.map((row) => [row.id, (row.config as { hash?: string } | null)?.hash ?? ""]));
-    for (const [slot, { block }] of mineCode.entries()) {
-        claim(
-            slot,
-            existingCode.find((row) => !takenCode.has(row.id) && block.name !== "" && row.title === block.name)
-        );
-    }
-    for (const [slot, { block }] of mineCode.entries()) {
-        if (pairedCode.has(slot)) {
-            continue;
-        }
-        const hash = digestOf(block.code);
-        claim(
-            slot,
-            existingCode.find((row) => !takenCode.has(row.id) && digests.get(row.id) === hash)
-        );
-    }
-    const spareCode = existingCode.filter((row) => !takenCode.has(row.id));
-    for (const [slot] of mineCode.entries()) {
-        if (pairedCode.has(slot)) {
-            continue;
-        }
-        claim(slot, spareCode.shift());
-    }
-    return { pairedCode, takenCode };
-}
-
-/**
- * The order of one level — its sections, embeds and fenced blocks by where the text puts them, then
- * the strays — and a fresh key for every position in it.
- */
-function orderLevel(
-    wanted: readonly DocumentSection[],
-    mine: readonly (readonly [string, number])[],
-    mineCode: readonly IndexedCodeBlock[],
-    children: readonly LevelRow[],
-    placed: ReadonlyMap<string, number>
-): { slots: LevelSlot[]; strays: LevelRow[]; keys: string[] } {
-    // One order for the whole level, and it is the document's own: a heading and an embedded
-    // table are siblings in the tree, so which of them comes first is decided by which of them
-    // comes first on the page. Ordering sections among themselves and leaving everything else on
-    // whatever key it was created with is what put a table above the heading it sits under.
-    const slots: LevelSlot[] = [
-        ...wanted.map((section, index) => ({ at: section.from, section: index })),
-        ...mine.map(([id, at]) => ({ at, embed: id })),
-        ...mineCode.map(({ block }, slot) => ({ at: block.from, code: slot }))
-    ].sort((left, right) => left.at - right.at);
-
-    // A child that the text does not mention — a table whose embed was deleted, a mail
-    // attachment — sorts after the things it does. The document has nothing to say about where
-    // it goes, but it must not share a key with something the document placed.
-    const strays = children.filter((row) => row.type !== sectionType && row.type !== codeType && !placed.has(row.id));
-
-    // Keys for the whole level at once: the order is the document's, so it is rewritten wholesale
-    // rather than nudged, and no two children can end up sharing a key.
-    const total = slots.length + strays.length;
-    const keys = total > 0 ? betweenMany(null, null, total) : [];
-    return { slots, strays, keys };
-}
-
-/** Reads off the key and position each section and fenced block of a level was given. */
-function assignSlotKeys(slots: readonly LevelSlot[], keys: readonly string[]): SlotKeys {
-    const keyOfSection = new Map<number, string>();
-    const keyOfCode = new Map<number, string>();
-    // The same order, for the document: where a child sits among its siblings is the one thing
-    // both stores have to agree about, so it is worked out once and told to both.
-    const atOfSection = new Map<number, number>();
-    const atOfCode = new Map<number, number>();
-    for (const [position, slot] of slots.entries()) {
-        if (slot.section !== undefined) {
-            keyOfSection.set(slot.section, keys[position]!);
-            atOfSection.set(slot.section, position);
-        } else if (slot.code !== undefined) {
-            keyOfCode.set(slot.code, keys[position]!);
-            atOfCode.set(slot.code, position);
-        }
-    }
-    return { keyOfSection, keyOfCode, atOfSection, atOfCode };
-}
 
 /**
  * The containers a source embeds, each with the mode of its first embed.
@@ -302,21 +92,6 @@ async function liveTargets(tx: Transaction, wanted: ReadonlyMap<string, EmbedMod
         }
     }
     return live;
-}
-
-/** The live children of one level of a document, every type, in sort-key order. */
-async function levelRows(tx: Transaction, parentId: string): Promise<LevelRow[]> {
-    return tx
-        .select({
-            id: containers.id,
-            type: containers.type,
-            title: containers.title,
-            config: containers.config,
-            sortKey: containers.sortKey
-        })
-        .from(containers)
-        .where(and(eq(containers.parentId, parentId), isNull(containers.deletedAt)))
-        .orderBy(containers.sortKey, containers.id);
 }
 
 /** Derives a `document@1` container's title, reference mirror and section tree whenever it settles. */
@@ -774,7 +549,7 @@ export class DocumentProjection {
             // so only what already lives inside this document may be re-homed by it: a table kept in
             // a folder and merely shown here belongs to that folder, and moving it under a heading
             // because somebody embedded it would be this document quietly taking it.
-            const inside = await this.containedByDocument(tx, document.id);
+            const inside = await containedByDocument(tx, document.id);
             const placed = new Map<string, number>();
             for (const embed of findEmbeds(source)) {
                 // A `link` is a badge and mounts nothing (see `reconcileReferences`), so it says
@@ -790,7 +565,7 @@ export class DocumentProjection {
             // locator anything can resolve with one `documentCodeBlocks` call and no idea of where in
             // the outline it sits.
             const code = documentCodeBlocks(source).map((block, index) => ({ block, index }));
-            await this.reconcileSectionLevel(
+            await reconcileSectionLevel(
                 tx,
                 document,
                 document.id,
@@ -850,387 +625,5 @@ export class DocumentProjection {
             from (values ${values}) as v(id, sort_key)
             where c.id = v.id and c.sort_key <> v.sort_key
         `);
-    }
-
-    private async reconcileSectionLevel(
-        tx: Transaction,
-        document: { id: string; rootId: string; ownerId: string },
-        parentId: string,
-        wanted: readonly DocumentSection[],
-        path: readonly number[],
-        range: { from: number; to: number },
-        embedded: EmbeddedPlacement,
-        code: readonly IndexedCodeBlock[],
-        changed: ContainerChangeEvent[],
-        levels: SectionLevel[],
-        forgotten: string[]
-    ): Promise<void> {
-        // The whole level, not only its sections: the embedded containers written under this heading
-        // are siblings of the subsections, and ordering the two independently is what let a table and
-        // a section end up claiming the same sort key.
-        const children = await levelRows(tx, parentId);
-        const existing = children.filter((row) => row.type === sectionType);
-        const existingCode = children.filter((row) => row.type === codeType);
-
-        const { paired, taken } = pairSections(wanted, existing);
-
-        /*
-         * The fenced blocks written *directly* under this level, paired with the rows that already
-         * stand for them — three passes, most telling first (ADR 0084).
-         *
-         * 1. **By name**, when the fence gave one, so a named block that moved keeps its id.
-         * 2. **By digest**, so an unnamed block that moved keeps its id — which is the common case,
-         *    and the one sections have no answer for.
-         * 3. **By position** among what is left, so a block that was *edited* keeps its id.
-         *
-         * A block edited and moved in one settle matches none of them and becomes a new row, the same
-         * accepted loss ADR 0011 records for a heading renamed and moved at once.
-         */
-        const mineCode = code.filter(({ block }) => directlyUnder(block.from, range, wanted));
-        const { pairedCode, takenCode } = pairCodeBlocks(mineCode, existingCode);
-
-        // The embeds written *directly* under this level: inside its range, but not inside one of its
-        // subsections, which claims its own when it recurses.
-        const mine = [...embedded.placed]
-            .filter(([, at]) => directlyUnder(at, range, wanted))
-            .sort((left, right) => left[1] - right[1]);
-
-        const { slots, strays, keys } = orderLevel(wanted, mine, mineCode, children, embedded.placed);
-        const slotKeys = assignSlotKeys(slots, keys);
-        const level: SectionLevel = { parentId, children: [] };
-        levels.push(level);
-        const write: LevelWrite = { tx, document, parentId, level, changed, forgotten };
-        await this.placeEmbedsAndStrays(write, slots, strays, keys, embedded.inside);
-
-        // The fenced blocks of this level, written before the sections so that the recursion below
-        // does not read a level this one has not finished.
-        await this.writeCodeBlocks(write, mineCode, pairedCode, slotKeys);
-        await this.deleteDeadCode(write, existingCode, takenCode);
-
-        await this.reconcileWantedSections(write, wanted, paired, path, slotKeys, embedded, code, levels);
-
-        // Whatever nothing matched is a heading that is gone from the document.
-        const dead = existing.filter((row) => !taken.has(row.id));
-        if (dead.length > 0) {
-            await this.removeSections(
-                tx,
-                dead.map((row) => row.id),
-                parentId,
-                changed,
-                level,
-                forgotten
-            );
-        }
-    }
-
-    /**
-     * Writes the embedded containers of one level onto the keys the document's order gave them —
-     * moving any written under a different heading than holds it — and then the strays after them.
-     */
-    private async placeEmbedsAndStrays(
-        write: LevelWrite,
-        slots: readonly LevelSlot[],
-        strays: readonly LevelRow[],
-        keys: readonly string[],
-        inside: EmbeddedPlacement["inside"]
-    ): Promise<void> {
-        const { tx, parentId, level, changed } = write;
-        for (const [position, slot] of slots.entries()) {
-            if (slot.section !== undefined || slot.code !== undefined) {
-                continue;
-            }
-            level.children[position] = slot.embed!;
-            const current = inside.get(slot.embed!)!;
-            const key = keys[position]!;
-            if (current.parentId !== parentId) {
-                // The section it is written under is the section that holds it (ADR 0011).
-                await tx
-                    .update(containers)
-                    .set({ parentId, sortKey: key, updatedAt: new Date() })
-                    .where(eq(containers.id, slot.embed!));
-                changed.push({ containerId: slot.embed!, parentId, change: "moved" });
-            } else if (current.sortKey !== key) {
-                await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, slot.embed!));
-            }
-        }
-        for (const [index, row] of strays.entries()) {
-            const key = keys[slots.length + index]!;
-            level.children[slots.length + index] = row.id;
-            if (row.sortKey !== key) {
-                await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, row.id));
-            }
-        }
-    }
-
-    /** Updates the code-block rows that were paired with a fence and inserts one for each fence that was not. */
-    private async writeCodeBlocks(
-        write: LevelWrite,
-        mineCode: readonly IndexedCodeBlock[],
-        pairedCode: ReadonlyMap<number, LevelRow>,
-        slotKeys: SlotKeys
-    ): Promise<void> {
-        const { tx, level } = write;
-        for (const [slot, { block, index }] of mineCode.entries()) {
-            const match = pairedCode.get(slot);
-            const title = codeBlockTitle(block);
-            const config = { index, hash: digestOf(block.code) };
-            const key = slotKeys.keyOfCode.get(slot)!;
-
-            if (match) {
-                level.children[slotKeys.atOfCode.get(slot)!] = match.id;
-                const current = match.config as { index?: number; hash?: string } | null;
-                if (match.title !== title || current?.index !== config.index || current?.hash !== config.hash) {
-                    await this.rewriteDerivedRow(write, match.id, title, config, key);
-                } else if (match.sortKey !== key) {
-                    await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
-                }
-                continue;
-            }
-
-            const id = uuidv7();
-            level.children[slotKeys.atOfCode.get(slot)!] = id;
-            // The document's owner, for the reason a section takes it: the block is part of
-            // somebody's page and the ACL that governs it is the page's.
-            await this.insertDerivedRow(write, { id, type: codeType, icon: "code", title, config }, key);
-        }
-    }
-
-    /** Deletes the code-block rows of a level that no fence was paired with. */
-    private async deleteDeadCode(
-        write: LevelWrite,
-        existingCode: readonly LevelRow[],
-        takenCode: ReadonlySet<string>
-    ): Promise<void> {
-        const { tx, parentId, changed, forgotten } = write;
-        // Whatever nothing matched is a fence that is gone. Deleted outright rather than trashed, and
-        // with no subtree to walk: a code block holds characters, so it can have no children.
-        const deadCode = existingCode.filter((row) => !takenCode.has(row.id));
-        forgotten.push(...deadCode.map((row) => row.id));
-        if (deadCode.length > 0) {
-            await tx.delete(containers).where(
-                inArray(
-                    containers.id,
-                    deadCode.map((row) => row.id)
-                )
-            );
-            for (const row of deadCode) {
-                changed.push({ containerId: row.id, parentId, change: "deleted" });
-            }
-        }
-    }
-
-    /**
-     * Updates or inserts the row of each wanted section of a level, in order, and recurses into it
-     * before moving on to the next.
-     */
-    private async reconcileWantedSections(
-        write: LevelWrite,
-        wanted: readonly DocumentSection[],
-        paired: ReadonlyMap<number, LevelRow>,
-        path: readonly number[],
-        slotKeys: SlotKeys,
-        embedded: EmbeddedPlacement,
-        code: readonly IndexedCodeBlock[],
-        levels: SectionLevel[]
-    ): Promise<void> {
-        const { tx, document, level, changed, forgotten } = write;
-        for (const [index, section] of wanted.entries()) {
-            const childPath = [...path, index];
-            const match = paired.get(index);
-            const config = { path: childPath };
-            const key = slotKeys.keyOfSection.get(index)!;
-
-            if (match) {
-                await this.updateSectionRow(write, match, section.title, config, key);
-            }
-
-            const id = match?.id ?? uuidv7();
-            level.children[slotKeys.atOfSection.get(index)!] = id;
-            if (!match) {
-                await this.insertDerivedRow(
-                    write,
-                    { id, type: sectionType, icon: "heading", title: section.title, config },
-                    key
-                );
-            }
-
-            await this.reconcileSectionLevel(
-                tx,
-                document,
-                id,
-                section.children,
-                childPath,
-                { from: section.from, to: section.to },
-                embedded,
-                code,
-                changed,
-                levels,
-                forgotten
-            );
-        }
-    }
-
-    /** Rewrites a matched section row: title and path when either changed (announced), else only its key. */
-    private async updateSectionRow(
-        write: LevelWrite,
-        match: LevelRow,
-        title: string,
-        config: { path: number[] },
-        key: string
-    ): Promise<void> {
-        const current = match.config as { path?: number[] } | null;
-        if (match.title !== title || current?.path?.join() !== config.path.join()) {
-            await this.rewriteDerivedRow(write, match.id, title, config, key);
-        } else {
-            // Order alone can still have moved, and it is not worth an event: nothing about
-            // the row a reader sees has changed except where it sits, which the next read of
-            // the level gets right anyway.
-            await write.tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
-        }
-    }
-
-    /** Rewrites a section or code-block row's title, config and key, and announces the update. */
-    private async rewriteDerivedRow(
-        write: LevelWrite,
-        id: string,
-        title: string,
-        config: Record<string, unknown>,
-        key: string
-    ): Promise<void> {
-        const { tx, parentId, changed } = write;
-        await tx
-            .update(containers)
-            .set({ title, config, sortKey: key, updatedAt: new Date() })
-            .where(eq(containers.id, id));
-        changed.push({ containerId: id, parentId, change: "updated" });
-    }
-
-    /** Inserts a section or code-block row under this level, owned by the document's owner, and announces it. */
-    private async insertDerivedRow(
-        write: LevelWrite,
-        row: { id: string; type: string; icon: string; title: string; config: Record<string, unknown> },
-        key: string
-    ): Promise<void> {
-        const { tx, document, parentId, changed } = write;
-        await tx.insert(containers).values({
-            id: row.id,
-            type: row.type,
-            pluginId: "note.core",
-            parentId,
-            rootId: document.rootId,
-            sortKey: key,
-            title: row.title,
-            icon: row.icon,
-            // The document's owner, not a system account: a section is part of somebody's
-            // page, and the ACL that governs it is the one it inherits from that page.
-            ownerId: document.ownerId,
-            config: row.config
-        });
-        changed.push({ containerId: row.id, parentId, change: "created" });
-    }
-
-    /**
-     * Every container this document holds — its own children and the children of its sections — and
-     * where each one sits now.
-     *
-     * The walk descends through **sections only**. A section is the one child whose contents are
-     * still this page; a document embedded in this one has children of its own and they are its
-     * business, not this projection's.
-     *
-     * This is the guard that keeps an embed a reference. Being embedded here is what decides *where
-     * inside this document* a container sits, and never whether it belongs to this document at all —
-     * so a row that is not in this set is left exactly where it is, however many pages show it.
-     */
-    private async containedByDocument(
-        tx: Transaction,
-        documentId: string
-    ): Promise<Map<string, { parentId: string; sortKey: string }>> {
-        const rows = await tx.execute<{ id: string; parent_id: string; sort_key: string }>(sql`
-            WITH RECURSIVE level(id) AS (
-                SELECT ${documentId}::uuid
-                UNION ALL
-                SELECT child.id
-                FROM ${containers} child
-                JOIN level ON child.parent_id = level.id
-                WHERE child.type = ${sectionType} AND child.deleted_at IS NULL
-            )
-            SELECT child.id, child.parent_id, child.sort_key
-            FROM ${containers} child
-            JOIN level ON child.parent_id = level.id
-            WHERE child.deleted_at IS NULL AND child.type NOT IN (${sectionType}, ${codeType})
-        `);
-        return new Map(rows.map((row) => [row.id, { parentId: row.parent_id, sortKey: row.sort_key }]));
-    }
-
-    /**
-     * Deletes sections whose headings are gone, along with the sections under them.
-     *
-     * Hard deleted rather than trashed: a section is not a thing a person put anywhere, so a person
-     * cannot want it back, and a trash filling up with headings somebody rewrote is noise.
-     *
-     * **The subtree is walked explicitly.** `container.parent_id` carries no foreign key — it is
-     * denormalised from the tree CRDT, which is what makes a move one row update — so nothing cascades
-     * and a child of a deleted row would simply be left pointing at an id that no longer exists,
-     * invisible in the tree and undeletable through it.
-     *
-     * Anything under a dead section that is **not** a section is *rescued*, not deleted. A section may
-     * hold anything a document holds, so a table or an uploaded file can be sitting under a heading;
-     * deleting the heading is an edit to the prose, and losing a table because a line of markdown
-     * changed would be the worst kind of data loss — silent, and caused by something unrelated. It is
-     * reparented to where the dead section was, which is where it would have been had the heading
-     * never existed.
-     */
-    private async removeSections(
-        tx: Transaction,
-        ids: readonly string[],
-        rescueTo: string,
-        changed: ContainerChangeEvent[],
-        level: SectionLevel,
-        forgotten: string[]
-    ): Promise<void> {
-        const doomed: { id: string; parentId: string | null }[] = [];
-        let frontier = [...ids];
-
-        while (frontier.length > 0) {
-            const children = await tx
-                .select({ id: containers.id, type: containers.type, parentId: containers.parentId })
-                .from(containers)
-                .where(inArray(containers.parentId, frontier));
-
-            for (const id of frontier) {
-                doomed.push({ id, parentId: null });
-            }
-            // Only sections keep descending. Everything else is somebody's content and comes out.
-            const rescued = children.filter((row) => row.type !== sectionType);
-            if (rescued.length > 0) {
-                await tx
-                    .update(containers)
-                    .set({ parentId: rescueTo, updatedAt: new Date() })
-                    .where(
-                        inArray(
-                            containers.id,
-                            rescued.map((row) => row.id)
-                        )
-                    );
-                for (const row of rescued) {
-                    changed.push({ containerId: row.id, parentId: rescueTo, change: "moved" });
-                    // After everything the text placed: the document has nothing left to say about
-                    // where it goes, and the heading that did is gone.
-                    level.children.push(row.id);
-                }
-            }
-            frontier = children.filter((row) => row.type === sectionType).map((row) => row.id);
-        }
-
-        await tx.delete(containers).where(
-            inArray(
-                containers.id,
-                doomed.map((row) => row.id)
-            )
-        );
-        forgotten.push(...doomed.map((row) => row.id));
-        for (const row of doomed) {
-            changed.push({ containerId: row.id, parentId: rescueTo, change: "deleted" });
-        }
     }
 }

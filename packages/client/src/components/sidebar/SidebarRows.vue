@@ -358,6 +358,68 @@ function toggle(row: FlatRow): void {
 }
 
 /**
+ * Moves the focus from row `from` to row `to` and marks it: the marked run grows to it when `extend`,
+ * otherwise it becomes a selection of one. False, doing nothing, when `to` is `from` or not a row.
+ */
+function moveTo(from: number, to: number, extend: boolean): boolean {
+    if (to === from) {
+        return false;
+    }
+    const landing = props.rows[to];
+    if (landing?.kind !== "row") {
+        return false;
+    }
+    if (extend) {
+        markRange(props.scope, landing.container.id);
+    } else {
+        anchorAt(props.scope, landing.container.id);
+    }
+    void focusRow(to);
+    return true;
+}
+
+/** `ArrowRight` on `row`, at `from`: opens a shut level, or steps into an open one with `go`. */
+function stepIn(
+    row: FlatRow,
+    from: number,
+    subject: { expandable: boolean } | undefined,
+    go: (to: number) => boolean
+): void {
+    // Shut and expandable: open it. Already open: step into it, which is the row below.
+    if (subject?.expandable && !isOpen(row)) {
+        toggle(row);
+    } else if (isOpen(row)) {
+        /*
+         * **Into it, or nowhere.** The row below an open level is only its first child once
+         * the children have arrived; until then it is the "loading…" line, which nothing can
+         * land on — so stepping to "the next row" jumped over the level entirely and landed
+         * on its next *sibling*, one press after the Right that opened it. Depth is what tells
+         * a child from a sibling, and a level still loading simply does not move the focus.
+         */
+        const below = props.rows[step(from, 1)];
+        if (below?.kind === "row" && below.depth > row.depth) {
+            go(step(from, 1));
+        }
+    }
+}
+
+/** `ArrowLeft` on `row`, at `from`: shuts an open level, or steps out of a shut one with `go`. */
+function stepOut(row: FlatRow, from: number, go: (to: number) => boolean): void {
+    // Open: shut it. Shut: step out to the level above, which is the nearest row less deep.
+    if (isOpen(row)) {
+        toggle(row);
+    } else {
+        for (let index = from - 1; index >= 0; index -= 1) {
+            const above = props.rows[index];
+            if (above?.kind === "row" && above.depth < row.depth) {
+                go(index);
+                break;
+            }
+        }
+    }
+}
+
+/**
  * The tree's keys, on the list rather than on each row: every one of them is about a row *other* than
  * the one the key was pressed on.
  *
@@ -379,22 +441,7 @@ function onKeydown(event: KeyboardEvent): void {
     const subject = subjectOf(row);
 
     /** @param extend whether this is a Shift gesture that grows the marked run rather than replacing it. */
-    const go = (to: number, extend = event.shiftKey): boolean => {
-        if (to === from) {
-            return false;
-        }
-        const landing = props.rows[to];
-        if (landing?.kind !== "row") {
-            return false;
-        }
-        if (extend) {
-            markRange(props.scope, landing.container.id);
-        } else {
-            anchorAt(props.scope, landing.container.id);
-        }
-        void focusRow(to);
-        return true;
-    };
+    const go = (to: number, extend = event.shiftKey): boolean => moveTo(from, to, extend);
 
     switch (event.key) {
         case "Tab": {
@@ -425,36 +472,10 @@ function onKeydown(event: KeyboardEvent): void {
             go(edge(-1));
             break;
         case "ArrowRight":
-            // Shut and expandable: open it. Already open: step into it, which is the row below.
-            if (subject?.expandable && !isOpen(row)) {
-                toggle(row);
-            } else if (isOpen(row)) {
-                /*
-                 * **Into it, or nowhere.** The row below an open level is only its first child once
-                 * the children have arrived; until then it is the "loading…" line, which nothing can
-                 * land on — so stepping to "the next row" jumped over the level entirely and landed
-                 * on its next *sibling*, one press after the Right that opened it. Depth is what tells
-                 * a child from a sibling, and a level still loading simply does not move the focus.
-                 */
-                const below = props.rows[step(from, 1)];
-                if (below?.kind === "row" && below.depth > row.depth) {
-                    go(step(from, 1));
-                }
-            }
+            stepIn(row, from, subject, go);
             break;
         case "ArrowLeft":
-            // Open: shut it. Shut: step out to the level above, which is the nearest row less deep.
-            if (isOpen(row)) {
-                toggle(row);
-            } else {
-                for (let index = from - 1; index >= 0; index -= 1) {
-                    const above = props.rows[index];
-                    if (above?.kind === "row" && above.depth < row.depth) {
-                        go(index);
-                        break;
-                    }
-                }
-            }
+            stepOut(row, from, go);
             break;
         case "Enter":
             cell?.querySelector<HTMLElement>("[data-slot=container-row]")?.click();

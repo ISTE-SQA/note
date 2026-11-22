@@ -475,6 +475,18 @@ export function moveTab(layout: Layout, tabId: string, toPaneId: string, index: 
     return finish(draft);
 }
 
+/** A new, empty split node of `axis` under `parentId`, taking `size` there: the parent of two halves. */
+function splitNode(parentId: string | null, axis: "row" | "column", size: number): LayoutNode {
+    return {
+        id: nextNodeId(),
+        parentId,
+        direction: axis,
+        size,
+        tabs: [],
+        activeTabId: null
+    };
+}
+
 /**
  * Splits `paneId` and puts `tab` in the new half. If the tab is already open somewhere it is moved,
  * not copied — dropping a tab on a pane edge is a move, and two tabs with one id is a document the
@@ -529,14 +541,7 @@ export function splitPane(layout: Layout, paneId: string, direction: SplitDirect
         created.size = pane.size;
         draft.nodes.splice(before ? index : index + 1, 0, created);
     } else {
-        const split: LayoutNode = {
-            id: nextNodeId(),
-            parentId: pane.parentId,
-            direction: axis,
-            size: pane.size,
-            tabs: [],
-            activeTabId: null
-        };
+        const split = splitNode(pane.parentId, axis, pane.size);
         pane.parentId = split.id;
         pane.size = 50;
         created.parentId = split.id;
@@ -599,14 +604,7 @@ export function splitRoot(
     } else {
         // A single pane, or divided the other way: everything that is there becomes one side of a new
         // root, and the column goes beside all of it.
-        const split: LayoutNode = {
-            id: nextNodeId(),
-            parentId: null,
-            direction: axis,
-            size: root.size,
-            tabs: [],
-            activeTabId: null
-        };
+        const split = splitNode(null, axis, root.size);
         const index = draft.nodes.indexOf(root);
         root.parentId = split.id;
         root.size = (1 - share) * 100;

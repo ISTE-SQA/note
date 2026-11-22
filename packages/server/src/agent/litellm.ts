@@ -129,13 +129,7 @@ export class LiteLlmProvider implements LlmProvider {
         }
 
         if (calls.size > 0) {
-            const ordered = [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
-            // An id is what the tool result is paired with; a provider that omitted one gets one here
-            // rather than a rejected follow-up round.
-            yield {
-                type: "toolCalls",
-                calls: ordered.map((call, index) => ({ ...call, id: call.id || `call_${index}` }))
-            };
+            yield finishedCalls(calls);
         }
     }
 
@@ -221,6 +215,17 @@ function mergeToolFragment(
         return { type: "toolStart", id: next.id || `call_${index}`, name: next.name };
     }
     return undefined;
+}
+
+/** The round's accumulated tool calls, whole, in the order of their `index`, each with an id. */
+function finishedCalls(calls: Map<number, LlmToolCall>): ProviderEvent {
+    const ordered = [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
+    // An id is what the tool result is paired with; a provider that omitted one gets one here
+    // rather than a rejected follow-up round.
+    return {
+        type: "toolCalls",
+        calls: ordered.map((call, index) => ({ ...call, id: call.id || `call_${index}` }))
+    };
 }
 
 /**

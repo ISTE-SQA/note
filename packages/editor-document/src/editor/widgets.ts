@@ -546,14 +546,23 @@ function sizeKey(ref: EmbedRef): string {
  */
 const SETTLED = 300;
 
-/** A card on its way out of the DOM measures zero, and zero is not a height worth reserving. */
-function rememberSize(key: string, wrapper: HTMLElement, host: HTMLElement): void {
+/** The wrapper's and the card's heights now, or undefined when either is zero. */
+function measuredSize(wrapper: HTMLElement, host: HTMLElement): DrawnSize | undefined {
     const block = wrapper.getBoundingClientRect().height;
     const card = host.getBoundingClientRect().height;
     if (block <= 0 || card <= 0) {
+        return undefined;
+    }
+    return { block, card };
+}
+
+/** A card on its way out of the DOM measures zero, and zero is not a height worth reserving. */
+function rememberSize(key: string, wrapper: HTMLElement, host: HTMLElement): void {
+    const size = measuredSize(wrapper, host);
+    if (!size) {
         return;
     }
-    drawnSizes.set(key, { block, card });
+    drawnSizes.set(key, size);
 }
 
 /**
@@ -574,16 +583,15 @@ function rememberSize(key: string, wrapper: HTMLElement, host: HTMLElement): voi
  * space it no longer needs.
  */
 function rememberSizeIfLarger(key: string, wrapper: HTMLElement, host: HTMLElement): void {
-    const block = wrapper.getBoundingClientRect().height;
-    const card = host.getBoundingClientRect().height;
-    if (block <= 0 || card <= 0) {
+    const size = measuredSize(wrapper, host);
+    if (!size) {
         return;
     }
     const known = drawnSizes.get(key);
-    if (known && known.block >= block) {
+    if (known && known.block >= size.block) {
         return;
     }
-    drawnSizes.set(key, { block, card });
+    drawnSizes.set(key, size);
 }
 
 /**
@@ -626,6 +634,28 @@ export function primeEmbed(
 
 /** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
 const CARD_GRIP = 30.4;
+
+/**
+ * Publishes the container's extent (`traceExtent`) and stands the grip beside its first row — or, for
+ * a container with no rows, at the top of what it drew, at most `CARD_GRIP` tall.
+ */
+function traceAndPlaceGrip(wrapper: HTMLElement, host: HTMLElement): void {
+    const box = wrapper.getBoundingClientRect();
+    const drawn = traceExtent(wrapper, host, box);
+    const entry = findEntry(host.shadowRoot ?? host, "start");
+    const row = entry?.getBoundingClientRect();
+    if (row && row.height > 0) {
+        wrapper.style.setProperty("--cm-note-grip-top", `${row.top - box.top}px`);
+        wrapper.style.setProperty("--cm-note-grip-height", `${row.height}px`);
+        return;
+    }
+    const height = Math.min(drawn.bottom - drawn.top, CARD_GRIP);
+    if (height <= 0) {
+        return;
+    }
+    wrapper.style.setProperty("--cm-note-grip-top", `${drawn.top - box.top}px`);
+    wrapper.style.setProperty("--cm-note-grip-height", `${height}px`);
+}
 
 /**
  * Everything a drawn card is watched for, all of it hanging off one `ResizeObserver`.
@@ -694,21 +724,7 @@ function watchCard(view: EditorView, wrapper: HTMLElement, host: HTMLElement, ke
     }
     const measure = (): void => {
         remember();
-        const box = wrapper.getBoundingClientRect();
-        const drawn = traceExtent(wrapper, host, box);
-        const entry = findEntry(host.shadowRoot ?? host, "start");
-        const row = entry?.getBoundingClientRect();
-        if (row && row.height > 0) {
-            wrapper.style.setProperty("--cm-note-grip-top", `${row.top - box.top}px`);
-            wrapper.style.setProperty("--cm-note-grip-height", `${row.height}px`);
-            return;
-        }
-        const height = Math.min(drawn.bottom - drawn.top, CARD_GRIP);
-        if (height <= 0) {
-            return;
-        }
-        wrapper.style.setProperty("--cm-note-grip-top", `${drawn.top - box.top}px`);
-        wrapper.style.setProperty("--cm-note-grip-height", `${height}px`);
+        traceAndPlaceGrip(wrapper, host);
     };
     // After the frame the mount painted in: the promise resolves when the container is created, which
     // is before its rows have been laid out and therefore before any of them has a height.
@@ -1051,6 +1067,63 @@ async function formatItems(
 }
 
 /**
+ * The ⋯ menu's own items for the card in `wrapper`: Reset width (when it has one), Turn into a
+ * reference and Remove — each disabled on a read-only surface, and each reading the line again when run.
+ */
+function embedMenuItems(view: EditorView, wrapper: HTMLElement, ref: EmbedRef | null): MenuItem[] {
+    // A width is set by dragging the edge, and a drag is not a gesture that can be undone by
+    // dragging: getting back to "however wide this normally is" by hand is impossible, because
+    // the default is not a number the person can see. So the menu says it in words.
+    const items: MenuItem[] = [];
+    if (ref?.width !== undefined) {
+        items.push({
+            label: "Reset width",
+            icon: "move-horizontal",
+            disabled: view.state.readOnly,
+            run: () => {
+                setEmbedWidth(view, wrapper, undefined);
+                view.focus();
+            }
+        });
+    }
+    // A card is the thing itself on the page; a reference is its name inside a sentence. The
+    // embed's width and send-as format mean nothing to a badge, so only the id and mode survive.
+    items.push({
+        label: "Turn into a reference",
+        icon: "link",
+        disabled: view.state.readOnly,
+        run: () => {
+            const at = lineOf(view, wrapper);
+            const current = at ? decodeEmbed(at.text) : null;
+            if (at && current) {
+                const insert = encodeEmbed({ containerId: current.containerId, mode: "link" });
+                view.dispatch({
+                    changes: { from: at.from, to: at.to, insert },
+                    selection: { anchor: at.from + insert.length },
+                    userEvent: "input.embed-mode"
+                });
+                view.focus();
+            }
+        }
+    });
+    items.push({
+        label: "Remove",
+        icon: "trash",
+        disabled: view.state.readOnly,
+        run: () => {
+            // Read again rather than closed over: the menu was open while the document could
+            // have changed under it, from this editor or from a collaborator.
+            const at = lineOf(view, wrapper);
+            if (at) {
+                view.dispatch(removeEmbed(view.state, at));
+                view.focus();
+            }
+        }
+    });
+    return items;
+}
+
+/**
  * The ⋯ button in the card's top-right corner, and what is on its menu.
  *
  * Removing an embed had no gesture that did not involve knowing it was a line of markdown: put the
@@ -1081,55 +1154,7 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
         }
         selectEmbed(view, line);
         const ref = decodeEmbed(line.text);
-        // A width is set by dragging the edge, and a drag is not a gesture that can be undone by
-        // dragging: getting back to "however wide this normally is" by hand is impossible, because
-        // the default is not a number the person can see. So the menu says it in words.
-        const items: MenuItem[] = [];
-        if (ref?.width !== undefined) {
-            items.push({
-                label: "Reset width",
-                icon: "move-horizontal",
-                disabled: view.state.readOnly,
-                run: () => {
-                    setEmbedWidth(view, wrapper, undefined);
-                    view.focus();
-                }
-            });
-        }
-        // A card is the thing itself on the page; a reference is its name inside a sentence. The
-        // embed's width and send-as format mean nothing to a badge, so only the id and mode survive.
-        items.push({
-            label: "Turn into a reference",
-            icon: "link",
-            disabled: view.state.readOnly,
-            run: () => {
-                const at = lineOf(view, wrapper);
-                const current = at ? decodeEmbed(at.text) : null;
-                if (at && current) {
-                    const insert = encodeEmbed({ containerId: current.containerId, mode: "link" });
-                    view.dispatch({
-                        changes: { from: at.from, to: at.to, insert },
-                        selection: { anchor: at.from + insert.length },
-                        userEvent: "input.embed-mode"
-                    });
-                    view.focus();
-                }
-            }
-        });
-        items.push({
-            label: "Remove",
-            icon: "trash",
-            disabled: view.state.readOnly,
-            run: () => {
-                // Read again rather than closed over: the menu was open while the document could
-                // have changed under it, from this editor or from a collaborator.
-                const at = lineOf(view, wrapper);
-                if (at) {
-                    view.dispatch(removeEmbed(view.state, at));
-                    view.focus();
-                }
-            }
-        });
+        const items = embedMenuItems(view, wrapper, ref);
 
         // The format group, in a composer and nowhere else. It is the one thing on this menu that
         // needs an answer from the platform, so the menu is opened once, after it — a menu that
@@ -1225,6 +1250,43 @@ function selectOnClick(view: EditorView, wrapper: HTMLElement, host: HTMLElement
 }
 
 /**
+ * The full-width frame a block embed's `host` is drawn in: the grip, and on an editable surface the ⋯
+ * menu and the size handles, then the host itself, selected by a click beside it.
+ */
+function wrapBlock(view: EditorView, host: HTMLElement): HTMLElement {
+    const root = document.createElement("div");
+    root.className = "cm-note-embed-block";
+    // Before the host, so the grip is the first thing in the wrapper and CSS can put it in the
+    // margin beside the card's first line without it being inside the container's own DOM.
+    root.appendChild(createBlockGrip());
+    // Nothing on the menu applies to a surface that cannot be edited — an export, a preview,
+    // a mail body — and a button that opens one disabled item is worse than no button.
+    if (!view.state.readOnly) {
+        root.appendChild(createEmbedMenu(view, root));
+        // Said on the card, because the card is a shadow host and the caption inside it has to
+        // move out from under this button (`state/plugins.ts`). Only where the button exists:
+        // rendered markdown — a chat message, a mail — has no editor around it, and the strip
+        // was sliding aside on hover to make room for nothing at all.
+        host.dataset.noteEmbedMenu = "";
+        // Three handles for every card, and the stylesheet shows the two that mean something
+        // only where the container said its proportions are fixed (`data-note-embed-aspect`).
+        // Drawn now rather than when that answer arrives, because it arrives asynchronously —
+        // the shell has to fetch the row and load the plugin — and a control that appears a
+        // beat after the thing it belongs to is a control nobody trusts.
+        root.append(
+            ...createSizeGrips({
+                measure: () => host,
+                preview: (width) => showWidth(host, width),
+                commit: (width) => setEmbedWidth(view, root, width)
+            })
+        );
+    }
+    root.appendChild(host);
+    selectOnClick(view, root, host);
+    return root;
+}
+
+/**
  * An `!embed[…]` drawn as the container itself (a block card) or as a badge in the line, mounted through
  * the host's {@link EmbedRenderer}. Equal regardless of width, so a resize does not remount it.
  */
@@ -1291,39 +1353,7 @@ export class EmbedWidget extends WidgetType {
         // A block embed is wrapped: the wrapper owns the vertical space as padding, the card owns the
         // border. A margin on the card would be space CodeMirror's height map cannot see, and every
         // click below the embed would land a line low.
-        let root = host;
-        if (this.block) {
-            root = document.createElement("div");
-            root.className = "cm-note-embed-block";
-            // Before the host, so the grip is the first thing in the wrapper and CSS can put it in the
-            // margin beside the card's first line without it being inside the container's own DOM.
-            root.appendChild(createBlockGrip());
-            // Nothing on the menu applies to a surface that cannot be edited — an export, a preview,
-            // a mail body — and a button that opens one disabled item is worse than no button.
-            if (!view.state.readOnly) {
-                root.appendChild(createEmbedMenu(view, root));
-                // Said on the card, because the card is a shadow host and the caption inside it has to
-                // move out from under this button (`state/plugins.ts`). Only where the button exists:
-                // rendered markdown — a chat message, a mail — has no editor around it, and the strip
-                // was sliding aside on hover to make room for nothing at all.
-                host.dataset.noteEmbedMenu = "";
-                const wrapper = root;
-                // Three handles for every card, and the stylesheet shows the two that mean something
-                // only where the container said its proportions are fixed (`data-note-embed-aspect`).
-                // Drawn now rather than when that answer arrives, because it arrives asynchronously —
-                // the shell has to fetch the row and load the plugin — and a control that appears a
-                // beat after the thing it belongs to is a control nobody trusts.
-                root.append(
-                    ...createSizeGrips({
-                        measure: () => host,
-                        preview: (width) => showWidth(host, width),
-                        commit: (width) => setEmbedWidth(view, wrapper, width)
-                    })
-                );
-            }
-            root.appendChild(host);
-            selectOnClick(view, root, host);
-        }
+        const root = this.block ? wrapBlock(view, host) : host;
 
         if (this.block) {
             // Started before the mount rather than after it, because two of the three things it

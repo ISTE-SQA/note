@@ -2,7 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { moveLines } from "./move-lines.js";
+import { acceptLineMove, listenInOrder, markLineDrag, moveLines, type LineDragClasses } from "./move-lines.js";
 
 /**
  * Reordering a task list by dragging its items (`Note.md` §7.1).
@@ -75,22 +75,20 @@ const dragField = StateField.define<DragValue>({
     provide: (field) => EditorView.decorations.from(field, (value) => value.decorations)
 });
 
+/** The classes a task being dragged, and the place it would land, are drawn with. */
+const TASK_DRAG_CLASSES: LineDragClasses = {
+    dragging: "cm-note-task-dragging",
+    dropBefore: "cm-note-task-drop-before",
+    dropAfter: "cm-note-task-drop-after"
+};
+
 /** The lines being carried, and the drop indicator. */
 function dragDecorations(state: EditorState, drag: DragState | null): DecorationSet {
     if (!drag) {
         return Decoration.none;
     }
     const marks: Range<Decoration>[] = [];
-    for (let number = drag.first; number <= drag.last; number++) {
-        marks.push(Decoration.line({ class: "cm-note-task-dragging" }).range(state.doc.line(number).from));
-    }
-    if (drag.insertBefore != null) {
-        const atEnd = drag.insertBefore > state.doc.lines;
-        const line = state.doc.line(atEnd ? state.doc.lines : drag.insertBefore);
-        marks.push(
-            Decoration.line({ class: atEnd ? "cm-note-task-drop-after" : "cm-note-task-drop-before" }).range(line.from)
-        );
-    }
+    markLineDrag(state, marks, drag, TASK_DRAG_CLASSES);
     return Decoration.set(marks, true);
 }
 
@@ -162,83 +160,95 @@ function targetFor(view: EditorView, event: DragEvent, active: DragState): numbe
     return event.clientY < middle ? first : last + 1;
 }
 
+/** One view's task drag between its events. */
+interface TaskDragSession {
+    view: EditorView;
+    /** Guards the deferred `dragstart` dispatch below against a drag that is already over. */
+    ended: boolean;
+}
+
+/** The drag this view's state holds, if any. */
+function currentDrag(view: EditorView): DragState | null {
+    return view.state.field(dragField, false)?.drag ?? null;
+}
+
+/** Ends the drag and puts its decorations away. */
+function clearDrag(session: TaskDragSession): void {
+    session.ended = true;
+    if (currentDrag(session.view)) {
+        session.view.dispatch({ effects: setDrag.of(null) });
+    }
+}
+
+/** `dragstart`: picks up the task whose grip it started on, a tick later. */
+function startDrag(session: TaskDragSession, event: DragEvent): void {
+    const { view } = session;
+    const pending = pickUp(view, event);
+    if (!pending) {
+        return;
+    }
+    // Deferred by a tick on purpose. Decorating the source lines re-renders them, and the
+    // element being re-rendered is the grip the pointer is holding — replace it inside
+    // the `dragstart` handler and the browser abandons the drag it was in the middle of
+    // starting. By the next task the drag image has been taken and the DOM is ours again.
+    session.ended = false;
+    setTimeout(() => {
+        if (!session.ended) {
+            view.dispatch({ effects: setDrag.of(pending) });
+        }
+    }, 0);
+}
+
+/** `dragover`: claims the event for a drag in progress and moves the drop indicator. */
+function dragOver(view: EditorView, event: DragEvent): void {
+    const active = currentDrag(view);
+    if (!active) {
+        return;
+    }
+    acceptLineMove(event);
+    const insertBefore = targetFor(view, event, active);
+    if (insertBefore !== active.insertBefore) {
+        view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
+    }
+}
+
+/** `drop`: ends a drag in progress and moves the item to where it was dropped. */
+function drop(session: TaskDragSession, event: DragEvent): void {
+    const { view } = session;
+    const active = currentDrag(view);
+    if (!active) {
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const insertBefore = targetFor(view, event, active) ?? active.insertBefore;
+    clearDrag(session);
+    if (insertBefore != null) {
+        moveLines(view, active.first, active.last, insertBefore, "move.task");
+    }
+}
+
 /** Reordering task items by their grip, within the list they are in (see the module comment). */
 export function taskDrag(): Extension {
     return [
         dragField,
         ViewPlugin.define((view) => {
-            const drag = (): DragState | null => view.state.field(dragField, false)?.drag ?? null;
-            /** Guards the deferred `dragstart` dispatch below against a drag that is already over. */
-            let ended = true;
+            const session: TaskDragSession = { view, ended: true };
+            const onDragStart = (event: DragEvent): void => startDrag(session, event);
+            const onDragOver = (event: DragEvent): void => dragOver(view, event);
+            const onDrop = (event: DragEvent): void => drop(session, event);
+            const onDragEnd = (): void => clearDrag(session);
 
-            const clear = (): void => {
-                ended = true;
-                if (drag()) {
-                    view.dispatch({ effects: setDrag.of(null) });
-                }
-            };
-
-            const onDragStart = (event: DragEvent): void => {
-                const pending = pickUp(view, event);
-                if (!pending) {
-                    return;
-                }
-                // Deferred by a tick on purpose. Decorating the source lines re-renders them, and the
-                // element being re-rendered is the grip the pointer is holding — replace it inside
-                // the `dragstart` handler and the browser abandons the drag it was in the middle of
-                // starting. By the next task the drag image has been taken and the DOM is ours again.
-                ended = false;
-                setTimeout(() => {
-                    if (!ended) {
-                        view.dispatch({ effects: setDrag.of(pending) });
-                    }
-                }, 0);
-            };
-
-            const onDragOver = (event: DragEvent): void => {
-                const active = drag();
-                if (!active) {
-                    return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                if (event.dataTransfer) {
-                    event.dataTransfer.dropEffect = "move";
-                }
-                const insertBefore = targetFor(view, event, active);
-                if (insertBefore !== active.insertBefore) {
-                    view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
-                }
-            };
-
-            const onDrop = (event: DragEvent): void => {
-                const active = drag();
-                if (!active) {
-                    return;
-                }
-                event.preventDefault();
-                event.stopPropagation();
-                const insertBefore = targetFor(view, event, active) ?? active.insertBefore;
-                clear();
-                if (insertBefore != null) {
-                    moveLines(view, active.first, active.last, insertBefore, "move.task");
-                }
-            };
-
-            const onDragEnd = (): void => clear();
-
-            const dom = view.scrollDOM;
-            dom.addEventListener("dragstart", onDragStart, true);
-            dom.addEventListener("dragover", onDragOver, true);
-            dom.addEventListener("drop", onDrop, true);
-            dom.addEventListener("dragend", onDragEnd, true);
+            const stop = listenInOrder(view.scrollDOM, [
+                ["dragstart", onDragStart, true],
+                ["dragover", onDragOver, true],
+                ["drop", onDrop, true],
+                ["dragend", onDragEnd, true]
+            ]);
 
             return {
                 destroy() {
-                    dom.removeEventListener("dragstart", onDragStart, true);
-                    dom.removeEventListener("dragover", onDragOver, true);
-                    dom.removeEventListener("drop", onDrop, true);
-                    dom.removeEventListener("dragend", onDragEnd, true);
+                    stop();
                 }
             };
         })

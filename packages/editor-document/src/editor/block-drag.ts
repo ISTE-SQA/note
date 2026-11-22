@@ -8,7 +8,7 @@ import {
     type DocumentSection
 } from "@note/editor-model";
 import { ruleGone, theOnlyRule } from "./block-drop.js";
-import { moveLines } from "./move-lines.js";
+import { acceptLineMove, listenInOrder, markLineDrag, moveLines, type LineDragClasses } from "./move-lines.js";
 import { createBlockGrip } from "./widgets.js";
 
 /**
@@ -127,6 +127,13 @@ function blockAtLine(state: EditorState, pos: number): DraggableBlock | undefine
     return draggableBlocks(state).find((block) => state.doc.lineAt(block.from).number === line.number);
 }
 
+/** The classes a block being dragged, and the place it would land, are drawn with. */
+const BLOCK_DRAG_CLASSES: LineDragClasses = {
+    dragging: "cm-note-block-dragging",
+    dropBefore: "cm-note-block-drop-before",
+    dropAfter: "cm-note-block-drop-after"
+};
+
 function decorationsFor(state: EditorState, drag: DragState | null): DecorationSet {
     const marks: Range<Decoration>[] = [];
     for (const block of draggableBlocks(state)) {
@@ -137,18 +144,7 @@ function decorationsFor(state: EditorState, drag: DragState | null): DecorationS
         marks.push(Decoration.widget({ widget: new BlockHandleWidget(), side: -1 }).range(line.from));
     }
     if (drag) {
-        for (let number = state.doc.lineAt(drag.first).number; number <= drag.last; number++) {
-            marks.push(Decoration.line({ class: "cm-note-block-dragging" }).range(state.doc.line(number).from));
-        }
-        if (drag.insertBefore != null) {
-            const atEnd = drag.insertBefore > state.doc.lines;
-            const line = state.doc.line(atEnd ? state.doc.lines : drag.insertBefore);
-            marks.push(
-                Decoration.line({ class: atEnd ? "cm-note-block-drop-after" : "cm-note-block-drop-before" }).range(
-                    line.from
-                )
-            );
-        }
+        markLineDrag(state, marks, { ...drag, first: state.doc.lineAt(drag.first).number }, BLOCK_DRAG_CLASSES);
     }
     return Decoration.set(marks, true);
 }
@@ -349,11 +345,7 @@ function createSession(view: EditorView): BlockDragSession {
         if (!active) {
             return;
         }
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.dataTransfer) {
-            event.dataTransfer.dropEffect = "move";
-        }
+        acceptLineMove(event);
         const insertBefore = targetFor(view, event);
         // Registered whether or not it changed, because the register is about *this*
         // `dragover` — a rule nobody re-claims is a rule the pointer has left behind
@@ -403,6 +395,16 @@ interface BlockDragListeners {
     onDragEnd(): void;
 }
 
+/** The first and last source lines of a block, 1-based. */
+function blockLines(state: EditorState, block: DraggableBlock): { first: number; last: number } {
+    const first = state.doc.lineAt(block.from).number;
+    // `to` is the start of the next block, so the last line of *this* one is the line
+    // before it — unless the block runs to the end of the document.
+    const end = Math.max(block.from, block.to - 1);
+    const last = state.doc.lineAt(end).number;
+    return { first, last };
+}
+
 /** The listeners over one session: when to start, claim, stand back, take or clear. */
 function listenersFor(view: EditorView, session: BlockDragSession, options: BlockDragOptions): BlockDragListeners {
     const { drag, claim, standBack, take, clear } = session;
@@ -414,11 +416,7 @@ function listenersFor(view: EditorView, session: BlockDragSession, options: Bloc
             }
             options.begin?.(event, block);
 
-            const first = view.state.doc.lineAt(block.from).number;
-            // `to` is the start of the next block, so the last line of *this* one is the line
-            // before it — unless the block runs to the end of the document.
-            const end = Math.max(block.from, block.to - 1);
-            const last = view.state.doc.lineAt(end).number;
+            const { first, last } = blockLines(view.state, block);
             session.ended = false;
             // Deferred by a tick, as in `task-drag`: decorating the source lines re-renders them,
             // and the element being re-rendered is the grip the pointer is holding. Replace it
@@ -497,22 +495,18 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
             // instead, which is the same arbitration everything else in the product uses — and safe
             // from that second reason, because CodeMirror ignores an event that came out of a widget
             // whose `ignoreEvent` is true (`eventBelongsToEditor`), which every embed's is.
-            const dom = view.scrollDOM;
-            dom.addEventListener("dragstart", onDragStart, true);
-            dom.addEventListener("dragover", onDragOver, true);
-            dom.addEventListener("drop", onDrop, true);
-            dom.addEventListener("dragover", onDragOverLate);
-            dom.addEventListener("drop", onDropLate);
-            dom.addEventListener("dragend", onDragEnd, true);
+            const stop = listenInOrder(view.scrollDOM, [
+                ["dragstart", onDragStart, true],
+                ["dragover", onDragOver, true],
+                ["drop", onDrop, true],
+                ["dragover", onDragOverLate, false],
+                ["drop", onDropLate, false],
+                ["dragend", onDragEnd, true]
+            ]);
 
             return {
                 destroy() {
-                    dom.removeEventListener("dragstart", onDragStart, true);
-                    dom.removeEventListener("dragover", onDragOver, true);
-                    dom.removeEventListener("drop", onDrop, true);
-                    dom.removeEventListener("dragover", onDragOverLate);
-                    dom.removeEventListener("drop", onDropLate);
-                    dom.removeEventListener("dragend", onDragEnd, true);
+                    stop();
                 }
             };
         })

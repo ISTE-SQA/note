@@ -1,5 +1,5 @@
-import type { ChangeSpec } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import type { ChangeSpec, EditorState, Range } from "@codemirror/state";
+import { Decoration, type EditorView } from "@codemirror/view";
 
 /**
  * Moves the line block `[first, last]` so that it sits above line `insertBefore`.
@@ -43,4 +43,60 @@ export function moveLines(
 
     changes.sort((a, b) => (a as { from: number }).from - (b as { from: number }).from);
     view.dispatch({ changes, userEvent });
+}
+
+/** The line classes one drag draws with: the lines being carried, and the drop indicator either side. */
+export interface LineDragClasses {
+    dragging: string;
+    dropBefore: string;
+    dropAfter: string;
+}
+
+/**
+ * Pushes onto `marks` a `dragging` line decoration for each of lines `first`..`last` (1-based), then —
+ * when `insertBefore` is set — the drop indicator: above that line, or below the last one when it is
+ * past the end of the document.
+ */
+export function markLineDrag(
+    state: EditorState,
+    marks: Range<Decoration>[],
+    drag: { first: number; last: number; insertBefore: number | null },
+    classes: LineDragClasses
+): void {
+    for (let number = drag.first; number <= drag.last; number++) {
+        marks.push(Decoration.line({ class: classes.dragging }).range(state.doc.line(number).from));
+    }
+    if (drag.insertBefore != null) {
+        const atEnd = drag.insertBefore > state.doc.lines;
+        const line = state.doc.line(atEnd ? state.doc.lines : drag.insertBefore);
+        marks.push(Decoration.line({ class: atEnd ? classes.dropAfter : classes.dropBefore }).range(line.from));
+    }
+}
+
+/** Takes a `dragover` for a line drag: nobody else handles it, and the cursor says "move". */
+export function acceptLineMove(event: DragEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
+}
+
+/** One listener of a line drag: the event, the handler, and whether it listens in the capture phase. */
+export type LineDragListener = readonly [
+    type: "dragstart" | "dragover" | "drop" | "dragend",
+    listener: (event: DragEvent) => void,
+    capture: boolean
+];
+
+/** Adds each listener to `dom` in order, and returns what removes them again in the same order. */
+export function listenInOrder(dom: HTMLElement, listeners: readonly LineDragListener[]): () => void {
+    for (const [type, listener, capture] of listeners) {
+        dom.addEventListener(type, listener, capture);
+    }
+    return () => {
+        for (const [type, listener, capture] of listeners) {
+            dom.removeEventListener(type, listener, capture);
+        }
+    };
 }

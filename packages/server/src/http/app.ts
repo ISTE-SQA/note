@@ -99,7 +99,117 @@ export interface BuildOptions {
     onRoute?: (route: { method: string | string[]; url: string; preHandler?: unknown }) => void;
 }
 
+/**
+ * The two services some constructors need a reference to before they can exist.
+ *
+ * The sync hub needs the websocket plugin and the workflow service needs the sync hub's content
+ * writer, so both are built long after the services whose closures name them. Those closures run per
+ * request, after `buildApp` has filled this in; nothing reads it during construction.
+ */
+interface LateBound {
+    sync?: SyncHub;
+    /**
+     * A late-bound reference to the workflow service, which is built much further down because it
+     * needs the sync hub's content writer. The text projection needs one thing from it — the node
+     * catalogue, to name the steps of a graph — and reaching for it through a thunk is what keeps a
+     * projection of a container from having to know how workflows are executed.
+     */
+    workflows?: Workflows;
+}
+
+type DataServices = Awaited<ReturnType<typeof buildDataServices>>;
+type ReadServices = ReturnType<typeof buildReadServices>;
+type IdentityServices = ReturnType<typeof buildIdentityServices>;
+/** Every service built before the HTTP plugins are registered, in one object. */
+type CoreServices = DataServices & ReadServices & IdentityServices;
+/** The services built once the sync hub exists, because they publish through it. */
+type LiveServices = ReturnType<typeof buildLiveServices>;
+type AgentServices = ReturnType<typeof buildAgent>;
+
+/**
+ * Builds the whole API process: services, plugins, routes and the background work that follows
+ * documents and containers.
+ *
+ * The order of the steps below is load-bearing — each one needs what the previous built, the
+ * `onRoute` hook must precede every route, and the transport and plugins must precede the routes.
+ */
 export async function buildApp(config: Config, options: BuildOptions = {}): Promise<App> {
+    const server = createServer(config, options);
+
+    const owned = options.db ? undefined : createDatabase(config);
+    const db = options.db ?? owned!.db;
+
+    const late: LateBound = {};
+    const data = await buildDataServices(server, config, db);
+    const read = buildReadServices(server, config, db, data, late);
+    const core: CoreServices = { ...data, ...read, ...buildIdentityServices(server, config, db, data, late) };
+    decorateCoreServices(server, config, db, core);
+
+    await registerHttpPlugins(server, config);
+    await server.register(authPlugin);
+
+    const connections = new ConnectionRegistry();
+    const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
+    const sync = new SyncHub(connections, core.crdt, core.acl, core.containerTypes, bus, server.log);
+    late.sync = sync;
+    const live = buildLiveServices(server, config, db, core, connections, sync, bus);
+    const agentServices = buildAgent(server, config, db, core, live, connections, sync, bus);
+    const workflows = buildWorkflows(server, db, core, agentServices.operationDeps);
+    late.workflows = workflows;
+    const stopWorkflowTick = workflows.start();
+
+    // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
+    // here because this is where the registry and the service meet; neither knows about the other.
+    core.authService.onSessionsRevoked = (userId, reason) => {
+        const closed = connections.closeUser(userId, reason);
+        if (closed > 0) {
+            server.log.info({ userId, closed, reason }, "closed open sockets for a revoked account");
+        }
+    };
+
+    const background = startBackgroundWork(server, core, live, sync, workflows);
+    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
+        // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
+        await core.storage.ensureBucket();
+    }
+    const stopAnnouncing = wireChangeFanout(server, core, live, sync, workflows);
+
+    registerHealthRoutes(server, db, connections);
+    await registerRoutes(server, connections, sync, agentServices.agent, live);
+
+    // Awaited so a development or e2e instance has its plugins before the first request arrives.
+    // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case
+    // is one timeout's delay — never a boot that does not finish.
+    await core.pluginRegistry.bootstrap(config.PLUGIN_BOOTSTRAP_URLS);
+    schedulePluginRefresh(server, config, core.pluginRegistry);
+
+    return {
+        server,
+        connections,
+        async close() {
+            await server.close();
+            background.stopProjection();
+            background.stopIndexing();
+            background.stopForgetting();
+            background.stopAnnouncingDocuments();
+            stopWorkflowTick();
+            agentServices.stopAgentTick();
+            background.stopSyncingTriggers();
+            background.stopMirroringTree();
+            stopAnnouncing();
+            sync.stop();
+            live.notify.stop();
+            await core.crdt.stop();
+            await core.jobs.close();
+            core.storage.close();
+            await bus.close();
+            await owned?.close();
+        }
+    };
+}
+
+/** The bare Fastify instance: logger, proxy trust, body limit, zod compilers and the error handler. */
+function createServer(config: Config, options: BuildOptions): FastifyInstance {
     const server = fastify({
         logger: loggerOptions(config),
         // **Named proxies, not `true` and not a hop count.** `trustProxy: true` makes `request.ip`
@@ -131,10 +241,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         // Before the first `register`: the hook only sees routes added after it.
         server.addHook("onRoute", options.onRoute);
     }
+    return server;
+}
 
-    const owned = options.db ? undefined : createDatabase(config);
-    const db = options.db ?? owned!.db;
-
+/** The storage-facing services: CRDT, containers and their ACL, plugins, jobs and blobs. */
+async function buildDataServices(server: FastifyInstance, config: Config, db: Database) {
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
     const acl = new AclService(db, containerTypes, server.log);
@@ -162,17 +273,26 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
+    return {
+        crdt,
+        containerTypes,
+        acl,
+        secretStore,
+        containerService,
+        documentProjection,
+        pluginRegistry,
+        jobs,
+        storage,
+        blobService
+    };
+}
+
+/** What reads a container's body or derives from it: text, search, exports, notifications, push. */
+function buildReadServices(server: FastifyInstance, config: Config, db: Database, data: DataServices, late: LateBound) {
+    const { acl, containerService, containerTypes, crdt, blobService, pluginRegistry, jobs } = data;
     // ADR 0036's one door. Built before the search service because that is now its only reader of a
     // container's body — the index and the agent asking different questions is what let a mail be
     // readable and unfindable at the same time.
-    /**
-     * A late-bound reference to the workflow service, which is built much further down because it
-     * needs the sync hub's content writer. The text projection needs one thing from it — the node
-     * catalogue, to name the steps of a graph — and reaching for it through a thunk is what keeps a
-     * projection of a container from having to know how workflows are executed.
-     */
-    // eslint-disable-next-line prefer-const -- assigned once, below, after the sync hub exists.
-    let workflows: Workflows | undefined;
     const textProjection = new TextProjectionService({
         db,
         acl,
@@ -181,7 +301,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         crdt,
         blobs: blobService,
         plugins: pluginRegistry,
-        workflowTemplates: async () => (workflows ? workflows.catalogue() : []),
+        workflowTemplates: async () => (late.workflows ? late.workflows.catalogue() : []),
         log: server.log
     });
     const searchService = new SearchService(
@@ -235,6 +355,26 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         // does not ring the phone (`PushService.notified`).
         { jobs, notifications: notificationService }
     );
+    return {
+        textProjection,
+        searchService,
+        instanceSettingsService,
+        upstreamSearch,
+        exportService,
+        viewGroupService,
+        notificationService,
+        pushService
+    };
+}
+
+/** Accounts and the conversation half of the agent: sessions, passkeys, chats, approvals, the model. */
+function buildIdentityServices(
+    server: FastifyInstance,
+    config: Config,
+    db: Database,
+    data: DataServices,
+    late: LateBound
+) {
     const authService = new AuthService(db, config, server.log);
     const passkeyService = new PasskeyService(db, config, server.log);
     // The transcript is the chat container's own `chat@1` document, so this needs the CRDT service and
@@ -243,11 +383,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // chat is written before the server is listening.
     const chatService = new ChatService(
         db,
-        acl,
-        containerService,
-        crdt,
+        data.acl,
+        data.containerService,
+        data.crdt,
         authService,
-        (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload),
+        (containerId, payload) => late.sync!.publishServerUpdate(containerId, "content", payload),
         server.log
     );
     // Stopping a turn on a person (ADR 0035). Keyed by user rather than by chat, because ADR 0037's
@@ -256,36 +396,46 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const approvalService = new ApprovalService(db, server.log);
     const llmProvider: LlmProvider =
         config.LLM_PROVIDER === "litellm" ? new LiteLlmProvider(config, server.log) : new MockProvider();
+    return { authService, passkeyService, chatService, approvalService, llmProvider };
+}
 
+/** Publishes the core services on the instance, where routes and plugins reach them. */
+function decorateCoreServices(server: FastifyInstance, config: Config, db: Database, core: CoreServices): void {
     server.decorate("config", config);
     server.decorate("db", db);
-    server.decorate("authService", authService);
-    server.decorate("passkeys", passkeyService);
-    server.decorate("aclService", acl);
-    server.decorate("crdtService", crdt);
-    server.decorate("containerService", containerService);
-    server.decorate("sharing", new SharingService(db, acl, containerService));
-    server.decorate("containerTypes", containerTypes);
-    server.decorate("documentProjection", documentProjection);
-    server.decorate("textProjection", textProjection);
-    server.decorate("approvals", approvalService);
-    server.decorate("pluginRegistry", pluginRegistry);
-    server.decorate("jobs", jobs);
-    server.decorate("blobStorage", storage);
-    server.decorate("blobService", blobService);
-    server.decorate("searchService", searchService);
-    server.decorate("upstreamSearch", upstreamSearch);
-    server.decorate("instanceSettings", instanceSettingsService);
+    server.decorate("authService", core.authService);
+    server.decorate("passkeys", core.passkeyService);
+    server.decorate("aclService", core.acl);
+    server.decorate("crdtService", core.crdt);
+    server.decorate("containerService", core.containerService);
+    server.decorate("sharing", new SharingService(db, core.acl, core.containerService));
+    server.decorate("containerTypes", core.containerTypes);
+    server.decorate("documentProjection", core.documentProjection);
+    server.decorate("textProjection", core.textProjection);
+    server.decorate("approvals", core.approvalService);
+    server.decorate("pluginRegistry", core.pluginRegistry);
+    server.decorate("jobs", core.jobs);
+    server.decorate("blobStorage", core.storage);
+    server.decorate("blobService", core.blobService);
+    server.decorate("searchService", core.searchService);
+    server.decorate("upstreamSearch", core.upstreamSearch);
+    server.decorate("instanceSettings", core.instanceSettingsService);
     server.decorate("apiTokens", new ApiTokenService(db, config, server.log));
-    server.decorate("releases", new ReleaseService(db, storage, config, server.log));
-    server.decorate("exportService", exportService);
-    server.decorate("viewGroups", viewGroupService);
-    server.decorate("notifications", notificationService);
-    server.decorate("push", pushService);
-    server.decorate("chats", chatService);
-    server.decorate("secrets", secretStore);
-    server.decorate("llmProvider", llmProvider);
+    server.decorate("releases", new ReleaseService(db, core.storage, config, server.log));
+    server.decorate("exportService", core.exportService);
+    server.decorate("viewGroups", core.viewGroupService);
+    server.decorate("notifications", core.notificationService);
+    server.decorate("push", core.pushService);
+    server.decorate("chats", core.chatService);
+    server.decorate("secrets", core.secretStore);
+    server.decorate("llmProvider", core.llmProvider);
+}
 
+/**
+ * Helmet, CORS, cookies, the rate limiter, the transport and the websocket plugin — in that order,
+ * and all before any route.
+ */
+async function registerHttpPlugins(server: FastifyInstance, config: Config): Promise<void> {
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
         // development and a static bundle in production. The strict CSP that governs plugin code
@@ -305,38 +455,66 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         parseOptions: { sameSite: "strict" }
     });
 
-    /**
-     * Two budgets, in two buckets: what a request **costs** decides which one it spends.
-     *
-     * **Global**, and it was not always. `global: false` meant the limiter applied only to routes
-     * that opted in, which was six of them. Everything else — search, exports, plugin RPC, blob
-     * downloads, batch content reads — had no ceiling at all, which is a fine arrangement for a
-     * laptop and the wrong one for an endpoint a whole university can reach.
-     *
-     * **But one number over both kinds was wrong in the other direction.** A `GET` here is a
-     * primary-key or index read answered out of this platform's own database and object store. The
-     * expensive operations are all `POST`, because each of them creates a job or a query rather than
-     * fetching a row: `/search`, `/export`, `/mirror`, a plugin RPC, a turn with a model. Six hundred
-     * a minute is a sensible ceiling for those and an absurd one for reading rows — and it showed up
-     * as soon as something actually read a lot of them. The desktop app's "Everything" walk
-     * (ADR 0041) copies an instance at four requests per container; ten thousand containers took over
-     * an hour, nearly all of it asleep waiting out windows. The limit was doing nothing about load
-     * and everything about making a supported feature unusable.
-     *
-     * So `GET` and `HEAD` spend {@link Config.API_READ_RATE_LIMIT} — thirty thousand a minute by
-     * default, against a measured capacity of 800–1380 reads a second on the development box — and
-     * everything else spends {@link Config.API_RATE_LIMIT}.
-     *
-     * **They must be separate buckets, not one bucket with two ceilings.** `max` is consulted per
-     * request against a count kept per key, so sharing a key would mean a walk that had legitimately
-     * made five thousand reads then failed the next `POST` — its count is over that route's lower
-     * max. Reading a lot would lock you out of writing, which is a worse bug than the one being
-     * fixed. The class is therefore part of the key.
-     *
-     * Routes that name their own `rateLimit` — login, refresh, plugin assets, and the rest — are
-     * untouched by this and are already isolated: `@fastify/rate-limit` gives each of them a child
-     * store of its own, so they neither spend nor are starved by these two.
-     */
+    await registerRateLimit(server, config);
+
+    // Before any route, so every answer this server gives goes through it. See `transport.ts`.
+    registerTransport(server);
+
+    await server.register(websocket, {
+        options: {
+            maxPayload: 8 * 1024 * 1024,
+            /*
+             * **The socket is compressed too**, when the far end asks — and both ends of every
+             * socket this server holds do: browsers always offer `permessage-deflate`, and so does
+             * `ws`, which is what the desktop and Android apps connect with. A container frame is
+             * JSON and a snapshot is a Loro export; both shrink severalfold.
+             *
+             * Below a kilobyte the deflate costs more than it saves. `serverMaxWindowBits` bounds
+             * what each connection holds for its compression context — about 32 KB instead of 256 —
+             * because this is kept per socket for as long as the socket lives.
+             */
+            perMessageDeflate: {
+                threshold: 1024,
+                serverMaxWindowBits: 12,
+                zlibDeflateOptions: { level: 4, memLevel: 7 }
+            }
+        }
+    });
+}
+
+/**
+ * Two budgets, in two buckets: what a request **costs** decides which one it spends.
+ *
+ * **Global**, and it was not always. `global: false` meant the limiter applied only to routes
+ * that opted in, which was six of them. Everything else — search, exports, plugin RPC, blob
+ * downloads, batch content reads — had no ceiling at all, which is a fine arrangement for a
+ * laptop and the wrong one for an endpoint a whole university can reach.
+ *
+ * **But one number over both kinds was wrong in the other direction.** A `GET` here is a
+ * primary-key or index read answered out of this platform's own database and object store. The
+ * expensive operations are all `POST`, because each of them creates a job or a query rather than
+ * fetching a row: `/search`, `/export`, `/mirror`, a plugin RPC, a turn with a model. Six hundred
+ * a minute is a sensible ceiling for those and an absurd one for reading rows — and it showed up
+ * as soon as something actually read a lot of them. The desktop app's "Everything" walk
+ * (ADR 0041) copies an instance at four requests per container; ten thousand containers took over
+ * an hour, nearly all of it asleep waiting out windows. The limit was doing nothing about load
+ * and everything about making a supported feature unusable.
+ *
+ * So `GET` and `HEAD` spend {@link Config.API_READ_RATE_LIMIT} — thirty thousand a minute by
+ * default, against a measured capacity of 800–1380 reads a second on the development box — and
+ * everything else spends {@link Config.API_RATE_LIMIT}.
+ *
+ * **They must be separate buckets, not one bucket with two ceilings.** `max` is consulted per
+ * request against a count kept per key, so sharing a key would mean a walk that had legitimately
+ * made five thousand reads then failed the next `POST` — its count is over that route's lower
+ * max. Reading a lot would lock you out of writing, which is a worse bug than the one being
+ * fixed. The class is therefore part of the key.
+ *
+ * Routes that name their own `rateLimit` — login, refresh, plugin assets, and the rest — are
+ * untouched by this and are already isolated: `@fastify/rate-limit` gives each of them a child
+ * store of its own, so they neither spend nor are starved by these two.
+ */
+async function registerRateLimit(server: FastifyInstance, config: Config): Promise<void> {
     const reads = (request: { method: string }): boolean => request.method === "GET" || request.method === "HEAD";
     await server.register(rateLimit, {
         global: true,
@@ -370,36 +548,22 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         // them would turn a busy minute into a restart loop.
         allowList: (request) => request.url.startsWith("/api/health")
     });
+}
 
-    // Before any route, so every answer this server gives goes through it. See `transport.ts`.
-    registerTransport(server);
-
-    await server.register(websocket, {
-        options: {
-            maxPayload: 8 * 1024 * 1024,
-            /*
-             * **The socket is compressed too**, when the far end asks — and both ends of every
-             * socket this server holds do: browsers always offer `permessage-deflate`, and so does
-             * `ws`, which is what the desktop and Android apps connect with. A container frame is
-             * JSON and a snapshot is a Loro export; both shrink severalfold.
-             *
-             * Below a kilobyte the deflate costs more than it saves. `serverMaxWindowBits` bounds
-             * what each connection holds for its compression context — about 32 KB instead of 256 —
-             * because this is kept per socket for as long as the socket lives.
-             */
-            perMessageDeflate: {
-                threshold: 1024,
-                serverMaxWindowBits: 12,
-                zlibDeflateOptions: { level: 4, memLevel: 7 }
-            }
-        }
-    });
-
-    await server.register(authPlugin);
-
-    const connections = new ConnectionRegistry();
-    const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
-    const sync = new SyncHub(connections, crdt, acl, containerTypes, bus, server.log);
+/**
+ * The services that publish what the server itself writes, and so need the sync hub: the tree, the
+ * trash, storage counts, the change feed and its push, notify, and the content writer and memory.
+ */
+function buildLiveServices(
+    server: FastifyInstance,
+    config: Config,
+    db: Database,
+    core: CoreServices,
+    connections: ConnectionRegistry,
+    sync: SyncHub,
+    bus: Bus
+) {
+    const { crdt, acl, containerTypes, containerService, documentProjection, blobService, jobs } = core;
     // The containment tree, as a CRDT (ADR 0003). Built here because it needs the sync hub to publish
     // what the server itself changes, and attached to the container service, which from now on writes
     // the document before it writes `parent_id` and `sort_key`.
@@ -444,6 +608,20 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("storage", storageUsage);
     const changes = new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS);
     server.decorate("changes", changes);
+    const { blobPush, containerPush, notify } = buildPush(server, core, connections, changes, sync, bus);
+    const { contentWriter, memory } = buildContentAndMemory(server, core, sync);
+    return { treeService, trash, storageUsage, changes, blobPush, containerPush, notify, contentWriter, memory };
+}
+
+/** The row and file push beside the change feed, the plugin-owned document fan-out, and notify. */
+function buildPush(
+    server: FastifyInstance,
+    core: CoreServices,
+    connections: ConnectionRegistry,
+    changes: ChangeFeed,
+    sync: SyncHub,
+    bus: Bus
+) {
     /*
      * Containers, pushed rather than asked for (ADR 0103).
      *
@@ -452,8 +630,15 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
      * exist by here.
      */
     // Files ride the same socket as the rows (ADR 0103), for the peers that asked for them.
-    const blobPush = new BlobPush(blobService, server.log);
-    const containerPush = new ContainerPush(connections, changes, containerService, acl, server.log, blobPush);
+    const blobPush = new BlobPush(core.blobService, server.log);
+    const containerPush = new ContainerPush(
+        connections,
+        changes,
+        core.containerService,
+        core.acl,
+        server.log,
+        blobPush
+    );
     server.decorate("containerPush", containerPush);
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
@@ -461,6 +646,12 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const notify = new NotifyHub(connections, bus);
     // For the routes that move a launch read nothing else announces (ADR 0135).
     server.decorate("notify", notify);
+    return { blobPush, containerPush, notify };
+}
+
+/** The server's own writer of markdown, attached to chats and containers, and the agent's memory. */
+function buildContentAndMemory(server: FastifyInstance, core: CoreServices, sync: SyncHub) {
+    const { crdt, acl, containerTypes, chatService, containerService } = core;
     // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
     // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built
     // here rather than up with the other services — everything it writes is published live.
@@ -485,58 +676,40 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const memory = new MemoryStore({
         containers: containerService,
         content: contentWriter,
-        text: textProjection,
-        users: authService,
+        text: core.textProjection,
+        users: core.authService,
         home: (userId) => chatService.home(userId),
         shared: async (containerId) =>
             (await acl.listGrants(containerId)).length > 0 || (await acl.listInheritedGrants(containerId)).length > 0,
         log: server.log
     });
     server.decorate("agentMemory", memory);
-    /*
-     * What the platform can be asked to do, as one object (ADR 0035).
-     *
-     * Built once and handed to both callers, because the agent's tools and a workflow's steps are
-     * the *same* operations — "the assistant may never send a mail" is one sentence with one
-     * implementation, and two literals of these fields would be two places to forget one.
-     *
-     * `workflows` reaches forward to a service defined below it, which is the one knot in this file
-     * and an unavoidable one: authoring a graph needs the node catalogue, and the catalogue is
-     * assembled out of this very object. The thunks are called per request, long after both exist.
-     */
-    const operationDeps: OperationDeps = {
-        db,
-        acl,
-        containers: containerService,
-        types: containerTypes,
-        projection: documentProjection,
-        crdt,
-        search: searchService,
-        content: contentWriter,
-        text: textProjection,
-        plugins: pluginRegistry,
-        memory,
-        upstream: upstreamSearch,
-        workflows: {
-            steps: () => workflowAuthoring.steps(),
-            read: (containerId) => workflowAuthoring.read(containerId),
-            write: (containerId, spec) => workflowAuthoring.write(containerId, spec)
-        }
-    };
-    const workflowAuthoring = new WorkflowAuthoring({
-        crdt,
-        plugins: pluginRegistry,
-        types: containerTypes,
-        operations: operationDeps,
-        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
-    });
-    server.decorate("workflowAuthoring", workflowAuthoring);
+    return { contentWriter, memory };
+}
+
+/**
+ * The operation registry, workflow authoring, and the agent: runtime, durable turns and its hub.
+ *
+ * Starts the turn tick and recovers interrupted turns, as part of being built.
+ */
+function buildAgent(
+    server: FastifyInstance,
+    config: Config,
+    db: Database,
+    core: CoreServices,
+    live: LiveServices,
+    connections: ConnectionRegistry,
+    sync: SyncHub,
+    bus: Bus
+) {
+    const { chatService, approvalService, llmProvider } = core;
+    const { operationDeps } = buildOperations(server, db, core, live, sync);
     // The agent runs *in* the platform rather than beside it: its tools are these same services, and
     // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
     const agentRuntime = new AgentRuntime({
         ...operationDeps,
         // The runtime wants the whole memory store, not the one method the operations see.
-        memory,
+        memory: live.memory,
         chats: chatService,
         approvals: approvalService,
         provider: llmProvider,
@@ -552,8 +725,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         chats: chatService,
         runtime: agentRuntime,
         approvals: approvalService,
-        jobs,
-        search: searchService,
+        jobs: core.jobs,
+        search: core.searchService,
         log: server.log
     });
     server.decorate("agentTurns", agentTurns);
@@ -568,36 +741,93 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         await agentTurns.onApprovalAnswered(approval.id);
     });
     const agent = new AgentHub(connections, agentTurns, approvalService, bus, server.log);
+    return { operationDeps, stopAgentTick, agent };
+}
 
+/** The operations both the agent and workflows run, and the authoring service they reach forward to. */
+function buildOperations(server: FastifyInstance, db: Database, core: CoreServices, live: LiveServices, sync: SyncHub) {
+    /*
+     * What the platform can be asked to do, as one object (ADR 0035).
+     *
+     * Built once and handed to both callers, because the agent's tools and a workflow's steps are
+     * the *same* operations — "the assistant may never send a mail" is one sentence with one
+     * implementation, and two literals of these fields would be two places to forget one.
+     *
+     * `workflows` reaches forward to a service defined below it, which is the one knot in this file
+     * and an unavoidable one: authoring a graph needs the node catalogue, and the catalogue is
+     * assembled out of this very object. The thunks are called per request, long after both exist.
+     */
+    const operationDeps: OperationDeps = {
+        db,
+        acl: core.acl,
+        containers: core.containerService,
+        types: core.containerTypes,
+        projection: core.documentProjection,
+        crdt: core.crdt,
+        search: core.searchService,
+        content: live.contentWriter,
+        text: core.textProjection,
+        plugins: core.pluginRegistry,
+        memory: live.memory,
+        upstream: core.upstreamSearch,
+        workflows: {
+            steps: () => workflowAuthoring.steps(),
+            read: (containerId) => workflowAuthoring.read(containerId),
+            write: (containerId, spec) => workflowAuthoring.write(containerId, spec)
+        }
+    };
+    const workflowAuthoring = new WorkflowAuthoring({
+        crdt: core.crdt,
+        plugins: core.pluginRegistry,
+        types: core.containerTypes,
+        operations: operationDeps,
+        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
+    });
+    server.decorate("workflowAuthoring", workflowAuthoring);
+    return { operationDeps };
+}
+
+/** The workflow service, decorated and with its job handlers registered; its tick is not started. */
+function buildWorkflows(
+    server: FastifyInstance,
+    db: Database,
+    core: CoreServices,
+    operationDeps: OperationDeps
+): Workflows {
     /*
      * Workflows (ADR 0037). Built here, beside the agent, and out of exactly the same parts: the
      * operation registry it runs is the registry the agent runs, so "the assistant may never send a
      * mail" is one sentence with one implementation rather than a rule restated per front end.
      */
-    workflows = new Workflows({
+    const workflows = new Workflows({
         db,
-        acl,
-        crdt,
+        acl: core.acl,
+        crdt: core.crdt,
         operations: operationDeps,
-        approvals: approvalService,
-        notifications: notificationService,
-        provider: llmProvider,
-        jobs,
+        approvals: core.approvalService,
+        notifications: core.notificationService,
+        provider: core.llmProvider,
+        jobs: core.jobs,
         log: server.log
     });
     server.decorate("workflows", workflows);
     workflows.register();
-    const stopWorkflowTick = workflows.start();
+    return workflows;
+}
 
-    // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
-    // here because this is where the registry and the service meet; neither knows about the other.
-    authService.onSessionsRevoked = (userId, reason) => {
-        const closed = connections.closeUser(userId, reason);
-        if (closed > 0) {
-            server.log.info({ userId, closed, reason }, "closed open sockets for a revoked account");
-        }
-    };
-
+/**
+ * Starts the hubs and the background work that follows uploads and settled documents, and wires the
+ * notification fan-out. Returns the stop functions `close()` calls.
+ */
+function startBackgroundWork(
+    server: FastifyInstance,
+    core: CoreServices,
+    live: LiveServices,
+    sync: SyncHub,
+    workflows: Workflows
+) {
+    const { crdt, notificationService, pushService } = core;
+    const { notify } = live;
     crdt.start();
     sync.start();
     notify.start();
@@ -619,24 +849,36 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     };
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
     // this is the server being a peer rather than a relay (D2).
-    const stopProjection = documentProjection.start();
+    const stopProjection = core.documentProjection.start();
     // Background work: text extraction and orphan collection follow uploads, indexing follows the same
     // settle hook the projection does. A process with `WORKERS_ENABLED=false` still enqueues; it just
     // does not consume (the render service is one such process, in reverse).
-    blobService.start();
+    core.blobService.start();
     // The retention sweep. Same shape as the orphan collector beside it and for the same reasons: a
     // keyed job off an unreferenced interval, so several instances produce one sweep and a test run
     // is never held open by it.
-    trash.start();
+    live.trash.start();
     // Folding the storage deltas into each account's counts, on the same keyed-interval shape.
-    storageUsage.start();
-    const stopIndexing = searchService.start();
+    live.storageUsage.start();
+    const stopIndexing = core.searchService.start();
+    return { stopProjection, stopIndexing, ...followSettledDocuments(server, core, live, sync, workflows) };
+}
+
+/** The settle hooks: forget stale text, announce settled content, re-derive triggers, mirror the tree. */
+function followSettledDocuments(
+    server: FastifyInstance,
+    core: CoreServices,
+    live: LiveServices,
+    sync: SyncHub,
+    workflows: Workflows
+) {
+    const { crdt } = core;
     // A container's text is derived from its content, so the moment the content settles the derivation
     // is stale. The same hook already schedules the index; this drops what the index is about to
     // re-read, which is the difference between a cache and a stale answer (ADR 0036).
     const stopForgetting = crdt.onSettled(({ containerId, kind }) => {
         if (kind === "content") {
-            textProjection.forget(containerId);
+            core.textProjection.forget(containerId);
         }
     });
     /**
@@ -652,7 +894,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         }
         sync.publishDocumentSettled(containerId, kind);
         try {
-            await containerPush.announceDocument(containerId, kind);
+            await live.containerPush.announceDocument(containerId, kind);
         } catch (error) {
             server.log.error({ err: error, containerId }, "failed to announce a settled document");
         }
@@ -672,7 +914,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
      */
     const stopSyncingTriggers = crdt.onSettled(async ({ containerId, kind }) => {
         try {
-            await workflows!.onSettled(containerId, kind);
+            await workflows.onSettled(containerId, kind);
         } catch (error) {
             server.log.error({ err: error, containerId }, "failed to re-derive a workflow's triggers");
         }
@@ -682,20 +924,31 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             return;
         }
         try {
-            for (const change of await treeService.reconcile(containerId)) {
-                containerService.announce(change);
+            for (const change of await live.treeService.reconcile(containerId)) {
+                core.containerService.announce(change);
             }
         } catch (error) {
             server.log.error({ err: error, containerId }, "failed to mirror a tree document into the columns");
         }
     });
-    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
-        // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
-        await storage.ensureBucket();
-    }
+    return { stopForgetting, stopAnnouncingDocuments, stopSyncingTriggers, stopMirroringTree };
+}
+
+/**
+ * Carries structural and plugin changes to every socket, locally and from the bus. Returns the
+ * unsubscribe for the container-change listener.
+ */
+function wireChangeFanout(
+    server: FastifyInstance,
+    core: CoreServices,
+    live: LiveServices,
+    sync: SyncHub,
+    workflows: Workflows
+): () => void {
+    const { containerPush } = live;
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
-    const stopAnnouncing = containerService.onChange((event) => {
+    const stopAnnouncing = core.containerService.onChange((event) => {
         // **The row, and then the nudge** (ADR 0103).
         //
         // Both, for the reason ADR 0103 gives: the nudge is the plugin API's published contract and
@@ -722,19 +975,19 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         })();
         // The platform's own workflow triggers (`container.created`, `container.changed`) are raised
         // from the same event every other structural consumer already sees.
-        void workflows!.onContainerChanged(event).catch((error: unknown) => {
+        void workflows.onContainerChanged(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to fire a container trigger");
         });
     });
     // A registry change moves the ground under the container-type map, so the cache is dropped before
     // anyone is told about it — locally here, and on every other instance through the bus below.
-    pluginRegistry.onChange = (event) => {
-        containerTypes.invalidate();
+    core.pluginRegistry.onChange = (event) => {
+        core.containerTypes.invalidate();
         void sync.announcePluginChange(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to announce a plugin change");
         });
     };
-    sync.onPluginChanged = () => containerTypes.invalidate();
+    sync.onPluginChanged = () => core.containerTypes.invalidate();
     // The row push, for a change made on another instance. The local half is wired to
     // `containerService.onChange` below; the bus never delivers to its own publisher, so these two
     // are exactly the two halves and neither doubles the other.
@@ -743,7 +996,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     sync.onContainerChanged = (event) => containerPush.announce(event);
     // And a document that settled on another instance (ADR 0135).
     sync.onDocumentSettled = (containerId, kind) => containerPush.announceDocument(containerId, kind);
+    return stopAnnouncing;
+}
 
+/** `GET /api/health` (liveness) and `GET /api/health/ready` (readiness, which touches Postgres). */
+function registerHealthRoutes(server: FastifyInstance, db: Database, connections: ConnectionRegistry): void {
     server.get(
         "/api/health",
         {
@@ -793,7 +1050,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             }
         }
     );
+}
 
+/** Every route module, in registration order, ending with the websocket gateway. */
+async function registerRoutes(
+    server: FastifyInstance,
+    connections: ConnectionRegistry,
+    sync: SyncHub,
+    agent: AgentServices["agent"],
+    live: LiveServices
+): Promise<void> {
     await registerAuthRoutes(server);
     await registerContainerRoutes(server);
     // The container operations both transports share (ADR 0138): their HTTP half.
@@ -810,24 +1076,21 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
     await registerWorkflowRoutes(server);
-    await registerWebSocketGateway(server, connections, sync, agent, containerPush, blobPush);
+    await registerWebSocketGateway(server, connections, sync, agent, live.containerPush, live.blobPush);
+}
 
-    // Awaited so a development or e2e instance has its plugins before the first request arrives.
-    // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case
-    // is one timeout's delay — never a boot that does not finish.
-    await pluginRegistry.bootstrap(config.PLUGIN_BOOTSTRAP_URLS);
-
-    /**
-     * Keep every installation in step with the origin it was installed from (`PLUGIN_AUTO_REFRESH_MS`).
-     *
-     * A plugin's bundle is content-hashed and the hash is part of its manifest, so a rebuild silently
-     * invalidates the registration that names it: the shell goes on asking for files the origin has
-     * deleted, and every container that plugin draws fails to mount. That was a manual `plugins:sync`
-     * — or a button in the settings dialog — and there is nothing in it a human was deciding.
-     *
-     * Unreferenced, so it can never be the reason a process or a test run refuses to exit. Errors are
-     * swallowed inside the sweep, per plugin; the catch here is for the unexpected.
-     */
+/**
+ * Keep every installation in step with the origin it was installed from (`PLUGIN_AUTO_REFRESH_MS`).
+ *
+ * A plugin's bundle is content-hashed and the hash is part of its manifest, so a rebuild silently
+ * invalidates the registration that names it: the shell goes on asking for files the origin has
+ * deleted, and every container that plugin draws fails to mount. That was a manual `plugins:sync`
+ * — or a button in the settings dialog — and there is nothing in it a human was deciding.
+ *
+ * Unreferenced, so it can never be the reason a process or a test run refuses to exit. Errors are
+ * swallowed inside the sweep, per plugin; the catch here is for the unexpected.
+ */
+function schedulePluginRefresh(server: FastifyInstance, config: Config, pluginRegistry: PluginRegistry): void {
     if (config.PLUGIN_AUTO_REFRESH_MS > 0) {
         setInterval(() => {
             void pluginRegistry.syncFromOrigins("the periodic origin check").catch((error: unknown) => {
@@ -835,28 +1098,4 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             });
         }, config.PLUGIN_AUTO_REFRESH_MS).unref();
     }
-
-    return {
-        server,
-        connections,
-        async close() {
-            await server.close();
-            stopProjection();
-            stopIndexing();
-            stopForgetting();
-            stopAnnouncingDocuments();
-            stopWorkflowTick();
-            stopAgentTick();
-            stopSyncingTriggers();
-            stopMirroringTree();
-            stopAnnouncing();
-            sync.stop();
-            notify.stop();
-            await crdt.stop();
-            await jobs.close();
-            storage.close();
-            await bus.close();
-            await owned?.close();
-        }
-    };
 }

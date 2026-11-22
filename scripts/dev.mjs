@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { reap } from "./strays.mjs";
-import { buildable } from "./builds.mjs";
+import { buildable, signal } from "./builds.mjs";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -52,6 +52,14 @@ function chosenPlugins(argv) {
 
 const chosen = chosenPlugins(process.argv.slice(2));
 
+/**
+ * A plugin's service, run as `npm run -w <workspace> service`. Optional, because a service token
+ * nobody has issued yet is the normal state of a fresh checkout.
+ */
+function pluginService(name, workspace) {
+    return { name, color: "[34m", command: "npm", args: ["run", "-w", workspace, "service"], optional: true };
+}
+
 const processes = [
     { name: "tsc", color: "[35m", command: "npm", args: ["run", "watch"] },
     { name: "server", color: "[36m", command: "npm", args: ["run", "dev:server"] },
@@ -97,71 +105,23 @@ const processes = [
     // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
     // token nobody has issued yet is the normal state of a fresh checkout, and mail being
     // unconfigured is no reason for the editor to stop working.
-    {
-        name: "mail-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-mail", "service"],
-        optional: true
-    },
-    {
-        name: "chat-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-rocketchat", "service"],
-        optional: true
-    },
-    {
-        name: "wiki-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-mediawiki", "service"],
-        optional: true
-    },
+    pluginService("mail-svc", "@note/plugin-mail"),
+    pluginService("chat-svc", "@note/plugin-rocketchat"),
+    pluginService("wiki-svc", "@note/plugin-mediawiki"),
     // The fourth service, and the only one that mirrors nothing: it answers "what is this DOI?" while
     // the user waits, because a browser plugin may not reach doi.org (D4).
-    {
-        name: "lit-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-literature", "service"],
-        optional: true
-    },
+    pluginService("lit-svc", "@note/plugin-literature"),
     // The three projection services (ADR 0036). None of them fetches anything or holds a connection:
     // each answers `container.toText` for a layout only its own plugin can read — an event's config,
     // a table's cells, the labels on a drawing. Without them those three types are a title to the
     // agent and to search, which is what they were before.
-    {
-        name: "cal-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-calendar", "service"],
-        optional: true
-    },
-    {
-        name: "table-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-table", "service"],
-        optional: true
-    },
-    {
-        name: "draw-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-excalidraw", "service"],
-        optional: true
-    },
+    pluginService("cal-svc", "@note/plugin-calendar"),
+    pluginService("table-svc", "@note/plugin-table"),
+    pluginService("draw-svc", "@note/plugin-excalidraw"),
     // The fourth of them, and the one whose absence is least visible: a diagram's text projection is
     // its SyncScript source, so without this the assistant and the search index see a title where
     // there is a program.
-    {
-        name: "hylimo-svc",
-        color: "[34m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-hylimo", "service"],
-        optional: true
-    }
+    pluginService("hylimo-svc", "@note/plugin-hylimo")
 ];
 
 const reset = "[0m";
@@ -289,22 +249,6 @@ for (const spec of processes) {
         continue;
     }
     start(spec);
-}
-
-/** Signals a child's whole group, falling back to the process alone if it has already lost one. */
-function signal(child, sig) {
-    if (!child?.pid) {
-        return;
-    }
-    try {
-        process.kill(-child.pid, sig);
-    } catch {
-        try {
-            child.kill(sig);
-        } catch {
-            // Already gone.
-        }
-    }
 }
 
 /**

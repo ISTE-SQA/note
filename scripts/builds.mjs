@@ -381,41 +381,40 @@ function warmTargets() {
 }
 
 /**
- * Watches each active target's own sources and the shared packages it depends on, queuing a build
- * a moment after its inputs settle. Answers with the watch handles, and with which targets each
- * shared directory feeds.
+ * Adds one watch to `watchers`, tolerating a path that is not there — a package with no `public/`,
+ * say. `onChange` runs for any change outside the ignored top-level names.
  */
-function watchSources(active) {
-    const packages = workspacePackages();
-    const watchers = [];
-
-    /** Adds one watch, tolerating a path that is not there — a package with no `public/`, say. */
-    function observe(path, recursive, onChange) {
-        if (!existsSync(path)) {
-            return;
-        }
-        try {
-            const handle = watch(path, { recursive }, (_event, name) => {
-                const first = String(name ?? "").split("/")[0];
-                if (ignored.has(first)) {
-                    return;
-                }
-                onChange();
-            });
-            // Deliberately **not** unreffed. These are the only thing holding this process open, and a
-            // supervisor that exits the moment its first pass finishes is a stack whose plugins silently
-            // stop rebuilding — the exact failure the whole file exists to avoid.
-            watchers.push(handle);
-        } catch (error) {
-            note(`could not watch ${path}: ${error.message}`);
-        }
+function observeInto(watchers, path, recursive, onChange) {
+    if (!existsSync(path)) {
+        return;
     }
+    try {
+        const handle = watch(path, { recursive }, (_event, name) => {
+            const first = String(name ?? "").split("/")[0];
+            if (ignored.has(first)) {
+                return;
+            }
+            onChange();
+        });
+        // Deliberately **not** unreffed. These are the only thing holding this process open, and a
+        // supervisor that exits the moment its first pass finishes is a stack whose plugins silently
+        // stop rebuilding — the exact failure the whole file exists to avoid.
+        watchers.push(handle);
+    } catch (error) {
+        note(`could not watch ${path}: ${error.message}`);
+    }
+}
 
+/**
+ * The `changed(label, why)` the watches call: each call is remembered, and the batch is queued
+ * together once nothing has moved for `settleMs`.
+ */
+function settler(active) {
     /** Labels whose sources moved since the last tick, flushed together. */
     let touched = new Set();
     let settling;
 
-    function changed(label, why) {
+    return function changed(label, why) {
         touched.add(`${label} ${why}`);
         clearTimeout(settling);
         settling = setTimeout(() => {
@@ -429,7 +428,20 @@ function watchSources(active) {
                 }
             }
         }, settleMs);
-    }
+    };
+}
+
+/**
+ * Watches each active target's own sources and the shared packages it depends on, queuing a build
+ * a moment after its inputs settle. Answers with the watch handles, and with which targets each
+ * shared directory feeds.
+ */
+function watchSources(active) {
+    const packages = workspacePackages();
+    const watchers = [];
+
+    const observe = (path, recursive, onChange) => observeInto(watchers, path, recursive, onChange);
+    const changed = settler(active);
 
     /** Which targets a shared package's directory feeds, so one watch can queue several builds. */
     const dependents = new Map();
@@ -522,7 +534,7 @@ function queueStale(active, warm, dependents) {
 }
 
 /** Sends a signal to a build's whole process group, or to the child itself when that fails. */
-function signal(child, sig) {
+export function signal(child, sig) {
     if (!child?.pid) {
         return;
     }

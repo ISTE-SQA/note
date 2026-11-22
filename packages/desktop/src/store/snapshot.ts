@@ -219,53 +219,17 @@ export class Snapshots {
 
     async write(directory: string): Promise<SnapshotResult> {
         const containers = await this.containers();
-        const digests: Record<string, string> = {};
-        let bytes = 0;
+        const out: SnapshotOut = { directory, digests: {}, bytes: 0 };
 
-        const put = (relative: string, body: Buffer | string): void => {
-            const file = join(directory, relative);
-            mkdirSync(dirname(file), { recursive: true });
-            const data = Buffer.from(body);
-            writeFileSync(file, data);
-            digests[relative] = createHash("sha256").update(data).digest("hex");
-            bytes += data.length;
-        };
+        put(out, "containers.json", JSON.stringify(containers, null, 2));
 
-        put("containers.json", JSON.stringify(containers, null, 2));
+        const documents = this.putDocuments(out, containers);
 
-        let documents = 0;
-        for (const container of containers) {
-            if (!this.documents.has(container.id, "content")) {
-                continue;
-            }
-            const text = this.documents.text(container.id);
-            put(`documents/${container.id}.loro`, Buffer.from(this.documents.snapshot(container.id, "content")));
-            // The same thing as text. A Loro snapshot needs Loro; a markdown file needs nothing, and
-            // in twenty years that is the difference between a backup and a directory of bytes.
-            put(`documents/${container.id}.md`, text);
-            documents += 1;
-        }
-
-        // The files, once each however many containers reference them, and a row per reference.
         const blobs = this.blobs(containers);
-        const written = new Set<string>();
-        for (const { blob, body } of blobs) {
-            if (written.has(blob.id)) {
-                continue;
-            }
-            written.add(blob.id);
-            put(`blobs/${blob.id}`, body);
-        }
-        put(
-            "blobs.json",
-            JSON.stringify(
-                blobs.map(({ blob }) => ({ ...blob, file: undefined })),
-                null,
-                2
-            )
-        );
+        putBlobs(out, blobs);
 
         put(
+            out,
             "manifest.json",
             JSON.stringify(
                 {
@@ -280,7 +244,7 @@ export class Snapshots {
                     containers: containers.length,
                     documents,
                     blobs: blobs.length,
-                    files: digests
+                    files: out.digests
                 },
                 null,
                 2
@@ -288,7 +252,24 @@ export class Snapshots {
         );
 
         this.log.info({ directory, containers: containers.length, documents, blobs: blobs.length }, "wrote a snapshot");
-        return { directory, containers: containers.length, documents, blobs: blobs.length, bytes };
+        return { directory, containers: containers.length, documents, blobs: blobs.length, bytes: out.bytes };
+    }
+
+    /** Writes every content document the peer holds, as a Loro snapshot and as markdown; returns how many. */
+    private putDocuments(out: SnapshotOut, containers: readonly StoredContainer[]): number {
+        let documents = 0;
+        for (const container of containers) {
+            if (!this.documents.has(container.id, "content")) {
+                continue;
+            }
+            const text = this.documents.text(container.id);
+            put(out, `documents/${container.id}.loro`, Buffer.from(this.documents.snapshot(container.id, "content")));
+            // The same thing as text. A Loro snapshot needs Loro; a markdown file needs nothing, and
+            // in twenty years that is the difference between a backup and a directory of bytes.
+            put(out, `documents/${container.id}.md`, text);
+            documents += 1;
+        }
+        return documents;
     }
 
     /**
@@ -411,6 +392,46 @@ export class Snapshots {
 
         return { containers, blobs, damaged, account: manifest.account };
     }
+}
+
+/** A snapshot folder being written: where it is, and the digest and size of each file put in it. */
+interface SnapshotOut {
+    readonly directory: string;
+    /** Relative path → SHA-256 of the file, hex: the manifest's `files`. */
+    readonly digests: Record<string, string>;
+    bytes: number;
+}
+
+/** Writes `body` at `relative` inside the snapshot folder, its directories made, and records its digest and size. */
+function put(out: SnapshotOut, relative: string, body: Buffer | string): void {
+    const file = join(out.directory, relative);
+    mkdirSync(dirname(file), { recursive: true });
+    const data = Buffer.from(body);
+    writeFileSync(file, data);
+    out.digests[relative] = createHash("sha256").update(data).digest("hex");
+    out.bytes += data.length;
+}
+
+/** Writes each file once however many rows reference it, then `blobs.json` with every row. */
+function putBlobs(out: SnapshotOut, blobs: readonly { blob: StoredBlob; body: Buffer }[]): void {
+    // The files, once each however many containers reference them, and a row per reference.
+    const written = new Set<string>();
+    for (const { blob, body } of blobs) {
+        if (written.has(blob.id)) {
+            continue;
+        }
+        written.add(blob.id);
+        put(out, `blobs/${blob.id}`, body);
+    }
+    put(
+        out,
+        "blobs.json",
+        JSON.stringify(
+            blobs.map(({ blob }) => ({ ...blob, file: undefined })),
+            null,
+            2
+        )
+    );
 }
 
 /**

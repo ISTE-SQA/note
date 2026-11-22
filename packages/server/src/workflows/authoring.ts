@@ -258,7 +258,27 @@ export function build(spec: GraphSpec, ctx: NodeContext): WorkflowGraph {
         });
     }
 
-    const edges = spec.edges.map((edge) => {
+    const edges = wiresOf(spec.edges, seen);
+
+    const graph = workflowGraphSchema.parse({ nodes, edges, enabled: false });
+    if (!positioned) {
+        // Nobody has arranged this one, so it is arranged for them — `layoutGraph` is the pure
+        // synchronous layout that exists for exactly this caller: a script inventing coordinates for
+        // a graph nobody has looked at yet.
+        arrange(graph, ctx);
+    }
+    return graph;
+}
+
+/**
+ * The specification's wires as edges with stable ids. Throws when an end names no step in `seen`,
+ * checking each wire's `from` before its `to`.
+ */
+function wiresOf(
+    specEdges: readonly WorkflowEdgeSpec[],
+    seen: ReadonlySet<string>
+): { id: string; from: string; fromPort: string; to: string; toPort: string }[] {
+    return specEdges.map((edge) => {
         for (const [end, id] of [
             ["from", edge.from],
             ["to", edge.to]
@@ -277,22 +297,18 @@ export function build(spec: GraphSpec, ctx: NodeContext): WorkflowGraph {
             toPort: edge.toPort
         };
     });
+}
 
-    const graph = workflowGraphSchema.parse({ nodes, edges, enabled: false });
-    if (!positioned) {
-        // Nobody has arranged this one, so it is arranged for them — `layoutGraph` is the pure
-        // synchronous layout that exists for exactly this caller: a script inventing coordinates for
-        // a graph nobody has looked at yet.
-        const laid = layoutGraph(graph, ctx);
-        for (const node of graph.nodes) {
-            const at = laid.get(node.id);
-            if (at) {
-                node.x = at.x;
-                node.y = at.y;
-            }
+/** Moves every node `layoutGraph` places to where it places it, in place. */
+function arrange(graph: WorkflowGraph, ctx: NodeContext): void {
+    const laid = layoutGraph(graph, ctx);
+    for (const node of graph.nodes) {
+        const at = laid.get(node.id);
+        if (at) {
+            node.x = at.x;
+            node.y = at.y;
         }
     }
-    return graph;
 }
 
 /** The nearest few names, for an error that teaches instead of merely refusing. */

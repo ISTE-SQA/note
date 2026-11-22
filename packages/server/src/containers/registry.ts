@@ -5,7 +5,12 @@ import { containerFilterFields, containers, plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
-import type { CapabilityDeclaration, ContainerAction, ContainerExportDeclaration } from "@note/protocol";
+import type {
+    CapabilityDeclaration,
+    ContainerAction,
+    ContainerExportDeclaration,
+    ContainerTypeManifest
+} from "@note/protocol";
 
 /**
  * What container types exist, and where each may be created (Note.md §2.3).
@@ -393,6 +398,72 @@ export function platformContainerTypes(): string[] {
     return builtIn.map((descriptor) => descriptor.type);
 }
 
+/** The registry's descriptor for a type a plugin's manifest declares, owned by that plugin. */
+function descriptorOf(declared: ContainerTypeManifest, pluginId: string): ContainerTypeDescriptor {
+    return {
+        type: declared.type,
+        pluginId,
+        label: declared.name,
+        icon: declared.icon,
+        iconPaths: declared.iconPaths,
+        creatableIn: declared.creatableIn,
+        contains: declared.contains,
+        // Declared when the two answers differ — a mail message may be placed in a thread
+        // and is never asked for — and otherwise derived: an empty `creatableIn` is a
+        // manifest saying "only my own code creates these", which is the same sentence as
+        // "do not offer it".
+        offered: declared.offered ?? declared.creatableIn.length > 0,
+        referencable: declared.referencable,
+        copyable: declared.copyable,
+        requiresConfiguration: declared.requiresConfiguration,
+        structural: declared.structural,
+        derived: declared.derived,
+        deletion: declared.deletion,
+        hiddenBy: declared.hiddenBy,
+        textSummarisesChildren: declared.textSummarisesChildren,
+        titleIsExcerpt: declared.titleIsExcerpt,
+        filterFields: declared.filterFields,
+        openCapture: declared.openCapture,
+        crdtSchema: declared.crdt?.schema,
+        configSchema: declared.configSchema,
+        secrets: declared.secrets,
+        actions: declared.actions,
+        capabilities: declared.capabilities,
+        exports: declared.exports,
+        agentSchema: declared.agentSchema
+    };
+}
+
+/** Each type that declares filter fields, mapped to its paths. */
+function wantedFilterFields(map: Map<string, ContainerTypeDescriptor>): Map<string, string[]> {
+    const wanted = new Map<string, string[]>();
+    for (const descriptor of map.values()) {
+        if (descriptor.filterFields.length > 0) {
+            wanted.set(descriptor.type, descriptor.filterFields);
+        }
+    }
+    return wanted;
+}
+
+/** The types whose wanted filter fields differ from the rows held for them, including new and dropped ones. */
+function changedFilterTypes(
+    wanted: Map<string, string[]>,
+    held: ReadonlyArray<{ type: string; paths: string[] }>
+): Set<string> {
+    const changed = new Set<string>();
+    for (const row of held) {
+        if (wanted.get(row.type)?.join("\n") !== row.paths.join("\n")) {
+            changed.add(row.type);
+        }
+    }
+    for (const type of wanted.keys()) {
+        if (!held.some((row) => row.type === type)) {
+            changed.add(type);
+        }
+    }
+    return changed;
+}
+
 /** The container types this instance knows — built-in and from enabled plugins — cached until a plugin changes. */
 export class ContainerTypeRegistry {
     /**
@@ -443,38 +514,7 @@ export class ContainerTypeRegistry {
                 }
                 // A plugin beats the built-in floor: shipping a real `directory` implementation is a
                 // supported thing to do, and it must not have to fight the fallback.
-                map.set(declared.type, {
-                    type: declared.type,
-                    pluginId: row.id,
-                    label: declared.name,
-                    icon: declared.icon,
-                    iconPaths: declared.iconPaths,
-                    creatableIn: declared.creatableIn,
-                    contains: declared.contains,
-                    // Declared when the two answers differ — a mail message may be placed in a thread
-                    // and is never asked for — and otherwise derived: an empty `creatableIn` is a
-                    // manifest saying "only my own code creates these", which is the same sentence as
-                    // "do not offer it".
-                    offered: declared.offered ?? declared.creatableIn.length > 0,
-                    referencable: declared.referencable,
-                    copyable: declared.copyable,
-                    requiresConfiguration: declared.requiresConfiguration,
-                    structural: declared.structural,
-                    derived: declared.derived,
-                    deletion: declared.deletion,
-                    hiddenBy: declared.hiddenBy,
-                    textSummarisesChildren: declared.textSummarisesChildren,
-                    titleIsExcerpt: declared.titleIsExcerpt,
-                    filterFields: declared.filterFields,
-                    openCapture: declared.openCapture,
-                    crdtSchema: declared.crdt?.schema,
-                    configSchema: declared.configSchema,
-                    secrets: declared.secrets,
-                    actions: declared.actions,
-                    capabilities: declared.capabilities,
-                    exports: declared.exports,
-                    agentSchema: declared.agentSchema
-                });
+                map.set(declared.type, descriptorOf(declared, row.id));
             }
         }
 
@@ -507,24 +547,9 @@ export class ContainerTypeRegistry {
      * `filter_text` is all it changed). Links follow their targets through the trigger.
      */
     private async syncFilterFields(map: Map<string, ContainerTypeDescriptor>): Promise<void> {
-        const wanted = new Map<string, string[]>();
-        for (const descriptor of map.values()) {
-            if (descriptor.filterFields.length > 0) {
-                wanted.set(descriptor.type, descriptor.filterFields);
-            }
-        }
+        const wanted = wantedFilterFields(map);
         const held = await this.db.select().from(containerFilterFields);
-        const changed = new Set<string>();
-        for (const row of held) {
-            if (wanted.get(row.type)?.join("\n") !== row.paths.join("\n")) {
-                changed.add(row.type);
-            }
-        }
-        for (const type of wanted.keys()) {
-            if (!held.some((row) => row.type === type)) {
-                changed.add(type);
-            }
-        }
+        const changed = changedFilterTypes(wanted, held);
         if (changed.size === 0) {
             return;
         }
@@ -541,6 +566,15 @@ export class ContainerTypeRegistry {
             }
         });
 
+        const refilled = await this.refillFilterText(types);
+        this.log.info({ types, refilled }, "filter fields changed; recomputed what a folder's filter matches");
+    }
+
+    /**
+     * Recomputes `filter_text` for every non-link container of these types, a thousand ids at a time,
+     * writing only the rows whose text differs. Resolves to how many rows were written.
+     */
+    private async refillFilterText(types: string[]): Promise<number> {
         let refilled = 0;
         let after: string | undefined;
         for (;;) {
@@ -575,7 +609,7 @@ export class ContainerTypeRegistry {
                 .returning({ id: containers.id });
             refilled += updated.length;
         }
-        this.log.info({ types, refilled }, "filter fields changed; recomputed what a folder's filter matches");
+        return refilled;
     }
 
     async describeType(type: string): Promise<ContainerTypeDescriptor> {

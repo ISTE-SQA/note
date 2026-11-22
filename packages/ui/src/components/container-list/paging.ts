@@ -90,6 +90,8 @@ interface PagingState {
      */
     generation: number;
     disposed: boolean;
+    /** The pending reload for a query still being typed. */
+    debounce?: ReturnType<typeof setTimeout>;
 }
 
 /** Fetches the targets of any links in a page that are not already known. */
@@ -199,83 +201,104 @@ interface PageLoader {
     reload(): Promise<void>;
 }
 
-/** Builds the loader over the shared state; `ask` says what a page after a cursor is asked with. */
-function createPageLoader(
-    state: PagingState,
-    fetchPage: (options: PageRequest) => Promise<ChildPage>,
-    ask: (after: string | undefined) => PageRequest,
-    follow: (page: readonly Container[]) => Promise<void>,
-    onError: ((error: unknown) => void) | undefined
-): PageLoader {
-    const { rows, status, busy, cursor, hasMore } = state;
+/** What the page loader works against: the shared state, the caller's fetch and what it is asked with. */
+interface PageSource {
+    readonly state: PagingState;
+    readonly fetchPage: (options: PageRequest) => Promise<ChildPage>;
+    /** What a page after a cursor is asked with. */
+    readonly ask: (after: string | undefined) => PageRequest;
+    readonly follow: (page: readonly Container[]) => Promise<void>;
+    readonly onError: ((error: unknown) => void) | undefined;
+}
 
-    async function take(pages: number, mine: number): Promise<void> {
-        const collected: Container[] = [];
-        let after: string | undefined;
-        let taken = 0;
-        for (; taken < pages; taken += 1) {
-            const page = await fetchPage(ask(after));
-            if (mine !== state.generation || state.disposed) {
-                return;
-            }
-            collected.push(...page.items);
-            void follow(page.items);
-            after = page.next;
-            if (!after) {
-                taken += 1;
-                break;
-            }
-        }
-        rows.value = collected;
-        cursor.value = after;
-        hasMore.value = after !== undefined;
-        state.pagesTaken = taken;
-        status.value = "ready";
-    }
-
-    async function load(pages: number): Promise<void> {
-        const mine = ++state.generation;
-        busy.value = true;
-        try {
-            await take(pages, mine);
-        } catch (error) {
-            if (mine === state.generation && !state.disposed) {
-                status.value = "failed";
-                onError?.(error);
-            }
-        } finally {
-            if (mine === state.generation) {
-                busy.value = false;
-            }
-        }
-    }
-
-    async function loadMore(): Promise<void> {
-        if (busy.value || cursor.value === undefined || state.disposed) {
+/** Fetches up to `pages` pages from the first and, if load `mine` is still current, puts them on screen. */
+async function takePages(source: PageSource, pages: number, mine: number): Promise<void> {
+    const { state, fetchPage, ask, follow } = source;
+    const { rows, status, cursor, hasMore } = state;
+    const collected: Container[] = [];
+    let after: string | undefined;
+    let taken = 0;
+    for (; taken < pages; taken += 1) {
+        const page = await fetchPage(ask(after));
+        if (mine !== state.generation || state.disposed) {
             return;
         }
-        const mine = state.generation;
-        busy.value = true;
-        try {
-            const page = await fetchPage(ask(cursor.value));
-            if (mine !== state.generation || state.disposed) {
-                return;
-            }
-            rows.value = [...rows.value, ...page.items];
-            void follow(page.items);
-            cursor.value = page.next;
-            hasMore.value = page.next !== undefined;
-            state.pagesTaken += 1;
-        } catch (error) {
-            onError?.(error);
-            // Deliberately not `status = failed`: the rows already on screen are still good, and
-            // replacing a listing somebody is reading with an error card because its *fourth* page
-            // timed out loses more than it explains. The footer still says there is more.
-        } finally {
-            if (mine === state.generation) {
-                busy.value = false;
-            }
+        collected.push(...page.items);
+        void follow(page.items);
+        after = page.next;
+        if (!after) {
+            taken += 1;
+            break;
         }
+    }
+    rows.value = collected;
+    cursor.value = after;
+    hasMore.value = after !== undefined;
+    state.pagesTaken = taken;
+    status.value = "ready";
+}
+
+/** Starts a new load of `pages` pages, superseding any in flight; a failure marks the listing failed. */
+async function loadPages(source: PageSource, pages: number): Promise<void> {
+    const { state, onError } = source;
+    const { status, busy } = state;
+    const mine = ++state.generation;
+    busy.value = true;
+    try {
+        await takePages(source, pages, mine);
+    } catch (error) {
+        if (mine === state.generation && !state.disposed) {
+            status.value = "failed";
+            onError?.(error);
+        }
+    } finally {
+        if (mine === state.generation) {
+            busy.value = false;
+        }
+    }
+}
+
+/** Appends the page after the cursor, unless a page is in flight or there is none. */
+async function loadNextPage(source: PageSource): Promise<void> {
+    const { state, fetchPage, ask, follow, onError } = source;
+    const { rows, busy, cursor, hasMore } = state;
+    if (busy.value || cursor.value === undefined || state.disposed) {
+        return;
+    }
+    const mine = state.generation;
+    busy.value = true;
+    try {
+        const page = await fetchPage(ask(cursor.value));
+        if (mine !== state.generation || state.disposed) {
+            return;
+        }
+        rows.value = [...rows.value, ...page.items];
+        void follow(page.items);
+        cursor.value = page.next;
+        hasMore.value = page.next !== undefined;
+        state.pagesTaken += 1;
+    } catch (error) {
+        onError?.(error);
+        // Deliberately not `status = failed`: the rows already on screen are still good, and
+        // replacing a listing somebody is reading with an error card because its *fourth* page
+        // timed out loses more than it explains. The footer still says there is more.
+    } finally {
+        if (mine === state.generation) {
+            busy.value = false;
+        }
+    }
+}
+
+/** Builds the loader over the shared state and the caller's fetch. */
+function createPageLoader(source: PageSource): PageLoader {
+    const { state } = source;
+
+    function load(pages: number): Promise<void> {
+        return loadPages(source, pages);
+    }
+
+    function loadMore(): Promise<void> {
+        return loadNextPage(source);
     }
 
     function loadRest(): Promise<void> {
@@ -287,6 +310,90 @@ function createPageLoader(
     }
 
     return { load, loadMore, loadRest, reload };
+}
+
+/** The inputs a listing is asked with: the search box and the chosen order. */
+interface ListingInputs {
+    readonly query: Ref<string>;
+    readonly sort: Ref<ChildrenSort>;
+    readonly direction: Ref<SortDirection>;
+}
+
+/**
+ * What to ask for, which is not simply "the query and the sort".
+ *
+ * **A search is not sorted.** While there is a query the level comes back in the server's own
+ * order, and the listing hides its sort control to say so (`ContainerList`): the rows are an
+ * answer to a question rather than a folder somebody is browsing, and re-alphabetising an answer
+ * throws away the only ordering that had anything to do with what was typed. The chosen sort is
+ * not forgotten — it is waiting for the box to be cleared.
+ */
+function pageRequest(inputs: ListingInputs, after: string | undefined): PageRequest {
+    const { query, sort, direction } = inputs;
+    const searching = query.value !== "";
+    return {
+        after,
+        query: query.value || undefined,
+        sort: searching ? undefined : sort.value,
+        dir: searching ? undefined : direction.value
+    };
+}
+
+/** Watches the inputs: a new query reloads from one page after `debounceMs`, a new order at once. */
+function reloadOnInputs(state: PagingState, inputs: ListingInputs, loader: PageLoader, debounceMs: number): void {
+    watch(inputs.query, () => {
+        clearTimeout(state.debounce);
+        // The rows on screen are for the old query and are about to be wrong, but blanking them on
+        // every keystroke makes the list flash. They stay until the answer arrives; `busy` is what
+        // says the count cannot be trusted yet.
+        state.debounce = setTimeout(() => {
+            state.pagesTaken = 0;
+            void loader.load(1);
+        }, debounceMs);
+    });
+
+    /**
+     * A different order is a different first page, so the paging starts again.
+     *
+     * Undebounced, and `pagesTaken` deliberately kept: somebody who has scrolled through four pages
+     * of a folder and then reverses the order is asking to see the *other* end of the same list, and
+     * handing them one page of it would look like a listing that had shrunk. `load` re-takes as many
+     * pages as were on screen, which is what a reload after a change event already does.
+     */
+    watch([inputs.sort, inputs.direction], () => {
+        clearTimeout(state.debounce);
+        void loader.load(Math.max(1, state.pagesTaken));
+    });
+}
+
+/**
+ * Applies rows that arrived on their own, and says what it could not place (ADR 0103).
+ *
+ * A listing used to be kept current by re-fetching it whenever the server said something in it
+ * had changed — the whole page in hand thrown away to learn one new title. The server sends the
+ * row now, so a row this listing is already showing is corrected in place, and one that has been
+ * deleted, removed, or moved out from under this level simply leaves.
+ *
+ * What it will **not** do is decide where a row it has never seen belongs. This listing is paged,
+ * ordered by whatever was chosen and possibly narrowed by a query; a new container's position in
+ * that is a question only the server's own listing can answer, and guessing it puts rows in the
+ * wrong place or shows them past the end of a page nobody has fetched. Those are returned instead,
+ * and the caller decides — which in practice means a debounced {@link PagedChildren.reload}.
+ *
+ * `belongs` is how a generic listing asks a question about a specific level: the composable is
+ * given its page fetcher rather than a parent id, so it has no opinion of its own about what is
+ * in it.
+ */
+function absorbInto(
+    rows: Ref<Container[]>,
+    batch: { rows: readonly Container[]; removed: readonly string[] },
+    belongs: (row: Container) => boolean
+): Container[] {
+    const { kept, unplaceable } = absorbBatch(rows.value, batch, belongs);
+    if (kept) {
+        rows.value = kept;
+    }
+    return unplaceable;
 }
 
 /**
@@ -321,95 +428,25 @@ export function usePagedChildren(
     const hasMore = ref(false);
 
     const state: PagingState = { rows, status, busy, cursor, hasMore, pagesTaken: 0, generation: 0, disposed: false };
-    let debounce: ReturnType<typeof setTimeout> | undefined;
 
     const items = computed(() => withLinkTargets(rows.value, targets));
 
-    /**
-     * What to ask for, which is not simply "the query and the sort".
-     *
-     * **A search is not sorted.** While there is a query the level comes back in the server's own
-     * order, and the listing hides its sort control to say so (`ContainerList`): the rows are an
-     * answer to a question rather than a folder somebody is browsing, and re-alphabetising an answer
-     * throws away the only ordering that had anything to do with what was typed. The chosen sort is
-     * not forgotten — it is waiting for the box to be cleared.
-     */
-    function ask(after: string | undefined): PageRequest {
-        const searching = query.value !== "";
-        return {
-            after,
-            query: query.value || undefined,
-            sort: searching ? undefined : sort.value,
-            dir: searching ? undefined : direction.value
-        };
-    }
-
-    const loader = createPageLoader(
+    const inputs: ListingInputs = { query, sort, direction };
+    const loader = createPageLoader({
         state,
         fetchPage,
-        ask,
-        (page) => followLinks(page, targets, options),
-        options.onError
-    );
-
-    watch(query, () => {
-        clearTimeout(debounce);
-        // The rows on screen are for the old query and are about to be wrong, but blanking them on
-        // every keystroke makes the list flash. They stay until the answer arrives; `busy` is what
-        // says the count cannot be trusted yet.
-        debounce = setTimeout(() => {
-            state.pagesTaken = 0;
-            void loader.load(1);
-        }, debounceMs);
+        ask: (after) => pageRequest(inputs, after),
+        follow: (page) => followLinks(page, targets, options),
+        onError: options.onError
     });
 
-    /**
-     * A different order is a different first page, so the paging starts again.
-     *
-     * Undebounced, and `pagesTaken` deliberately kept: somebody who has scrolled through four pages
-     * of a folder and then reverses the order is asking to see the *other* end of the same list, and
-     * handing them one page of it would look like a listing that had shrunk. `load` re-takes as many
-     * pages as were on screen, which is what a reload after a change event already does.
-     */
-    watch([sort, direction], () => {
-        clearTimeout(debounce);
-        void loader.load(Math.max(1, state.pagesTaken));
-    });
+    reloadOnInputs(state, inputs, loader, debounceMs);
 
     void loader.load(1);
 
-    /**
-     * Applies rows that arrived on their own, and says what it could not place (ADR 0103).
-     *
-     * A listing used to be kept current by re-fetching it whenever the server said something in it
-     * had changed — the whole page in hand thrown away to learn one new title. The server sends the
-     * row now, so a row this listing is already showing is corrected in place, and one that has been
-     * deleted, removed, or moved out from under this level simply leaves.
-     *
-     * What it will **not** do is decide where a row it has never seen belongs. This listing is paged,
-     * ordered by whatever was chosen and possibly narrowed by a query; a new container's position in
-     * that is a question only the server's own listing can answer, and guessing it puts rows in the
-     * wrong place or shows them past the end of a page nobody has fetched. Those are returned instead,
-     * and the caller decides — which in practice means a debounced {@link reload}.
-     *
-     * `belongs` is how a generic listing asks a question about a specific level: the composable is
-     * given its page fetcher rather than a parent id, so it has no opinion of its own about what is
-     * in it.
-     */
-    function absorb(
-        batch: { rows: readonly Container[]; removed: readonly string[] },
-        belongs: (row: Container) => boolean
-    ): Container[] {
-        const { kept, unplaceable } = absorbBatch(rows.value, batch, belongs);
-        if (kept) {
-            rows.value = kept;
-        }
-        return unplaceable;
-    }
-
     return {
         items,
-        absorb,
+        absorb: (batch, belongs) => absorbInto(rows, batch, belongs),
         status,
         query,
         sort,
@@ -422,7 +459,7 @@ export function usePagedChildren(
         dispose: () => {
             state.disposed = true;
             state.generation += 1;
-            clearTimeout(debounce);
+            clearTimeout(state.debounce);
         }
     };
 }

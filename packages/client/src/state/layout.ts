@@ -323,8 +323,9 @@ async function ensureActive(): Promise<ViewGroup | undefined> {
 /**
  * Brings a workspace to the front and opens it if it was closed.
  *
- * The switch is local and immediate; the server is told afterwards and not awaited, and a second switch
- * within the same second is not reported at all.
+ * The switch is local and immediate; the server is told afterwards and not awaited. Not told at all:
+ * a second switch to an open workspace within the same second, and any switch to a local workspace,
+ * which is saved on this device instead.
  */
 export async function activateViewGroup(id: string): Promise<void> {
     const group = groupsById.get(id);

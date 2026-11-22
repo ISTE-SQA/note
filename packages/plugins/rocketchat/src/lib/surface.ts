@@ -224,39 +224,47 @@ export interface FormField {
     pressed: boolean;
 }
 
+/** The value an input block holds, as a form field; undefined for an element this does not draw. */
+function inputField(block: UiInputBlock): FormField | undefined {
+    const element = block.element;
+    if (element.type === "unsupported") {
+        return undefined;
+    }
+    const label = block.label?.text.trim() || element.placeholder?.text.trim() || "";
+    const base = {
+        key: fieldKey(block.blockId, element.actionId),
+        blockId: block.blockId,
+        actionId: element.actionId,
+        label,
+        optional: block.optional,
+        pressed: false
+    };
+    if (element.type === "plain_text_input") {
+        return {
+            ...base,
+            kind: element.multiline ? "multiline" : "text",
+            ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
+        };
+    }
+    if (element.type === "static_select" || element.type === "radio_button") {
+        return {
+            ...base,
+            kind: "choice",
+            options: element.options,
+            ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
+        };
+    }
+    return { ...base, kind: "choices", options: element.options, initial: element.initialValue };
+}
+
 /** Every value a form holds, in the order it is drawn. */
 export function formFields(view: UiView): FormField[] {
     const fields: FormField[] = [];
     for (const block of view.blocks) {
         if (block.type === "input") {
-            const element = block.element;
-            if (element.type === "unsupported") {
-                continue;
-            }
-            const label = block.label?.text.trim() || element.placeholder?.text.trim() || "";
-            const base = {
-                key: fieldKey(block.blockId, element.actionId),
-                blockId: block.blockId,
-                actionId: element.actionId,
-                label,
-                optional: block.optional,
-                pressed: false
-            };
-            if (element.type === "plain_text_input") {
-                fields.push({
-                    ...base,
-                    kind: element.multiline ? "multiline" : "text",
-                    ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
-                });
-            } else if (element.type === "static_select" || element.type === "radio_button") {
-                fields.push({
-                    ...base,
-                    kind: "choice",
-                    options: element.options,
-                    ...(element.initialValue !== undefined ? { initial: element.initialValue } : {})
-                });
-            } else {
-                fields.push({ ...base, kind: "choices", options: element.options, initial: element.initialValue });
+            const field = inputField(block);
+            if (field) {
+                fields.push(field);
             }
         } else if (block.type === "actions") {
             for (const element of block.elements) {
@@ -726,6 +734,15 @@ function answerOrder(form: KnownForm, rows: ReturnType<typeof knownRows>, key: s
     return (last >= 0 ? last : form.fields.length) + 0.5;
 }
 
+/** The numbered row a name means: one of the row's names, the name's singular, or a name ending in it. */
+function rowNamed(rows: KnownRow[], name: string): KnownRow | undefined {
+    const wanted = normal(name);
+    const singular = wanted.replace(/s$/, "");
+    return rows.find((candidate) =>
+        candidate.names.some((known) => known === wanted || known === singular || known.endsWith(` ${singular}`))
+    );
+}
+
 /**
  * Checks the agent's `answers` for a form against the form as it is known (ADR 0231), and answers with
  * them **cleaned** — every key the field's own `blockId/actionId`, every choice the option's value — or
@@ -751,11 +768,7 @@ export function checkAnswers(
             putAnswer(clean, problems, field.field, field, value, name);
             continue;
         }
-        const wanted = normal(name);
-        const singular = wanted.replace(/s$/, "");
-        const row = rows.find((candidate) =>
-            candidate.names.some((known) => known === wanted || known === singular || known.endsWith(` ${singular}`))
-        );
+        const row = rowNamed(rows, name);
         if (row && Array.isArray(value)) {
             const items = asStrings(value);
             if (items.length > (grows ? MAX_ROW : row.count)) {

@@ -809,12 +809,19 @@ export function layOutWeek<T extends { fields: EventFields; title: string }>(
     // to be laid down before it. Ties fall back to the order every other view uses.
     spans.sort((a, b) => b.endIndex - b.startIndex - (a.endIndex - a.startIndex) || compareEvents(a.entry, b.entry));
 
+    assignLanes(spans, week.length);
+
+    return spans;
+}
+
+/** Gives each span, in the order given, the lowest lane free in every one of the `width` columns it covers. */
+function assignLanes(spans: readonly { startIndex: number; endIndex: number; lane: number }[], width: number): void {
     const lanes: boolean[][] = [];
     for (const span of spans) {
         let lane = 0;
         for (;;) {
             if (!lanes[lane]) {
-                lanes[lane] = new Array(week.length).fill(false);
+                lanes[lane] = new Array(width).fill(false);
             }
             const free = lanes[lane].every(
                 (taken, index) => !taken || index < span.startIndex || index > span.endIndex
@@ -829,8 +836,6 @@ export function layOutWeek<T extends { fields: EventFields; title: string }>(
             lane += 1;
         }
     }
-
-    return spans;
 }
 
 // --- ranges a drag means -------------------------------------------------------------------------

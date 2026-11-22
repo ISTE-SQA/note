@@ -57,56 +57,61 @@ export function parseRule(text: string): Recurrence | undefined {
         }
         const key = part.slice(0, equals).trim().toUpperCase();
         const value = part.slice(equals + 1).trim();
-        switch (key) {
-            case "FREQ": {
-                const upper = value.toUpperCase();
-                if (upper === "DAILY" || upper === "WEEKLY" || upper === "MONTHLY" || upper === "YEARLY") {
-                    freq = upper;
-                }
-                break;
+        if (key === "FREQ") {
+            const upper = value.toUpperCase();
+            if (upper === "DAILY" || upper === "WEEKLY" || upper === "MONTHLY" || upper === "YEARLY") {
+                freq = upper;
             }
-            case "INTERVAL": {
-                const interval = Number.parseInt(value, 10);
-                if (Number.isFinite(interval) && interval > 0) {
-                    rule.interval = interval;
-                }
-                break;
-            }
-            case "BYDAY":
-                rule.byDay = value
-                    .split(",")
-                    .map((entry) => entry.trim().toUpperCase())
-                    .filter((entry) => /^[+-]?\d{0,2}(MO|TU|WE|TH|FR|SA|SU)$/.test(entry));
-                break;
-            case "BYMONTHDAY":
-                rule.byMonthDay = numbers(value).filter((day) => day !== 0 && day >= -31 && day <= 31);
-                break;
-            case "BYMONTH":
-                rule.byMonth = numbers(value).filter((month) => month >= 1 && month <= 12);
-                break;
-            case "COUNT": {
-                const count = Number.parseInt(value, 10);
-                if (Number.isFinite(count) && count > 0) {
-                    rule.count = count;
-                }
-                break;
-            }
-            case "UNTIL":
-                rule.until = readUntil(value);
-                break;
-            case "WKST":
-                // Read and dropped: it only changes which week a `BYWEEKNO` falls in, and this does
-                // not expand `BYWEEKNO`. Kept out of `unknown` so it does not travel back out either.
-                break;
-            default:
-                rule.unknown.push(`${key}=${value}`);
-                break;
+        } else {
+            readPart(rule, key, value);
         }
     }
     if (!freq) {
         return undefined;
     }
     return { ...rule, freq };
+}
+
+/** Puts one `KEY=value` part of a rule other than `FREQ` into `rule`; a key it does not know goes to `unknown`. */
+function readPart(rule: Recurrence, key: string, value: string): void {
+    switch (key) {
+        case "INTERVAL": {
+            const interval = Number.parseInt(value, 10);
+            if (Number.isFinite(interval) && interval > 0) {
+                rule.interval = interval;
+            }
+            break;
+        }
+        case "BYDAY":
+            rule.byDay = value
+                .split(",")
+                .map((entry) => entry.trim().toUpperCase())
+                .filter((entry) => /^[+-]?\d{0,2}(MO|TU|WE|TH|FR|SA|SU)$/.test(entry));
+            break;
+        case "BYMONTHDAY":
+            rule.byMonthDay = numbers(value).filter((day) => day !== 0 && day >= -31 && day <= 31);
+            break;
+        case "BYMONTH":
+            rule.byMonth = numbers(value).filter((month) => month >= 1 && month <= 12);
+            break;
+        case "COUNT": {
+            const count = Number.parseInt(value, 10);
+            if (Number.isFinite(count) && count > 0) {
+                rule.count = count;
+            }
+            break;
+        }
+        case "UNTIL":
+            rule.until = readUntil(value);
+            break;
+        case "WKST":
+            // Read and dropped: it only changes which week a `BYWEEKNO` falls in, and this does
+            // not expand `BYWEEKNO`. Kept out of `unknown` so it does not travel back out either.
+            break;
+        default:
+            rule.unknown.push(`${key}=${value}`);
+            break;
+    }
 }
 
 /** The rule as iCalendar writes it. Round-trips whatever `parseRule` did not understand. */

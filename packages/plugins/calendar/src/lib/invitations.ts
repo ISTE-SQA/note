@@ -366,7 +366,7 @@ export async function sendPending(input: {
     containerId?: string;
     now?: Date;
 }): Promise<{ fields: EventFields; sent: number; failed: number }> {
-    let fields = input.fields;
+    const fields = input.fields;
     const recipients = fields.invitees.filter((invitee) => !invitee.sentAt);
     if (recipients.length === 0) {
         return { fields, sent: 0, failed: 0 };
@@ -382,6 +382,20 @@ export async function sendPending(input: {
         ...(input.containerId ? { containerId: input.containerId } : {})
     });
 
+    return sendToEach(input, invitation, recipients, fields);
+}
+
+/**
+ * Sends `invitation` to each recipient in turn, writing each answer — or each failure — onto that
+ * person's row of `fields` and persisting after every one. Answers the final fields and the counts.
+ */
+async function sendToEach(
+    input: { ctx: ContainerContext; persist: (fields: EventFields) => Promise<void> },
+    invitation: ContactInvitation,
+    recipients: readonly Invitee[],
+    start: EventFields
+): Promise<{ fields: EventFields; sent: number; failed: number }> {
+    let fields = start;
     let sent = 0;
     let failed = 0;
     for (const invitee of recipients) {
@@ -478,7 +492,7 @@ export async function tellInvitees(input: {
     // whether to believe an arriving message by comparing this against the one it already holds, so a
     // message that left carrying a number this instance then forgot would be a message the next
     // update cannot beat.
-    let fields: EventFields = {
+    const fields: EventFields = {
         ...input.fields,
         sequence: input.fields.sequence + 1,
         ...(input.method === "CANCEL" ? { status: "CANCELLED" as const } : {})
@@ -502,42 +516,9 @@ export async function tellInvitees(input: {
         ...(input.containerId ? { containerId: input.containerId } : {})
     });
 
-    let sent = 0;
-    let failed = 0;
-    for (const invitee of recipients) {
-        try {
-            const answer = await sendInvitation(input.ctx, invitee, message);
-            fields = {
-                ...fields,
-                invitees: fields.invitees.map((row) => {
-                    if (inviteeKey(row) !== inviteeKey(invitee)) {
-                        return row;
-                    }
-                    // `sentAt` moves forward, which is what takes this person off the stale list — the
-                    // same field the first send writes, for the same reason.
-                    const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
-                    if (answer.containerId) {
-                        next.messageId = answer.containerId;
-                    }
-                    delete next.error;
-                    return next;
-                })
-            };
-            sent += 1;
-        } catch (error) {
-            fields = {
-                ...fields,
-                invitees: fields.invitees.map((row) =>
-                    inviteeKey(row) === inviteeKey(invitee)
-                        ? { ...row, error: error instanceof Error ? error.message : String(error) }
-                        : row
-                )
-            };
-            failed += 1;
-        }
-        await input.persist(fields);
-    }
-    return { fields, sent, failed };
+    // `sentAt` moves forward, which is what takes this person off the stale list — the
+    // same field the first send writes, for the same reason.
+    return sendToEach(input, message, recipients, fields);
 }
 
 /**

@@ -290,51 +290,9 @@ const calendar: ContainerTypeImpl = {
                 const fields = readEvent(event.config);
 
                 if (parsed.method === "CANCEL") {
-                    if (fields.status === "CANCELLED") {
-                        return { applied: "cancelled", containerId: event.id };
-                    }
-                    // Believed on the organizer's word, which is what a cancellation is. A stale one —
-                    // a sequence below what we already have — is a mail arriving after an update, and
-                    // the update wins.
-                    if (parsed.sequence < fields.sequence) {
-                        return { applied: "nothing", containerId: event.id };
-                    }
-                    await ctx.containers.update(event.id, {
-                        config: eventConfig({ ...fields, status: "CANCELLED", sequence: parsed.sequence })
-                    });
-                    return { applied: "cancelled", containerId: event.id, detail: "This event has been cancelled." };
+                    return applyCancel(ctx, event, fields, parsed);
                 }
-
-                // A reply carries exactly one attendee that matters: the person answering.
-                const answers = parsed.attendees.filter((attendee) => attendee.partstat);
-                if (answers.length === 0) {
-                    return { applied: "nothing", containerId: event.id };
-                }
-                const answeredAt = new Date().toISOString();
-                let changed = false;
-                const invitees = fields.invitees.map((invitee) => {
-                    const answer = answers.find(
-                        (candidate) =>
-                            invitee.channel === "mail" &&
-                            candidate.address.toLowerCase() === invitee.address.toLowerCase()
-                    );
-                    if (!answer || !answer.partstat || invitee.partstat === answer.partstat) {
-                        return invitee;
-                    }
-                    changed = true;
-                    return { ...invitee, partstat: answer.partstat, answeredAt };
-                });
-                if (!changed) {
-                    return { applied: "nothing", containerId: event.id };
-                }
-                await ctx.containers.update(event.id, { config: eventConfig({ ...fields, invitees }) });
-                const said = { ACCEPTED: "accepted", DECLINED: "declined", TENTATIVE: "answered maybe" };
-                const first = answers[0]!;
-                return {
-                    applied: "answered",
-                    containerId: event.id,
-                    detail: `${first.name || first.address} ${said[first.partstat as keyof typeof said] ?? "answered"}.`
-                };
+                return applyReply(ctx, event, fields, parsed);
             }
         },
         {
@@ -404,6 +362,73 @@ const calendar: ContainerTypeImpl = {
         }
     ]
 };
+
+/** What `calendar.applyResponse` reports: what was recorded, on which event, in words for the reader. */
+interface AppliedResponse {
+    applied: string;
+    containerId?: string;
+    detail?: string;
+}
+
+/** A `METHOD:CANCEL` applied to `event`: marked cancelled unless it already is or the message is stale. */
+async function applyCancel(
+    ctx: ContainerContext,
+    event: Container,
+    fields: EventFields,
+    parsed: ParsedEvent
+): Promise<AppliedResponse> {
+    if (fields.status === "CANCELLED") {
+        return { applied: "cancelled", containerId: event.id };
+    }
+    // Believed on the organizer's word, which is what a cancellation is. A stale one —
+    // a sequence below what we already have — is a mail arriving after an update, and
+    // the update wins.
+    if (parsed.sequence < fields.sequence) {
+        return { applied: "nothing", containerId: event.id };
+    }
+    await ctx.containers.update(event.id, {
+        config: eventConfig({ ...fields, status: "CANCELLED", sequence: parsed.sequence })
+    });
+    return { applied: "cancelled", containerId: event.id, detail: "This event has been cancelled." };
+}
+
+/** A `METHOD:REPLY` applied to `event`: each mailed invitee's new answer recorded, nothing if none changed. */
+async function applyReply(
+    ctx: ContainerContext,
+    event: Container,
+    fields: EventFields,
+    parsed: ParsedEvent
+): Promise<AppliedResponse> {
+    // A reply carries exactly one attendee that matters: the person answering.
+    const answers = parsed.attendees.filter((attendee) => attendee.partstat);
+    if (answers.length === 0) {
+        return { applied: "nothing", containerId: event.id };
+    }
+    const answeredAt = new Date().toISOString();
+    let changed = false;
+    const invitees = fields.invitees.map((invitee) => {
+        const answer = answers.find(
+            (candidate) =>
+                invitee.channel === "mail" && candidate.address.toLowerCase() === invitee.address.toLowerCase()
+        );
+        if (!answer || !answer.partstat || invitee.partstat === answer.partstat) {
+            return invitee;
+        }
+        changed = true;
+        return { ...invitee, partstat: answer.partstat, answeredAt };
+    });
+    if (!changed) {
+        return { applied: "nothing", containerId: event.id };
+    }
+    await ctx.containers.update(event.id, { config: eventConfig({ ...fields, invitees }) });
+    const said = { ACCEPTED: "accepted", DECLINED: "declined", TENTATIVE: "answered maybe" };
+    const first = answers[0]!;
+    return {
+        applied: "answered",
+        containerId: event.id,
+        detail: `${first.name || first.address} ${said[first.partstat as keyof typeof said] ?? "answered"}.`
+    };
+}
 
 /**
  * The container a `REPLY` or `CANCEL` is about: the series, or the one occurrence it names (ADR 0029).

@@ -1,6 +1,6 @@
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { formatWhen } from "../src/lib/model.js";
-import { reminderKey, remindersBetween, type UpcomingSource } from "../src/lib/upcoming.js";
+import { reminderKey, remindersBetween, type Reminder, type UpcomingSource } from "../src/lib/upcoming.js";
 
 /**
  * Fires `calendar.eventUpcoming` (ADR 0153).
@@ -57,45 +57,11 @@ export function startReminders(options: {
             const to = now();
             const from = new Date(Math.max(last.getTime(), to.getTime() - maxCatchUpMs));
 
-            const sources: UpcomingSource[] = [];
-            for await (const container of options.client.iterateByType("calendar-event")) {
-                if (container.ownerId) {
-                    sources.push({
-                        id: container.id,
-                        title: container.title,
-                        ownerId: container.ownerId,
-                        parentId: container.parentId,
-                        config: container.config
-                    });
-                }
-            }
+            const sources = await readSources(options.client);
 
             const due = remindersBetween(sources, from, to);
             for (const reminder of due) {
-                const { fields } = reminder;
-                try {
-                    await options.client.fireTrigger({
-                        triggerId,
-                        userId: reminder.ownerId,
-                        containerId: reminder.eventId,
-                        payload: {
-                            title: reminder.title,
-                            when: formatWhen(fields, options.locale),
-                            start: fields.start,
-                            end: fields.end,
-                            allDay: fields.allDay,
-                            location: fields.location,
-                            priority: fields.priority,
-                            before: reminder.lead.id
-                        },
-                        dedupeKey: reminderKey(reminder)
-                    });
-                } catch (error) {
-                    options.logger.warn("could not report an upcoming event", {
-                        event: reminder.eventId,
-                        error: String(error)
-                    });
-                }
+                await report(options, reminder);
             }
             // Only once the read worked: a pass that failed leaves its window to the next one.
             last = to;
@@ -114,4 +80,52 @@ export function startReminders(options: {
     const timer = setInterval(() => void tick(), interval);
     timer.unref();
     return { tick, stop: () => clearInterval(timer) };
+}
+
+/** Every owned event of this plugin's type, as the sources `remindersBetween` reads. Throws if the read fails. */
+async function readSources(client: PluginServiceClient): Promise<UpcomingSource[]> {
+    const sources: UpcomingSource[] = [];
+    for await (const container of client.iterateByType("calendar-event")) {
+        if (container.ownerId) {
+            sources.push({
+                id: container.id,
+                title: container.title,
+                ownerId: container.ownerId,
+                parentId: container.parentId,
+                config: container.config
+            });
+        }
+    }
+    return sources;
+}
+
+/** Fires the trigger for one due reminder; a failure is logged, never thrown. */
+async function report(
+    options: { client: PluginServiceClient; logger: Logger; locale: string },
+    reminder: Reminder
+): Promise<void> {
+    const { fields } = reminder;
+    try {
+        await options.client.fireTrigger({
+            triggerId,
+            userId: reminder.ownerId,
+            containerId: reminder.eventId,
+            payload: {
+                title: reminder.title,
+                when: formatWhen(fields, options.locale),
+                start: fields.start,
+                end: fields.end,
+                allDay: fields.allDay,
+                location: fields.location,
+                priority: fields.priority,
+                before: reminder.lead.id
+            },
+            dedupeKey: reminderKey(reminder)
+        });
+    } catch (error) {
+        options.logger.warn("could not report an upcoming event", {
+            event: reminder.eventId,
+            error: String(error)
+        });
+    }
 }

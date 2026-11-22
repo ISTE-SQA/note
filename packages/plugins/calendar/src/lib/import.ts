@@ -92,29 +92,12 @@ export function planImport(parsed: readonly ParsedEvent[], existing: readonly Ex
     const steps: ImportStep[] = [];
     let unchanged = 0;
     for (const event of keyed) {
-        const match = matchOf(event, existing);
-        if (!match) {
-            steps.push({
-                kind: "create",
-                title: event.title,
-                fields: fresh(event),
-                ...(event.fields.recurrenceId ? { seriesUid: event.uid } : {})
-            });
-            continue;
-        }
-        if (event.sequence < match.fields.sequence) {
+        const step = stepFor(event, existing);
+        if (step) {
+            steps.push(step);
+        } else {
             unchanged += 1;
-            continue;
         }
-        const fields = fromFile(match.fields, event);
-        const same =
-            JSON.stringify(eventConfig(fields)) === JSON.stringify(eventConfig(match.fields)) &&
-            event.title === match.container.title;
-        if (same) {
-            unchanged += 1;
-            continue;
-        }
-        steps.push({ kind: "update", target: match, title: event.title, fields });
     }
 
     for (const event of anonymous) {
@@ -124,6 +107,33 @@ export function planImport(parsed: readonly ParsedEvent[], existing: readonly Ex
     }
 
     return { steps, unchanged, skipped };
+}
+
+/**
+ * What one file event with a `UID` does to the calendar: a create, an update, or nothing when the
+ * calendar already holds it as the file says or holds a newer revision of it.
+ */
+function stepFor(event: ParsedEvent, existing: readonly ExistingEvent[]): ImportStep | undefined {
+    const match = matchOf(event, existing);
+    if (!match) {
+        return {
+            kind: "create",
+            title: event.title,
+            fields: fresh(event),
+            ...(event.fields.recurrenceId ? { seriesUid: event.uid } : {})
+        };
+    }
+    if (event.sequence < match.fields.sequence) {
+        return undefined;
+    }
+    const fields = fromFile(match.fields, event);
+    const same =
+        JSON.stringify(eventConfig(fields)) === JSON.stringify(eventConfig(match.fields)) &&
+        event.title === match.container.title;
+    if (same) {
+        return undefined;
+    }
+    return { kind: "update", target: match, title: event.title, fields };
 }
 
 function matchOf(event: ParsedEvent, existing: readonly ExistingEvent[]): ExistingEvent | undefined {
@@ -234,28 +244,7 @@ export async function runImport(
                 continue;
             }
 
-            let fields = step.fields;
-            let parentId: string | undefined = step.seriesUid ? series.get(step.seriesUid) : undefined;
-            if (step.seriesUid && !parentId) {
-                // The series is not in this calendar or this file. Imported as the appointment it is.
-                fields = { ...fields, recurrenceId: "" };
-            }
-            if (!parentId) {
-                // Filed like anything the views make — except a series, which lives loose in the
-                // calendar so every month can find it (ADR 0029).
-                parentId = fields.recurrence
-                    ? calendarId
-                    : await fileFor(containers, calendarId, periodOf(fields), locale);
-            }
-            const created = await containers.create({
-                type: eventType,
-                parentId,
-                title: step.title,
-                config: eventConfig(fields)
-            });
-            if (!fields.recurrenceId && fields.uid) {
-                series.set(fields.uid, created.id);
-            }
+            await createStep(containers, calendarId, locale, step, series);
             result.created += 1;
         } catch (error) {
             result.failed += 1;
@@ -263,6 +252,39 @@ export async function runImport(
         }
     }
     return result;
+}
+
+/**
+ * Writes one create step: under its series when `series` knows the `UID` it quotes, otherwise filed as
+ * a standalone appointment. A series it creates is added to `series` for the exceptions after it.
+ */
+async function createStep(
+    containers: ContainerApi,
+    calendarId: string,
+    locale: string,
+    step: Extract<ImportStep, { kind: "create" }>,
+    series: Map<string, string>
+): Promise<void> {
+    let fields = step.fields;
+    let parentId: string | undefined = step.seriesUid ? series.get(step.seriesUid) : undefined;
+    if (step.seriesUid && !parentId) {
+        // The series is not in this calendar or this file. Imported as the appointment it is.
+        fields = { ...fields, recurrenceId: "" };
+    }
+    if (!parentId) {
+        // Filed like anything the views make — except a series, which lives loose in the
+        // calendar so every month can find it (ADR 0029).
+        parentId = fields.recurrence ? calendarId : await fileFor(containers, calendarId, periodOf(fields), locale);
+    }
+    const created = await containers.create({
+        type: eventType,
+        parentId,
+        title: step.title,
+        config: eventConfig(fields)
+    });
+    if (!fields.recurrenceId && fields.uid) {
+        series.set(fields.uid, created.id);
+    }
 }
 
 /** "Imported 12 events, updated 3." — what the toast says. */

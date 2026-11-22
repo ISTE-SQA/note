@@ -161,6 +161,19 @@ const PROPERTY_READERS: Record<string, (current: ParsedEvent, line: Line) => voi
     }
 };
 
+/** A `VEVENT` before any of its properties are read: fresh arrays, nothing set. */
+function blankEvent(): ParsedEvent {
+    return {
+        title: "",
+        fields: { ...emptyFields, invitees: [], exdates: [] },
+        method: "",
+        uid: "",
+        recurrenceRange: "",
+        sequence: 0,
+        attendees: []
+    };
+}
+
 /**
  * Every `VEVENT` in an iCalendar document, in the order they appear.
  *
@@ -170,16 +183,7 @@ const PROPERTY_READERS: Record<string, (current: ParsedEvent, line: Line) => voi
  */
 export function parseIcs(text: string): ParsedEvent[] {
     const events: ParsedEvent[] = [];
-    const blank = (): ParsedEvent => ({
-        title: "",
-        fields: { ...emptyFields, invitees: [], exdates: [] },
-        method: "",
-        uid: "",
-        recurrenceRange: "",
-        sequence: 0,
-        attendees: []
-    });
-    let current = blank();
+    let current = blankEvent();
     let inEvent = false;
     /** `METHOD` is a property of the calendar, above the events, and applies to all of them. */
     let method = "";
@@ -204,7 +208,7 @@ export function parseIcs(text: string): ParsedEvent[] {
         }
         if (line.name === "BEGIN" && line.value.toUpperCase() === "VEVENT") {
             inEvent = true;
-            current = blank();
+            current = blankEvent();
             continue;
         }
         if (line.name === "END" && line.value.toUpperCase() === "VEVENT") {
@@ -659,15 +663,7 @@ function eventBlock(
         lines.push("STATUS:CANCELLED");
     }
 
-    if (fields.allDay || isDateOnly(fields.start)) {
-        // `DTEND` is exclusive in iCalendar and inclusive in this plugin (see `EventFields.end`), so
-        // the last day goes out as the day after it. The parser undoes this on the way back in.
-        lines.push(`DTSTART;VALUE=DATE:${compactDay(fields.start)}`);
-        lines.push(`DTEND;VALUE=DATE:${compactDay(formatDay(addDays(localMidnightOf(fields.end), 1)))}`);
-    } else {
-        lines.push(`DTSTART:${stampUtc(new Date(fields.start))}`);
-        lines.push(`DTEND:${stampUtc(new Date(fields.end))}`);
-    }
+    lines.push(...whenLines(fields));
 
     lines.push(...repeatLines(fields));
     if (fields.location) {
@@ -682,7 +678,28 @@ function eventBlock(
     if (input.organizer?.address) {
         lines.push(`ORGANIZER;CN=${escapeParam(input.organizer.name)}:mailto:${input.organizer.address}`);
     }
-    for (const attendee of input.attendees ?? []) {
+    lines.push(...attendeeLines(input.attendees ?? [], method));
+    lines.push("END:VEVENT");
+    return lines;
+}
+
+/** `DTSTART` and `DTEND`: dates for an all-day event (the end made exclusive), UTC instants otherwise. */
+function whenLines(fields: EventFields): string[] {
+    if (fields.allDay || isDateOnly(fields.start)) {
+        // `DTEND` is exclusive in iCalendar and inclusive in this plugin (see `EventFields.end`), so
+        // the last day goes out as the day after it. The parser undoes this on the way back in.
+        return [
+            `DTSTART;VALUE=DATE:${compactDay(fields.start)}`,
+            `DTEND;VALUE=DATE:${compactDay(formatDay(addDays(localMidnightOf(fields.end), 1)))}`
+        ];
+    }
+    return [`DTSTART:${stampUtc(new Date(fields.start))}`, `DTEND:${stampUtc(new Date(fields.end))}`];
+}
+
+/** One `ATTENDEE` line per guest, with their answer, asking for one only in a `REQUEST`. */
+function attendeeLines(attendees: NonNullable<IcsEvent["attendees"]>, method: string): string[] {
+    const lines: string[] = [];
+    for (const attendee of attendees) {
         // What they have actually said, which since ADR 0029 is something this plugin knows: a reply
         // that came back through the mirror is stored against the invitee, and an invitation re-sent
         // after a change carries the guest list as it now stands rather than resetting everybody to
@@ -697,7 +714,6 @@ function eventBlock(
                 `${method === "REQUEST" ? ";RSVP=TRUE" : ""}:mailto:${attendee.address}`
         );
     }
-    lines.push("END:VEVENT");
     return lines;
 }
 

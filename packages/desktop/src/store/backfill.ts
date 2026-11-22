@@ -1664,8 +1664,8 @@ export class Backfill {
      * its own kind of nothing — the children read falls back to the copy, the body reads do not.
      */
     private async batch<T>(path: string): Promise<T | undefined> {
-        const answer = await this.request(path, false);
-        return answer?.status === 200 ? this.parse<T>(answer.body) : undefined;
+        // The same read as {@link live}'s: to the server, and nothing kept.
+        return this.live<T>(path);
     }
 
     /** A fetch whose body is parsed, or undefined if there was nothing to parse. */

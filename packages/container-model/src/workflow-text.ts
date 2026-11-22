@@ -57,6 +57,7 @@ export function nodeDetail(node: WorkflowNode): string {
     }
 }
 
+/** The workflow in sentences: whether it is on, then each step by its label and detail, and what it comes after. */
 export function graphToText(graph: WorkflowGraph, ctx: NodeContext): string {
     if (graph.nodes.length === 0) {
         return "An empty workflow.";

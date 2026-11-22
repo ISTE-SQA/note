@@ -26,6 +26,7 @@
  * the canvas can point at the character.
  */
 
+/** An expression that cannot be parsed or evaluated, and where in its source the trouble is. */
 export class ExpressionError extends Error {
     constructor(
         message: string,

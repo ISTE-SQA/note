@@ -181,6 +181,7 @@ function nodeValue(node: WorkflowNode): Record<string, unknown> {
     };
 }
 
+/** Writes a node whole, under its id — a new one, or a replacement of what that id held. */
 export function putNode(doc: LoroDoc, node: WorkflowNode): void {
     nodesOf(doc).set(node.id, nodeValue(node));
 }
@@ -205,6 +206,7 @@ function amend(doc: LoroDoc, nodeId: string, change: (data: Record<string, unkno
     nodes.set(nodeId, next);
 }
 
+/** Moves a node to a new position on the canvas. */
 export function moveNode(doc: LoroDoc, nodeId: string, x: number, y: number): void {
     amend(doc, nodeId, (data) => {
         data.x = x;
@@ -212,12 +214,14 @@ export function moveNode(doc: LoroDoc, nodeId: string, x: number, y: number): vo
     });
 }
 
+/** Replaces a node's configuration. */
 export function configureNode(doc: LoroDoc, nodeId: string, config: Record<string, unknown>): void {
     amend(doc, nodeId, (data) => {
         data.config = config;
     });
 }
 
+/** Renames a node; an empty or missing label goes back to the default one. */
 export function labelNode(doc: LoroDoc, nodeId: string, label: string | undefined): void {
     amend(doc, nodeId, (data) => {
         if (label === undefined || label === "") {
@@ -228,6 +232,7 @@ export function labelNode(doc: LoroDoc, nodeId: string, label: string | undefine
     });
 }
 
+/** Deletes a node and every wire into or out of it. */
 export function removeNode(doc: LoroDoc, nodeId: string): void {
     nodesOf(doc).delete(nodeId);
     // The wires go with it. `readGraph` would drop them anyway, but leaving them in the document
@@ -240,6 +245,7 @@ export function removeNode(doc: LoroDoc, nodeId: string): void {
     }
 }
 
+/** Writes a wire whole, under its id, with its bends when it has any. */
 export function putEdge(doc: LoroDoc, edge: WorkflowEdge): void {
     edgesOf(doc).set(edge.id, {
         from: edge.from,
@@ -274,10 +280,12 @@ export function routeEdge(doc: LoroDoc, edgeId: string, waypoints: readonly Work
     edges.set(edgeId, next);
 }
 
+/** Deletes one wire. */
 export function removeEdge(doc: LoroDoc, edgeId: string): void {
     edgesOf(doc).delete(edgeId);
 }
 
+/** Turns the workflow's triggers on or off. */
 export function setEnabled(doc: LoroDoc, enabled: boolean): void {
     metaOf(doc).set("enabled", enabled);
 }

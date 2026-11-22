@@ -1261,6 +1261,35 @@ async function send(typed?: string): Promise<void> {
     await start(!phoneShell());
 }
 
+/** What the service's `runCommand` answers; see {@link runCommand} for what each field means. */
+interface CommandAnswer {
+    form?: boolean;
+    draftId?: string;
+    rest?: boolean;
+    ran?: boolean;
+    kept?: boolean;
+    said?: string[];
+    surface?: string;
+    refused?: string;
+}
+
+/**
+ * Brings the box up to date with the draft a command's form belongs to (`holder`): this one re-read,
+ * or a new one the service made, added beside the others if it is not there yet.
+ */
+async function takeFormDraft(current: Container, holder: string): Promise<void> {
+    // The command line is used up — the service has taken it off the draft (`leaveText`), and
+    // the editor follows the document. Not done here: this window may be gone by then.
+    if (holder === current.id) {
+        draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
+    } else {
+        const made = await props.ctx.containers.get(holder).catch(() => undefined);
+        if (made && !drafts.value.some((candidate) => candidate.id === made.id)) {
+            drafts.value = [...drafts.value, made];
+        }
+    }
+}
+
 /**
  * Runs the command on the draft's first line (ADR 0231). The service runs it as this account and
  * answers with what happened: a **form**, which opens over the room and is the whole of a draft — this
@@ -1278,16 +1307,7 @@ async function runCommand(current: Container, body: string): Promise<void> {
             containerId: props.roomId,
             action: "runCommand",
             payload: { draftId: current.id, text: body, threadId: props.threadId ?? "" }
-        })) as {
-            form?: boolean;
-            draftId?: string;
-            rest?: boolean;
-            ran?: boolean;
-            kept?: boolean;
-            said?: string[];
-            surface?: string;
-            refused?: string;
-        } | null;
+        })) as CommandAnswer | null;
         if (answer?.refused) {
             failure.value = answer.refused;
             return;
@@ -1297,16 +1317,7 @@ async function runCommand(current: Container, body: string): Promise<void> {
         }
         if (answer?.form) {
             const holder = answer.draftId ?? current.id;
-            // The command line is used up — the service has taken it off the draft (`leaveText`), and
-            // the editor follows the document. Not done here: this window may be gone by then.
-            if (holder === current.id) {
-                draftNow.value = await props.ctx.containers.get(current.id).catch(() => draftNow.value);
-            } else {
-                const made = await props.ctx.containers.get(holder).catch(() => undefined);
-                if (made && !drafts.value.some((candidate) => candidate.id === made.id)) {
-                    drafts.value = [...drafts.value, made];
-                }
-            }
+            await takeFormDraft(current, holder);
             askForm(props.roomId, holder, formHost);
             return;
         }

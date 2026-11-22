@@ -1815,6 +1815,54 @@ async function pull(): Promise<boolean> {
 }
 
 /**
+ * The id a page towards `end` is read from — the row at that end of the window — or `undefined` when
+ * that end is already the room's own, or nothing is loaded to page from.
+ */
+function pageCursor(end: End): string | undefined {
+    if (end === "older" ? atOldest.value : atNewest.value) {
+        return undefined;
+    }
+    const { oldest, newest } = edges();
+    return end === "older" ? oldest?.container.id : newest?.container.id;
+}
+
+/** Remembers that nothing lies past `end`, so that edge stops asking for a page. */
+function markEndReached(end: End): void {
+    if (end === "older") {
+        atOldest.value = true;
+    } else {
+        atNewest.value = true;
+    }
+}
+
+/**
+ * Puts a fetched page into the window at `end`, dropping what falls off the other end, and records
+ * which ends are now the room's own. Returns the row the reader's place is held by, or `undefined`
+ * when the reader is pinned to the present.
+ */
+function takePage(end: End, page: { rows: Stored[]; more: boolean }): Anchor | undefined {
+    // Taken now rather than before the request: the reader may have scrolled while it was out.
+    const held = pinned.value ? undefined : captureAnchor();
+    const windowed = extend(messages.value, page.rows, end);
+    messages.value = windowed.rows;
+    if (end === "older") {
+        atOldest.value = !page.more;
+        // Rows came off the bottom, so the present is no longer on screen — and the reader has to
+        // be able to get back to it.
+        if (windowed.trimmed) {
+            atNewest.value = false;
+            pinned.value = false;
+        }
+    } else {
+        atNewest.value = !page.more;
+        if (windowed.trimmed) {
+            atOldest.value = false;
+        }
+    }
+    return held;
+}
+
+/**
  * Scrolling to an end: one page from it, and one page off the other end.
  *
  * **The dropping is the point.** A transcript that only ever grew was the other half of what made a
@@ -1844,11 +1892,7 @@ async function pageTowards(end: End): Promise<boolean> {
         void nextTick(() => checkEdges());
         return true;
     }
-    if (end === "older" ? atOldest.value : atNewest.value) {
-        return false;
-    }
-    const { oldest, newest } = edges();
-    const cursor = end === "older" ? oldest?.container.id : newest?.container.id;
+    const cursor = pageCursor(end);
     if (!cursor) {
         return false;
     }
@@ -1865,35 +1909,14 @@ async function pageTowards(end: End): Promise<boolean> {
         if (page.rows.length === 0) {
             // Nothing above (or below) after all. Said once and remembered, or the scroll position
             // that triggered this asks again on every frame.
-            if (end === "older") {
-                atOldest.value = true;
-            } else {
-                atNewest.value = true;
-            }
+            markEndReached(end);
             return false;
         }
         await loadBodies(page.rows);
         if (roomId.value !== asking) {
             return false;
         }
-        // Taken now rather than before the request: the reader may have scrolled while it was out.
-        const held = pinned.value ? undefined : captureAnchor();
-        const windowed = extend(messages.value, page.rows, end);
-        messages.value = windowed.rows;
-        if (end === "older") {
-            atOldest.value = !page.more;
-            // Rows came off the bottom, so the present is no longer on screen — and the reader has to
-            // be able to get back to it.
-            if (windowed.trimmed) {
-                atNewest.value = false;
-                pinned.value = false;
-            }
-        } else {
-            atNewest.value = !page.more;
-            if (windowed.trimmed) {
-                atOldest.value = false;
-            }
-        }
+        const held = takePage(end, page);
 
         await nextTick();
         if (held) {
@@ -2727,22 +2750,11 @@ const log = computed(
     () => view.value?.querySelector<HTMLElement>("[data-slot=chat-log] > [data-slot=scroll-area-viewport]") ?? undefined
 );
 
-function openMessageMenu(
-    entry: Entry,
-    at: {
-        x: number;
-        y: number;
-        above?: number;
-        onClose?: () => void;
-        touch?: boolean;
-        reactions?: SheetReactions;
-    },
-    where: "room" | "thread"
-): void {
-    const root = view.value;
-    if (!root) {
-        return;
-    }
+/**
+ * The actions one message offers — edit (on our own), quote, thread, discussion, forward and copy —
+ * for the transcript (`room`) or the thread panel (`thread`), whose composer the edit and quote go to.
+ */
+function messageMenuItems(entry: Entry, where: "room" | "thread"): MenuItem[] {
     // The box beside the message that was clicked: in the thread panel that is the thread's own.
     const box = where === "thread" ? threadComposer.value : composer.value;
     const mine = isMine(entry.info, self.value, selfId.value);
@@ -2784,6 +2796,26 @@ function openMessageMenu(
         items.push({ label: "Forward", icon: "forward", run: () => startForward(entry) });
     }
     items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
+    return items;
+}
+
+function openMessageMenu(
+    entry: Entry,
+    at: {
+        x: number;
+        y: number;
+        above?: number;
+        onClose?: () => void;
+        touch?: boolean;
+        reactions?: SheetReactions;
+    },
+    where: "room" | "thread"
+): void {
+    const root = view.value;
+    if (!root) {
+        return;
+    }
+    const items = messageMenuItems(entry, where);
     /**
      * A finger gets the same actions from the bottom edge instead (`MessageSheet`). A menu at the
      * point where it was touched is under the hand that opened it, is sized for a mouse, and — on the

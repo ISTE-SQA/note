@@ -144,7 +144,8 @@ export const blobContentQuerySchema = blobAccessQuerySchema.extend({
  *
  * `filename` for the old parsers, ASCII with anything awkward replaced, and `filename*` for the real
  * name in UTF-8 (RFC 6266). Android's `URLUtil.guessFileName` reads neither once both are present —
- * it wants `filename=` last — which is why the Android app parses this header itself.
+ * it wants `filename=` last — which is why the Android app parses this header itself. Written by
+ * hand rather than taken from a dependency because it is six lines.
  */
 export function blobContentDisposition(title: string | undefined, fallback: string, download: boolean): string {
     const filename = title?.trim() || fallback;

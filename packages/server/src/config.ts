@@ -10,6 +10,17 @@ const booleanish = z
     .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
     .transform((value) => value === true || value === "true" || value === "1");
 
+/** A comma-separated list: its entries trimmed, the empty ones dropped, and unset as the empty list. */
+const commaList = z
+    .string()
+    .default("")
+    .transform((value) =>
+        value
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter((entry) => entry.length > 0)
+    );
+
 const configSchema = z
     .object({
         NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -156,15 +167,7 @@ const configSchema = z
          * outside the network the renderer runs in. Set it in production, and block `/api/internal/`
          * at the reverse proxy as well: this is the backstop for the day that rule is edited away.
          */
-        RENDER_SERVICE_ALLOWED_IPS: z
-            .string()
-            .default("")
-            .transform((value) =>
-                value
-                    .split(",")
-                    .map((entry) => entry.trim())
-                    .filter((entry) => entry.length > 0)
-            ),
+        RENDER_SERVICE_ALLOWED_IPS: commaList,
 
         AUTH_SECRET: z.string().min(8),
         /**
@@ -256,15 +259,7 @@ const configSchema = z
          * request looks like it comes from the proxy, so the limits are shared and too strict. Too
          * wide is what this variable exists to prevent, which is why it has no permissive default.
          */
-        TRUSTED_PROXIES: z
-            .string()
-            .default("")
-            .transform((value) =>
-                value
-                    .split(",")
-                    .map((entry) => entry.trim())
-                    .filter((entry) => entry.length > 0)
-            ),
+        TRUSTED_PROXIES: commaList,
         /**
          * Login attempts per minute, counted per address **and** account. Thirty stops credential
          * stuffing (which needs thousands) without getting in the way of anything a human does — and
@@ -348,16 +343,7 @@ const configSchema = z
          * Comma-separated. This is what makes a fresh checkout and the e2e suite turnkey — without it
          * a new database has no container types beyond `directory`.
          */
-        PLUGIN_BOOTSTRAP_URLS: z
-            .string()
-            .default("")
-            .transform((value) =>
-                value
-                    .split(",")
-                    .map((url) => url.trim())
-                    .filter((url) => url.length > 0)
-            )
-            .pipe(z.array(z.url())),
+        PLUGIN_BOOTSTRAP_URLS: commaList.pipe(z.array(z.url())),
 
         /**
          * Who answers the agent (Note.md §8.1). `mock` is the development default because a laptop
@@ -378,15 +364,7 @@ const configSchema = z
          * The models offered in the chat's selector. Empty asks LiteLLM what the key is scoped to,
          * which is the right default; a list narrows that to the ones an instance wants people using.
          */
-        LLM_MODELS: z
-            .string()
-            .default("")
-            .transform((value) =>
-                value
-                    .split(",")
-                    .map((model) => model.trim())
-                    .filter((model) => model.length > 0)
-            )
+        LLM_MODELS: commaList
     })
     .superRefine((value, ctx) => {
         // `NODE_ENV` defaults to `development`, which is right for a checkout and catastrophic for a

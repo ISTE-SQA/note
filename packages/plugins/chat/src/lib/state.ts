@@ -220,22 +220,7 @@ function createChatSession(chatId: string): ChatSession {
         refreshing: undefined
     };
 
-    /*
-     * Watched rather than hooked to the socket's `welcome`, because what has to be true before a
-     * prompt goes is that the *shell* considers itself online — which is `answeringOffline` as well as
-     * the socket, since the desktop app can be serving this window out of the local copy with a socket
-     * that has not noticed yet (ADR 0041).
-     */
-    watch(
-        // `bound` because a session can be constructed before the plugin is activated — a draft tab
-        // exists before there is a conversation in it — and a watcher's source runs immediately.
-        () => (bound() ? platform().core.reachability.value : undefined),
-        (now) => {
-            if (now === "online") {
-                drain(s);
-            }
-        }
-    );
+    sendWhenOnline(s);
     return {
         chatId,
         chat,
@@ -268,12 +253,35 @@ function createChatSession(chatId: string): ChatSession {
         setModel: (model) => setChatModel(s, model),
         setMode: (mode) => setChatMode(s, mode),
         resuming: () => markResuming(s),
-        adopt(seeded: Chat): void {
-            chat.value = seeded;
-            s.loaded = true;
-        },
+        adopt: (seeded: Chat) => adoptChat(s, seeded),
         handle: (nodeId, event) => handleEvent(s, nodeId, event)
     };
+}
+
+/** Sends the prompt the session is holding each time the shell comes online. */
+function sendWhenOnline(s: SessionState): void {
+    /*
+     * Watched rather than hooked to the socket's `welcome`, because what has to be true before a
+     * prompt goes is that the *shell* considers itself online — which is `answeringOffline` as well as
+     * the socket, since the desktop app can be serving this window out of the local copy with a socket
+     * that has not noticed yet (ADR 0041).
+     */
+    watch(
+        // `bound` because a session can be constructed before the plugin is activated — a draft tab
+        // exists before there is a conversation in it — and a watcher's source runs immediately.
+        () => (bound() ? platform().core.reachability.value : undefined),
+        (now) => {
+            if (now === "online") {
+                drain(s);
+            }
+        }
+    );
+}
+
+/** Seeds the session with a chat that was just created, counting its transcript as loaded. */
+function adoptChat(s: SessionState, seeded: Chat): void {
+    s.chat.value = seeded;
+    s.loaded = true;
 }
 
 /**
@@ -854,20 +862,7 @@ function handleEvent(s: SessionState, nodeId: string, event: AgentEvent): void {
     ensureLive(s, nodeId, event);
     switch (event.kind) {
         case "accepted":
-            // Steering that arrived after its turn had settled, back as a prompt of its own.
-            s.steering.value = s.steering.value.filter((entry) => entry.id !== event.node.id);
-            putNode(s, event.node);
-            linkNode(s, event.node.parentId, event.node.id);
-            if (!s.live.value) {
-                s.live.value = {
-                    nodeId,
-                    parentId: event.node.id,
-                    answer: "",
-                    thinking: "",
-                    steps: [],
-                    startedAt: Date.now()
-                };
-            }
+            acceptPrompt(s, nodeId, event.node);
             break;
         case "thinking":
             if (s.live.value) {
@@ -899,22 +894,19 @@ function handleEvent(s: SessionState, nodeId: string, event: AgentEvent): void {
             // everything the timeline needs, including the step that says what is being asked;
             // the live turn goes away because nothing is streaming any more. The composer stays
             // shut, because the node's own `awaiting` status is what `streaming` reads.
-            putNode(s, event.node);
-            linkNode(s, event.node.parentId, event.node.id);
+            placeNode(s, event.node);
             s.live.value = undefined;
             break;
         case "resumed":
             // The question was answered and the turn is moving again. The node comes back as
             // `running`, and the live turn with it — otherwise every event of the rounds that
             // follow has nothing to be applied to and the transcript stops at the question.
-            putNode(s, event.node);
-            linkNode(s, event.node.parentId, event.node.id);
+            placeNode(s, event.node);
             s.live.value = revive(s, event.node.id);
             break;
         case "done":
         case "error": {
-            putNode(s, event.node);
-            linkNode(s, event.node.parentId, event.node.id);
+            placeNode(s, event.node);
             s.live.value = undefined;
             if (event.kind === "error") {
                 logger.warn("the agent turn failed", event.message);
@@ -926,6 +918,32 @@ function handleEvent(s: SessionState, nodeId: string, event: AgentEvent): void {
             void settleMessage(s, event.node);
             break;
         }
+    }
+}
+
+/** Stores a node of the running turn and makes it the active child of its parent. */
+function placeNode(s: SessionState, node: ChatNode): void {
+    putNode(s, node);
+    linkNode(s, node.parentId, node.id);
+}
+
+/**
+ * A prompt the server accepted for the turn answering as `nodeId`: placed in the tree, taken off the
+ * steering list if it was a late steer, and given a live turn when none is running yet.
+ */
+function acceptPrompt(s: SessionState, nodeId: string, node: ChatNode): void {
+    // Steering that arrived after its turn had settled, back as a prompt of its own.
+    s.steering.value = s.steering.value.filter((entry) => entry.id !== node.id);
+    placeNode(s, node);
+    if (!s.live.value) {
+        s.live.value = {
+            nodeId,
+            parentId: node.id,
+            answer: "",
+            thinking: "",
+            steps: [],
+            startedAt: Date.now()
+        };
     }
 }
 

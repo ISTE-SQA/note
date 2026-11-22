@@ -2,7 +2,7 @@ import { documentSections, findEmbeds, flattenSections } from "@note/editor-mode
 import type { Container } from "@note/protocol";
 import { lineAt, type TextEdit } from "../../containers/text-edits.js";
 import { asNumber, maxTextChars, named, requireId } from "./helpers.js";
-import type { Operation, OperationContext, OperationDeps } from "./registry.js";
+import type { Operation, OperationContext, OperationDeps, OperationResult } from "./registry.js";
 
 /**
  * Reading and changing a markdown document **as markdown** (ADR 0159).
@@ -82,17 +82,20 @@ const readDocumentArgs: Record<string, unknown> = {
     required: ["containerId"]
 };
 
+/** What `read_document` tells the model it does, and that it is the door to read before editing. */
+const readDocumentDescription =
+    "Read a markdown document's source exactly as stored — markup, links and embeds included — " +
+    "with line numbers, its headings and the containers it embeds. Use this, not read_container, " +
+    "before changing part of a document with edit_document. Works for every container whose " +
+    "body is markdown: documents, mail and chat drafts. Long documents are paged by line.";
+
 /** `read_document`: the markdown source verbatim, numbered and paged by line, with its outline and embeds. */
 function readDocumentOperation(deps: OperationDeps): Operation {
     return {
         name: "read_document",
         label: "Read document source",
         risk: "read",
-        description:
-            "Read a markdown document's source exactly as stored — markup, links and embeds included — " +
-            "with line numbers, its headings and the containers it embeds. Use this, not read_container, " +
-            "before changing part of a document with edit_document. Works for every container whose " +
-            "body is markdown: documents, mail and chat drafts. Long documents are paged by line.",
+        description: readDocumentDescription,
         args: readDocumentArgs,
         result: readDocumentResult,
         async run(ctx, args) {
@@ -102,19 +105,7 @@ function readDocumentOperation(deps: OperationDeps): Operation {
             const heading = `# ${container.title || "(untitled)"} (${container.type}, id ${containerId})`;
 
             if (source.trim() === "") {
-                return {
-                    summary: `${container.title || "(untitled)"} — empty`,
-                    detail: `${heading}\n\nThe document is empty. Write its body with edit_container's \`content\`.`,
-                    value: {
-                        containerId,
-                        type: container.type,
-                        title: container.title,
-                        source,
-                        fromLine: 1,
-                        toLine: 0,
-                        lines: 0
-                    }
-                };
+                return emptyDocumentAnswer(containerId, container, source, heading);
             }
 
             const lines = source.split("\n");
@@ -124,20 +115,11 @@ function readDocumentOperation(deps: OperationDeps): Operation {
             const outline = outlineOf(source);
             const embedded = await embedsOf(deps, ctx, source);
 
-            const parts = [
+            const parts = preambleParts(
                 `${heading} — ${lines.length} line${lines.length === 1 ? "" : "s"}, showing ${first}–${through}`,
-                "The markdown source, exactly as stored. The numbers before `│` are not part of the text. To change " +
-                    "part of it, call edit_document with the exact text to replace, copied from here without the numbers."
-            ];
-            if (outline.length > 0) {
-                parts.push(`Headings:\n${outline.join("\n")}`);
-            }
-            if (embedded.length > 0) {
-                parts.push(
-                    "Embedded containers (`!embed[id]{options}` on a line of its own draws that container in the page):\n" +
-                        embedded.join("\n")
-                );
-            }
+                outline,
+                embedded
+            );
             parts.push(shown.join("\n"));
             const more = pagingNote(through, last, lines.length);
             if (more) {
@@ -161,44 +143,100 @@ function readDocumentOperation(deps: OperationDeps): Operation {
     };
 }
 
+/**
+ * `read_document`'s answer for a document with nothing in it: no lines to number, and the door that
+ * writes a first body.
+ */
+function emptyDocumentAnswer(
+    containerId: string,
+    container: Container,
+    source: string,
+    heading: string
+): OperationResult {
+    return {
+        summary: `${container.title || "(untitled)"} — empty`,
+        detail: `${heading}\n\nThe document is empty. Write its body with edit_container's \`content\`.`,
+        value: {
+            containerId,
+            type: container.type,
+            title: container.title,
+            source,
+            fromLine: 1,
+            toLine: 0,
+            lines: 0
+        }
+    };
+}
+
+/**
+ * What `read_document` says before the numbered lines: the title line, how to read and edit them,
+ * and the outline and embeds when there are any. A fresh list, for the caller to go on adding to.
+ */
+function preambleParts(titleLine: string, outline: string[], embedded: string[]): string[] {
+    const parts = [
+        titleLine,
+        "The markdown source, exactly as stored. The numbers before `│` are not part of the text. To change " +
+            "part of it, call edit_document with the exact text to replace, copied from here without the numbers."
+    ];
+    if (outline.length > 0) {
+        parts.push(`Headings:\n${outline.join("\n")}`);
+    }
+    if (embedded.length > 0) {
+        parts.push(
+            "Embedded containers (`!embed[id]{options}` on a line of its own draws that container in the page):\n" +
+                embedded.join("\n")
+        );
+    }
+    return parts;
+}
+
+/** What `edit_document` tells the model it does: exact text for exact text, in order, all or nothing. */
+const editDocumentDescription =
+    "Change part of a markdown document in place. Each edit replaces the exact text `find` with " +
+    "`replace`; `find` must be copied from read_document's source — markup and embed syntax " +
+    "included, line numbers left out — and must occur exactly once unless `all` is true. Edits " +
+    "apply in order, and if one does not match nothing is changed. An empty `replace` deletes; " +
+    "to insert, include a neighbouring line in both. Prefer this to edit_container's `content`, " +
+    "which rewrites the whole document and loses whatever you did not copy back.";
+
+/** The arguments of `edit_document`: which document, and one to fifty `{ find, replace, all }` edits. */
+const editDocumentArgs: Record<string, unknown> = {
+    type: "object",
+    properties: {
+        containerId: { type: "string" },
+        edits: {
+            type: "array",
+            minItems: 1,
+            maxItems: 50,
+            items: {
+                type: "object",
+                properties: {
+                    find: { type: "string", description: "Exact text in the source." },
+                    replace: { type: "string", description: "What it becomes." },
+                    all: { type: "boolean", description: "Replace every occurrence. Default false." }
+                },
+                required: ["find", "replace"]
+            }
+        }
+    },
+    required: ["containerId", "edits"]
+};
+
+/** The machine-readable half of an `edit_document` answer: how many passages changed. */
+const editDocumentResult: Record<string, unknown> = {
+    type: "object",
+    properties: { containerId: { type: "string" }, edits: { type: "integer" } }
+};
+
 /** `edit_document`: exact find/replace edits applied all or nothing, answered with the lines as they now read. */
 function editDocumentOperation(deps: OperationDeps): Operation {
     return {
         name: "edit_document",
         label: "Edit part of a document",
         risk: "write",
-        description:
-            "Change part of a markdown document in place. Each edit replaces the exact text `find` with " +
-            "`replace`; `find` must be copied from read_document's source — markup and embed syntax " +
-            "included, line numbers left out — and must occur exactly once unless `all` is true. Edits " +
-            "apply in order, and if one does not match nothing is changed. An empty `replace` deletes; " +
-            "to insert, include a neighbouring line in both. Prefer this to edit_container's `content`, " +
-            "which rewrites the whole document and loses whatever you did not copy back.",
-        args: {
-            type: "object",
-            properties: {
-                containerId: { type: "string" },
-                edits: {
-                    type: "array",
-                    minItems: 1,
-                    maxItems: 50,
-                    items: {
-                        type: "object",
-                        properties: {
-                            find: { type: "string", description: "Exact text in the source." },
-                            replace: { type: "string", description: "What it becomes." },
-                            all: { type: "boolean", description: "Replace every occurrence. Default false." }
-                        },
-                        required: ["find", "replace"]
-                    }
-                }
-            },
-            required: ["containerId", "edits"]
-        },
-        result: {
-            type: "object",
-            properties: { containerId: { type: "string" }, edits: { type: "integer" } }
-        },
+        description: editDocumentDescription,
+        args: editDocumentArgs,
+        result: editDocumentResult,
         async describe(ctx, args) {
             const containerId = String(args.containerId ?? "");
             const count = Array.isArray(args.edits) ? args.edits.length : 0;

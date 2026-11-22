@@ -233,6 +233,64 @@ const TOKEN_SOURCE =
     /(<nowiki>[\s\S]*?<\/nowiki>)|(<code>[\s\S]*?<\/code>)|(\[\[[^\]]*\]\])|(\[(?:https?:|mailto:)[^\]]*\])|((?:https?:\/\/)[^\s<>[\]"']+)|('{2,})|(<\/?(?:b|strong|i|em)\s*>)|(<br\s*\/?>)|(<\/?[a-zA-Z][^>]*>)/;
 
 /**
+ * What `parseInline` has built so far, and the emphasis in force where its scan has got to. The flags
+ * are state rather than nesting because wikitext lets bold and italic overlap.
+ */
+interface InlineState {
+    out: Inline[];
+    bold: boolean;
+    italic: boolean;
+}
+
+/** Appends text in the current emphasis, merging it into the previous run when that has the same. */
+function pushText(state: InlineState, value: string): void {
+    if (!value) {
+        return;
+    }
+    const previous = state.out[state.out.length - 1];
+    if (previous?.kind === "text" && !!previous.bold === state.bold && !!previous.italic === state.italic) {
+        previous.text += value;
+        return;
+    }
+    const run: TextRun = { kind: "text", text: value };
+    if (state.bold) {
+        run.bold = true;
+    }
+    if (state.italic) {
+        run.italic = true;
+    }
+    state.out.push(run);
+}
+
+/** Applies a run of `run` apostrophes: toggles bold, italic or both, printing the ones left over. */
+function applyQuotes(state: InlineState, run: number): void {
+    // A run of four is an apostrophe followed by bold, which is how `x` is read.
+    if (run === 4) {
+        pushText(state, "'");
+    }
+    if (run >= 5) {
+        state.bold = !state.bold;
+        state.italic = !state.italic;
+        // Anything past five is literal apostrophes.
+        pushText(state, "'".repeat(run - 5));
+    } else if (run === 3 || run === 4) {
+        state.bold = !state.bold;
+    } else {
+        state.italic = !state.italic;
+    }
+}
+
+/** Applies `<b>`, `<strong>`, `<i>`, `<em>` or their closing tag: sets, rather than toggles, the flag. */
+function applyEmphasisTag(state: InlineState, emphasisTag: string): void {
+    const closing = emphasisTag[1] === "/";
+    if (/b|strong/.test(emphasisTag.replace("/", "").slice(1, -1))) {
+        state.bold = !closing;
+    } else {
+        state.italic = !closing;
+    }
+}
+
+/**
  * Wikitext's apostrophe rules, which are the ones people get wrong.
  *
  * Five apostrophes is bold *and* italic, three is bold, two is italic, and each is a toggle rather
@@ -241,29 +299,9 @@ const TOKEN_SOURCE =
  * overlap (`'''a''b'''c''`), which is not a tree, and flags represent it exactly where nesting cannot.
  */
 function parseInline(text: string): Inline[] {
-    const out: Inline[] = [];
-    let bold = false;
-    let italic = false;
+    const state: InlineState = { out: [], bold: false, italic: false };
+    const out = state.out;
     let cursor = 0;
-
-    const pushText = (value: string): void => {
-        if (!value) {
-            return;
-        }
-        const previous = out[out.length - 1];
-        if (previous?.kind === "text" && !!previous.bold === bold && !!previous.italic === italic) {
-            previous.text += value;
-            return;
-        }
-        const run: TextRun = { kind: "text", text: value };
-        if (bold) {
-            run.bold = true;
-        }
-        if (italic) {
-            run.italic = true;
-        }
-        out.push(run);
-    };
 
     // A fresh regex per call, not a shared one: this function recurses into a link's label, and a
     // module-level `/g` regex would have the inner call move the outer call's `lastIndex` out from
@@ -271,7 +309,7 @@ function parseInline(text: string): Inline[] {
     const token = new RegExp(TOKEN_SOURCE, "g");
     let match: RegExpExecArray | null;
     while ((match = token.exec(text)) !== null) {
-        pushText(text.slice(cursor, match.index));
+        pushText(state, text.slice(cursor, match.index));
         cursor = match.index + match[0].length;
 
         const [, nowiki, code, internal, external, bare, quotes, emphasisTag, lineBreak, otherTag] = match;
@@ -288,31 +326,12 @@ function parseInline(text: string): Inline[] {
         } else if (bare !== undefined) {
             out.push({ kind: "external", href: bare, label: bare });
         } else if (quotes !== undefined) {
-            const run = quotes.length;
-            // A run of four is an apostrophe followed by bold, which is how `''''x''''` is read.
-            if (run === 4) {
-                pushText("'");
-            }
-            if (run >= 5) {
-                bold = !bold;
-                italic = !italic;
-                // Anything past five is literal apostrophes.
-                pushText("'".repeat(run - 5));
-            } else if (run === 3 || run === 4) {
-                bold = !bold;
-            } else {
-                italic = !italic;
-            }
+            applyQuotes(state, quotes.length);
         } else if (emphasisTag !== undefined) {
             // Core wikitext allows a little inline HTML, and real wikis use it — MediaWiki's own
             // default main page opens with `<strong>`. Set explicitly rather than toggled, because
             // unlike apostrophes these say which end they are.
-            const closing = emphasisTag[1] === "/";
-            if (/b|strong/.test(emphasisTag.replace("/", "").slice(1, -1))) {
-                bold = !closing;
-            } else {
-                italic = !closing;
-            }
+            applyEmphasisTag(state, emphasisTag);
         } else if (lineBreak !== undefined) {
             out.push({ kind: "break" });
         } else if (otherTag !== undefined) {
@@ -321,7 +340,7 @@ function parseInline(text: string): Inline[] {
             // renderer exists to avoid.
         }
     }
-    pushText(text.slice(cursor));
+    pushText(state, text.slice(cursor));
     return out;
 }
 
@@ -561,6 +580,47 @@ function singleLineBlock(trimmed: string): Block | undefined {
     return undefined;
 }
 
+/**
+ * The block that starts at this line, when it is anything but paragraph prose: the parsed block(s)
+ * and the index of the line after them. Undefined means the line belongs to the current paragraph.
+ * Pure, like every parser it dispatches to.
+ */
+function blockAt(lines: string[], index: number): { blocks: Block[]; next: number } | undefined {
+    const line = lines[index];
+    const trimmed = line.trim();
+
+    // `<pre>` and the leading-space form both mean "this is not markup, keep the spacing".
+    if (/^<pre>/.test(trimmed)) {
+        const pre = parsePre(lines, index, trimmed);
+        return { blocks: [pre.block], next: pre.next };
+    }
+
+    if (/^ \S/.test(line) && !line.startsWith("  ")) {
+        const pre = parseIndentedPre(lines, index);
+        return { blocks: [pre.block], next: pre.next };
+    }
+
+    const single = singleLineBlock(trimmed);
+    if (single) {
+        return { blocks: [single], next: index + 1 };
+    }
+
+    if (trimmed.startsWith("{|")) {
+        const table = parseTable(lines, index);
+        return { blocks: [table.block], next: table.next };
+    }
+
+    if (listPrefix(trimmed) !== undefined) {
+        const list = parseList(lines, index, 0);
+        return { blocks: [list.block], next: list.next };
+    }
+
+    if (/^[;:]/.test(trimmed)) {
+        return parseDefinitions(lines, index);
+    }
+    return undefined;
+}
+
 /** Wikitext in, AST out. Pure — no DOM, no Vue, no network. */
 export function parseWikitext(raw: string): WikiPageAst {
     const source = stripComments(raw.replace(/\r\n?/g, "\n"));
@@ -587,8 +647,7 @@ export function parseWikitext(raw: string): WikiPageAst {
 
     let index = 0;
     while (index < lines.length) {
-        const line = lines[index];
-        const trimmed = line.trim();
+        const trimmed = lines[index].trim();
 
         if (trimmed.length === 0) {
             flush();
@@ -596,52 +655,11 @@ export function parseWikitext(raw: string): WikiPageAst {
             continue;
         }
 
-        // `<pre>` and the leading-space form both mean "this is not markup, keep the spacing".
-        if (/^<pre>/.test(trimmed)) {
+        const block = blockAt(lines, index);
+        if (block) {
             flush();
-            const pre = parsePre(lines, index, trimmed);
-            blocks.push(pre.block);
-            index = pre.next;
-            continue;
-        }
-
-        if (/^ \S/.test(line) && !line.startsWith("  ")) {
-            flush();
-            const pre = parseIndentedPre(lines, index);
-            blocks.push(pre.block);
-            index = pre.next;
-            continue;
-        }
-
-        const single = singleLineBlock(trimmed);
-        if (single) {
-            flush();
-            blocks.push(single);
-            index += 1;
-            continue;
-        }
-
-        if (trimmed.startsWith("{|")) {
-            flush();
-            const table = parseTable(lines, index);
-            blocks.push(table.block);
-            index = table.next;
-            continue;
-        }
-
-        if (listPrefix(trimmed) !== undefined) {
-            flush();
-            const list = parseList(lines, index, 0);
-            blocks.push(list.block);
-            index = list.next;
-            continue;
-        }
-
-        if (/^[;:]/.test(trimmed)) {
-            flush();
-            const definitions = parseDefinitions(lines, index);
-            blocks.push(...definitions.blocks);
-            index = definitions.next;
+            blocks.push(...block.blocks);
+            index = block.next;
             continue;
         }
 
@@ -651,6 +669,55 @@ export function parseWikitext(raw: string): WikiPageAst {
     flush();
 
     return { blocks, categories: extracted.categories, redirectTo: undefined };
+}
+
+/**
+ * Calls `visit` on every run of inline content in the page, in document order: headings, paragraphs,
+ * quotes, list items (an item before its nested list), definition terms before their details, and
+ * table cells — preceded by the table's caption only when `captions` is true.
+ */
+function forEachInlineRun(ast: WikiPageAst, captions: boolean, visit: (nodes: Inline[]) => void): void {
+    const walkList = (list: ListBlock): void => {
+        for (const item of list.items) {
+            visit(item.content);
+            if (item.child) {
+                walkList(item.child);
+            }
+        }
+    };
+    for (const block of ast.blocks) {
+        switch (block.kind) {
+            case "heading":
+            case "paragraph":
+            case "quote":
+                visit(block.content);
+                break;
+            case "list":
+                walkList(block);
+                break;
+            case "definitions":
+                for (const item of block.items) {
+                    if (item.term) {
+                        visit(item.term);
+                    }
+                    item.details.forEach(visit);
+                }
+                break;
+            case "table":
+                if (captions && block.caption) {
+                    visit(block.caption);
+                }
+                for (const row of block.rows) {
+                    for (const cell of row) {
+                        visit(cell.content);
+                    }
+                }
+                break;
+            case "pre":
+            case "rule":
+                break;
+        }
+    }
 }
 
 /** Every file this page embeds, for the mirror to fetch and turn into file containers. */
@@ -666,44 +733,7 @@ export function embeddedFiles(ast: WikiPageAst): string[] {
             }
         }
     };
-    const walkList = (list: ListBlock): void => {
-        for (const item of list.items) {
-            walk(item.content);
-            if (item.child) {
-                walkList(item.child);
-            }
-        }
-    };
-    for (const block of ast.blocks) {
-        switch (block.kind) {
-            case "heading":
-            case "paragraph":
-            case "quote":
-                walk(block.content);
-                break;
-            case "list":
-                walkList(block);
-                break;
-            case "definitions":
-                for (const item of block.items) {
-                    if (item.term) {
-                        walk(item.term);
-                    }
-                    item.details.forEach(walk);
-                }
-                break;
-            case "table":
-                for (const row of block.rows) {
-                    for (const cell of row) {
-                        walk(cell.content);
-                    }
-                }
-                break;
-            case "pre":
-            case "rule":
-                break;
-        }
-    }
+    forEachInlineRun(ast, false, walk);
     return [...names];
 }
 
@@ -720,46 +750,6 @@ export function linkedPages(ast: WikiPageAst): string[] {
             }
         }
     };
-    const walkList = (list: ListBlock): void => {
-        for (const item of list.items) {
-            walk(item.content);
-            if (item.child) {
-                walkList(item.child);
-            }
-        }
-    };
-    for (const block of ast.blocks) {
-        switch (block.kind) {
-            case "heading":
-            case "paragraph":
-            case "quote":
-                walk(block.content);
-                break;
-            case "list":
-                walkList(block);
-                break;
-            case "definitions":
-                for (const item of block.items) {
-                    if (item.term) {
-                        walk(item.term);
-                    }
-                    item.details.forEach(walk);
-                }
-                break;
-            case "table":
-                if (block.caption) {
-                    walk(block.caption);
-                }
-                for (const row of block.rows) {
-                    for (const cell of row) {
-                        walk(cell.content);
-                    }
-                }
-                break;
-            case "pre":
-            case "rule":
-                break;
-        }
-    }
+    forEachInlineRun(ast, true, walk);
     return [...targets];
 }

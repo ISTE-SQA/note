@@ -264,7 +264,7 @@ function pushText(state: InlineState, value: string): void {
 
 /** Applies a run of `run` apostrophes: toggles bold, italic or both, printing the ones left over. */
 function applyQuotes(state: InlineState, run: number): void {
-    // A run of four is an apostrophe followed by bold, which is how `x` is read.
+    // A run of four is an apostrophe followed by bold, which is how `''''x''''` is read.
     if (run === 4) {
         pushText(state, "'");
     }

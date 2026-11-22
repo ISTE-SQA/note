@@ -434,13 +434,6 @@ export interface MirrorDeps {
     connect?: (settings: ReturnType<typeof readSettings>) => MailProvider;
 }
 
-/**
- * What is already in this account, keyed the way a mail arriving has to ask about it.
- *
- * Built once per pass from the same listings each folder needed anyway, and *mutated* as the pass goes
- * — a mail that starts a conversation in `INBOX` is the conversation the reply lands in ten lines
- * later, and re-reading the folder to discover that would be a listing per message.
- */
 /** What one whole-history import did, for the line the service logs when it ends (ADR 0027). */
 export interface ImportReport {
     stored: number;
@@ -450,6 +443,13 @@ export interface ImportReport {
     cancelled: boolean;
 }
 
+/**
+ * What is already in this account, keyed the way a mail arriving has to ask about it.
+ *
+ * Built once per pass from the same listings each folder needed anyway, and *mutated* as the pass goes
+ * — a mail that starts a conversation in `INBOX` is the conversation the reply lands in ten lines
+ * later, and re-reading the folder to discover that would be a listing per message.
+ */
 interface AccountIndex {
     /** Conversations by thread key, wherever in the account they live. */
     threads: Map<string, Container>;
@@ -1645,7 +1645,6 @@ export class MailMirror {
         }
     }
 
-    /** A connection to the account's server, or nothing for an account that is not configured yet. */
     /**
      * Whether the person a call runs for owns the account (ADR 0164).
      *
@@ -1659,6 +1658,7 @@ export class MailMirror {
         return (await this.deps.client.getContainer(accountId)).ownerId === userId;
     }
 
+    /** A connection to the account's server, or nothing for an account that is not configured yet. */
     private async providerFor(
         accountId: string
     ): Promise<{ provider: MailProvider; settings: ReturnType<typeof readSettings> } | undefined> {

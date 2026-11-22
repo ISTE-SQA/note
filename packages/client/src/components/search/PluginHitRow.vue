@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { logger } from "@/lib/logger";
-import { pluginBaseSheet } from "@/lib/plugin-shadow";
+import { adoptPluginShadow, pluginRootElement } from "@/lib/plugin-shadow";
 import { theme } from "@/lib/theme";
-import { uiSheet } from "@/lib/ui-stylesheet";
 import { hitLocation } from "@/components/search/location";
-import { containerTypeFor, stylesheetsFor } from "@/state/plugins";
+import { containerTypeFor } from "@/state/plugins";
 import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import { ConfigProvider } from "reka-ui";
 import { computed, createApp, h, onBeforeUnmount, onMounted, useTemplateRef, watch, type App } from "vue";
@@ -91,12 +90,9 @@ function mount(): void {
         return;
     }
 
-    shadow ??= element.attachShadow({ mode: "open" });
-    shadow.adoptedStyleSheets = [pluginBaseSheet, uiSheet, ...stylesheetsFor(registration.pluginId)];
+    shadow = adoptPluginShadow(element, shadow, registration.pluginId);
 
-    const point = document.createElement("div");
-    point.className = "note-plugin-root";
-    point.dataset.plugin = registration.pluginId;
+    const point = pluginRootElement(registration.pluginId);
     point.dataset.containerType = props.hit.type;
     point.classList.toggle("dark", theme.value === "dark");
     shadow.append(point);

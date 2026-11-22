@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { logger } from "@/lib/logger";
-import { pluginBaseSheet } from "@/lib/plugin-shadow";
+import { adoptPluginShadow, pluginRootElement } from "@/lib/plugin-shadow";
 import { theme } from "@/lib/theme";
-import { uiSheet } from "@/lib/ui-stylesheet";
 import { pluginViewFor } from "@/state/plugin-views";
 import { tabViewKey, viewScope } from "@/state/view-state";
-import { createPluginContext, pluginEpoch, stylesheetsFor } from "@/state/plugins";
+import { createPluginContext, pluginEpoch } from "@/state/plugins";
 import { ConfigProvider } from "reka-ui";
 import {
     computed,
@@ -77,12 +76,9 @@ function mountInstance(): void {
     }
     const pluginId = pluginIdOf(props.kind);
 
-    shadow ??= host.attachShadow({ mode: "open" });
-    shadow.adoptedStyleSheets = [pluginBaseSheet, uiSheet, ...stylesheetsFor(pluginId)];
+    shadow = adoptPluginShadow(host, shadow, pluginId);
 
-    const point = document.createElement("div");
-    point.className = "note-plugin-root";
-    point.dataset.plugin = pluginId;
+    const point = pluginRootElement(pluginId);
     point.dataset.noteView = props.kind;
     point.classList.toggle("dark", theme.value === "dark");
     shadow.append(point);

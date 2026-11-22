@@ -3,8 +3,7 @@ import { bootFinished } from "@/lib/boot-timeline";
 import { openMark } from "@/lib/open-trace";
 import { Button } from "@note/ui/button";
 import { Skeleton } from "@note/ui/skeleton";
-import { pluginBaseSheet } from "@/lib/plugin-shadow";
-import { uiSheet } from "@/lib/ui-stylesheet";
+import { adoptPluginShadow, pluginRootElement } from "@/lib/plugin-shadow";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
@@ -25,7 +24,6 @@ import {
     prioritisePluginFor,
     pluginRegistryStatus,
     refreshPluginRegistry,
-    stylesheetsFor,
     type RegisteredContainerType
 } from "@/state/plugins";
 import type { ContainerContext } from "@note/plugin-api";
@@ -238,33 +236,14 @@ const problem = computed(() => {
         : undefined;
 });
 
-function mountInstance(): void {
-    teardown();
-    failure.value = undefined;
-    noView.value = false;
-
-    const host = hostRef.value;
-    const active = registration.value;
-    if (!host || !active || !container.value) {
-        return;
-    }
-    const pluginId = active.pluginId;
-    const mine = ++generation;
-
-    // `open`, not `closed`. The boundary the platform is buying is style isolation and a hard stop on
-    // accidental DOM reach-through; it is not a security boundary against a hostile author, who runs
-    // in the same realm and could read a closed root through the element that owns it anyway. Open
-    // roots keep the shell inspectable in devtools and let the e2e suite see inside.
-    shadow ??= host.attachShadow({ mode: "open" });
-
-    // Constructed sheets, adopted — never a `<style>` tag (blocked by `style-src`, and rewritable by
-    // the plugin) and never a `<link>` (a second network round trip per instance).
-    shadow.adoptedStyleSheets = [pluginBaseSheet, uiSheet, ...stylesheetsFor(pluginId)];
-
-    const point = document.createElement("div");
-    point.className = "note-plugin-root";
-    point.dataset.plugin = pluginId;
-    point.dataset.containerType = active.type;
+/** Writes on the instance's root element what the shell reads back about it: type, container, view key, page. */
+function markInstanceRoot(
+    point: HTMLElement,
+    type: string,
+    shown: { id: string; parentId: string | null },
+    host: HTMLElement
+): void {
+    point.dataset.containerType = type;
     // Read back by `UiApi.embed` walking up through the shadow roots: it is how the shell knows which
     // containers are already open above an embed, and therefore how a document that embeds itself is
     // stopped before it mounts forever.
@@ -278,9 +257,39 @@ function mountInstance(): void {
     // filed here — so that the editors inside it are in the same scope as the prose around them, and
     // present on everything else, which is every view that is a page in its own right: a tab, and an
     // embedded document.
-    if (isAPage(active.type, container.value, host)) {
+    if (isAPage(type, shown, host)) {
         point.dataset.notePage = "";
     }
+}
+
+/** Publishes this view's instance of `active` with `ctx`; the answer unregisters it. */
+function announceInstance(active: RegisteredContainerType, ctx: ContainerContext): () => void {
+    return registerContainerInstance({
+        viewKey: props.viewKey ?? "",
+        containerId: containerId.value,
+        type: active.type,
+        ctx,
+        impl: active.impl
+    });
+}
+
+function mountInstance(): void {
+    teardown();
+    failure.value = undefined;
+    noView.value = false;
+
+    const host = hostRef.value;
+    const active = registration.value;
+    if (!host || !active || !container.value) {
+        return;
+    }
+    const pluginId = active.pluginId;
+    const mine = ++generation;
+
+    shadow = adoptPluginShadow(host, shadow, pluginId);
+
+    const point = pluginRootElement(pluginId);
+    markInstanceRoot(point, active.type, container.value, host);
     applyTheme(point);
     shadow.append(point);
     mountPoint = point;
@@ -297,13 +306,7 @@ function mountInstance(): void {
      * `mount`, because a plugin's `setup` may itself ask what is open, and an instance that is
      * half-mounted is still the instance in this view.
      */
-    unregister = registerContainerInstance({
-        viewKey: props.viewKey ?? "",
-        containerId: containerId.value,
-        type: active.type,
-        ctx,
-        impl: active.impl
-    });
+    unregister = announceInstance(active, ctx);
 
     const boundary = defineComponent({
         name: "PluginBoundary",

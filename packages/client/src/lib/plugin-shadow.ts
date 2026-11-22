@@ -1,3 +1,6 @@
+import { uiSheet } from "@/lib/ui-stylesheet";
+import { stylesheetsFor } from "@/state/plugins";
+
 /**
  * The platform's base sheet for every plugin shadow root, constructed once for the page.
  *
@@ -25,3 +28,29 @@ pluginBaseSheet.replaceSync(`
         box-sizing: border-box;
     }
 `);
+
+/**
+ * `host`'s plugin shadow root, with the base sheet, the shared `@note/ui` sheet and `pluginId`'s own
+ * adopted on it, in that order. `existing` is the root `host` already has: `attachShadow` is once per
+ * element, so a host that remounts passes back the root it was given the first time.
+ */
+export function adoptPluginShadow(host: HTMLElement, existing: ShadowRoot | undefined, pluginId: string): ShadowRoot {
+    // `open`, not `closed`. The boundary the platform is buying is style isolation and a hard stop on
+    // accidental DOM reach-through; it is not a security boundary against a hostile author, who runs
+    // in the same realm and could read a closed root through the element that owns it anyway. Open
+    // roots keep the shell inspectable in devtools and let the e2e suite see inside.
+    const shadow = existing ?? host.attachShadow({ mode: "open" });
+
+    // Constructed sheets, adopted — never a `<style>` tag (blocked by `style-src`, and rewritable by
+    // the plugin) and never a `<link>` (a second network round trip per instance).
+    shadow.adoptedStyleSheets = [pluginBaseSheet, uiSheet, ...stylesheetsFor(pluginId)];
+    return shadow;
+}
+
+/** A new `note-plugin-root` element for `pluginId`'s code to mount on, not yet in any root. */
+export function pluginRootElement(pluginId: string): HTMLDivElement {
+    const point = document.createElement("div");
+    point.className = "note-plugin-root";
+    point.dataset.plugin = pluginId;
+    return point;
+}

@@ -56,7 +56,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandl
 import { z, type ZodType } from "zod";
 import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import { IdempotencyStore } from "../plugins/idempotency.js";
-import { forbidden } from "./errors.js";
+import { absentIfNotFound, forbidden, isNotFound } from "./errors.js";
 
 /**
  * Every container operation a person makes, **once**, for both transports (ADR 0138).
@@ -176,7 +176,14 @@ async function projectOwn(
         const text = await app.aclService
             .requireService(service, id)
             .then(() => app.textProjection.projectForOwnService(id))
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                // A refusal is left out silently; a projection that failed is left out too, as the
+                // user form does, but said so.
+                if (!isNotFound(error)) {
+                    app.log.debug({ err: error, containerId: id }, "a container's text could not be projected");
+                }
+                return undefined;
+            });
         if (text) {
             found.set(id, text);
         }
@@ -267,7 +274,8 @@ export const operations: Record<SocketOp, Operation> = {
         run: async (app, actor, { query }) => {
             const ids = askedFor(query.ids);
             const items = await Promise.all(
-                ids.map(async (id) => app.containerService.get(actor, id).catch(() => undefined))
+                // Only "not there, or not yours" is left out; any other failure fails the batch.
+                ids.map(async (id) => app.containerService.get(actor, id).catch(absentIfNotFound))
             );
             return ok({ items: items.filter((item) => item !== undefined) });
         }
@@ -313,7 +321,8 @@ export const operations: Record<SocketOp, Operation> = {
             for (let index = 0; index < ids.length; index += 16) {
                 const batch = await Promise.all(
                     ids.slice(index, index + 16).map(async (id) => {
-                        const row = await app.containerService.row(id).catch(() => undefined);
+                        // A container that is gone is left out; a failing read fails the batch.
+                        const row = await app.containerService.row(id).catch(absentIfNotFound);
                         if (!row) {
                             return undefined;
                         }
@@ -439,7 +448,8 @@ export const operations: Record<SocketOp, Operation> = {
                     parents.slice(index, index + 16).map(async (id) => {
                         const page = await app.containerService
                             .children(actor, id, { limit: query.limit, includeDeleted: false })
-                            .catch(() => undefined);
+                            // Only "not there, or not yours" is left out; any other failure fails the batch.
+                            .catch(absentIfNotFound);
                         return page ? { id, ...page } : undefined;
                     })
                 );
@@ -532,7 +542,8 @@ export const operations: Record<SocketOp, Operation> = {
             for (let index = 0; index < ids.length; index += 16) {
                 const found = await Promise.all(
                     ids.slice(index, index + 16).map(async (id) => {
-                        const blobsOf = await app.blobService.listForContainer(actor, id).catch(() => undefined);
+                        // Only "not there, or not this service's" is left out; any other failure fails the batch.
+                        const blobsOf = await app.blobService.listForContainer(actor, id).catch(absentIfNotFound);
                         return blobsOf ? { id, blobs: blobsOf } : undefined;
                     })
                 );
@@ -600,7 +611,15 @@ export const operations: Record<SocketOp, Operation> = {
                 if (items.length > 0 && spent >= CRDT_BATCH_BYTES) {
                     return ok({ items, remaining: asked.slice(at) });
                 }
-                const snapshot = await readSnapshot(id).catch(() => undefined);
+                const snapshot = await readSnapshot(id).catch((error: unknown) => {
+                    // Skipped rather than fatal, so one document that cannot be exported does not stop
+                    // every copy at it; but the copy is now short of it, which someone should hear about.
+                    app.log.warn(
+                        { err: error, containerId: id },
+                        "could not export a container's snapshot for a batch"
+                    );
+                    return undefined;
+                });
                 if (!snapshot) {
                     continue;
                 }

@@ -8,6 +8,7 @@ import { evaluate, ExpressionError, truthy, type PlannedNode } from "@note/conta
 import { labelColors, type LabelColor } from "@note/protocol";
 import { uuidv7 } from "uuidv7";
 import type { OperationDeps } from "../../agent/operations/index.js";
+import { absentIfNotFound } from "../../http/errors.js";
 import type { workflowRuns } from "../../db/schema.js";
 import type { NotificationService } from "../../shell/notifications.js";
 import type { NodeOutcome, StepContext } from "./outcome.js";
@@ -64,7 +65,8 @@ export async function runContainer(operations: OperationDeps, node: PlannedNode,
     if (!containerId) {
         return { state: "error", summary: "no container", outputs: {}, error: "This node names no container." };
     }
-    const container = await operations.containers.get(userId, containerId).catch(() => undefined);
+    // Only absence is "gone"; any other failure reaches `runNode`'s catch and fails the step with its message.
+    const container = await operations.containers.get(userId, containerId).catch(absentIfNotFound);
     if (!container) {
         return {
             state: "error",

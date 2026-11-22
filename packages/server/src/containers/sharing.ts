@@ -11,7 +11,7 @@ import {
 import { and, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 import { containers, users } from "../db/schema.js";
-import { badRequest, forbidden, notFound } from "../http/errors.js";
+import { absentIfNotFound, badRequest, forbidden, notFound } from "../http/errors.js";
 import type { AclService } from "./acl.js";
 import type { ContainerService } from "./service.js";
 
@@ -62,9 +62,10 @@ export class SharingService {
         // One at a time rather than in a batch: each is a permission walk plus a child count, there
         // are as many as this person has been shared, and `get` is the one door that resolves a
         // container the way every other reader sees it. A grant whose container has gone in the
-        // meantime is dropped rather than fatal — the sidebar is not the place to report a race.
+        // meantime is dropped rather than fatal — the sidebar is not the place to report a race. Any
+        // other failure fails the overview rather than showing a Shared section silently short.
         const containersShared = await Promise.all(
-            withMe.map((entry) => this.containerService.get(userId, entry.containerId).catch(() => undefined))
+            withMe.map((entry) => this.containerService.get(userId, entry.containerId).catch(absentIfNotFound))
         );
         const resolved = containersShared.filter((container) => container !== undefined);
 

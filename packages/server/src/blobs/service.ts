@@ -632,7 +632,10 @@ export class BlobService {
                     .update(blobs)
                     .set({ compactedAt: new Date() })
                     .where(eq(blobs.id, row.id))
-                    .catch(() => undefined);
+                    .catch((stampError: unknown) => {
+                        // The sweep goes on; unstamped, this blob is simply tried again next time.
+                        this.log.warn({ err: stampError, blobId: row.id }, "could not mark a blob as tried");
+                    });
             }
         }
         if (compressed > 0) {
@@ -712,7 +715,10 @@ export class BlobService {
                 .where(eq(blobs.id, row.id))
                 .limit(1);
             if (now?.storageKey !== key && now?.supersededKey !== key) {
-                await this.storage.delete(key).catch(() => undefined);
+                await this.storage.delete(key).catch((error: unknown) => {
+                    // Nothing names this object and nothing will collect it, so it stays in the bucket.
+                    this.log.warn({ err: error, blobId: row.id, key }, "could not delete a compaction's debris");
+                });
             }
             return undefined;
         }

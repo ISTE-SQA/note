@@ -1,5 +1,6 @@
 import type { Container } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
+import { isNotFound } from "../../http/errors.js";
 import { describeFields, describesCreation, filterAgentFields, type AgentFields } from "./fields.js";
 import { asNumber, asRecord, containerIdArgs, containerToEdit, named, requireId, subtreeSize } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
@@ -36,7 +37,12 @@ const isOwn = (ctx: OperationContext, containerId: string): boolean => ctx.own.h
  * exactly the manifest saying "only my code creates these", which is the same sentence.
  */
 async function intoAMirror(deps: OperationDeps, parentId: string): Promise<boolean> {
-    const row = await deps.containers.row(parentId).catch(() => undefined);
+    // Fails closed: a parent that does not exist is no mirror (the create then fails on it), but a
+    // lookup that failed for any other reason escalates to `confirm` rather than waving the call through.
+    const row = await deps.containers.row(parentId).catch((error: unknown) => (isNotFound(error) ? undefined : null));
+    if (row === null) {
+        return true;
+    }
     if (!row) {
         return false;
     }
@@ -674,6 +680,7 @@ function noEditableFields(type: string, descriptor: ContainerTypeDescriptor | un
 
 /** Titles for the approval sentence. A container the reader cannot see is named by nothing. */
 async function title(deps: OperationDeps, containerId: string): Promise<string> {
+    // cosmetic: an unnamed container in the approval sentence; `run` meets and reports the real failure
     const row = await deps.containers.row(containerId).catch(() => undefined);
     return row?.title ?? "";
 }

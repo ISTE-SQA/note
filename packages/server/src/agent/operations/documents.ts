@@ -240,6 +240,7 @@ function editDocumentOperation(deps: OperationDeps): Operation {
         async describe(ctx, args) {
             const containerId = String(args.containerId ?? "");
             const count = Array.isArray(args.edits) ? args.edits.length : 0;
+            // cosmetic: an unnamed document in the approval sentence; `run` meets and reports the real failure
             const container = await deps.containers.get(ctx.userId, containerId).catch(() => undefined);
             return `Change ${count === 1 ? "a passage" : `${count} passages`} in ${named(container?.title ?? "")}`;
         },

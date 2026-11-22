@@ -777,6 +777,7 @@ export class CrdtService {
                 }
             }
         });
+        // The chain only orders settles: listener failures are logged above, and `run` carries the rest.
         entry.settling = run.catch(() => undefined);
         return run;
     }

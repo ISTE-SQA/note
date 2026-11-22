@@ -4,7 +4,7 @@ import { uuidv7 } from "uuidv7";
 import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
 import { aclGrants, containers } from "../db/schema.js";
-import { forbidden, notFound } from "../http/errors.js";
+import { absentIfNotFound, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 
@@ -429,7 +429,8 @@ export class AclService {
         }
         const levels = new Map<string, PermissionLevel>();
         for (const containerId of containerIds) {
-            const level = await this.requireService(actor.service, containerId).catch(() => undefined);
+            // A refusal is absence; a failing lookup rejects, as the user branch's walk does.
+            const level = await this.requireService(actor.service, containerId).catch(absentIfNotFound);
             if (level) {
                 levels.set(containerId, level);
             }

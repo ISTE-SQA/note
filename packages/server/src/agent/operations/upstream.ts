@@ -222,6 +222,7 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
 /** The mirror's own title, for an approval that names what it is about to reach out to. */
 async function titleOf(deps: OperationDeps, containerId: unknown): Promise<string> {
     const id = typeof containerId === "string" ? containerId : "";
+    // cosmetic: a generic name in the approval sentence; `run` meets and reports the real failure
     const row = await deps.containers.row(id).catch(() => undefined);
     return row?.title ?? "that container";
 }

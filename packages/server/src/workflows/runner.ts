@@ -558,7 +558,13 @@ export class WorkflowRunner {
         const [run] = await this.deps.db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
         if (run) {
             for (const listener of this.finished) {
-                await listener({ runId, workflowId: run.workflowId, userId: run.userId, state }).catch(() => undefined);
+                await listener({ runId, workflowId: run.workflowId, userId: run.userId, state }).catch(
+                    (error: unknown) => {
+                        // The run is finished whatever a listener does; a chained graph that did not start
+                        // is worth a line.
+                        this.deps.log.warn({ err: error, runId }, "a run-finished listener failed");
+                    }
+                );
             }
         }
     }

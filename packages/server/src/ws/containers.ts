@@ -449,7 +449,7 @@ export class ContainerPush {
              * one takes the process down rather than the copy.
              */
             pending = last ? undefined : this.feed.firstCopy(userId, page.nextCursor ?? undefined, rowsPerRead);
-            pending?.catch(() => undefined);
+            pending?.catch(() => undefined); // only marks it handled: the next round's `await pending` sees the error
 
             for (const [index, batch] of chunk(page.rows, rowsPerFrame).entries()) {
                 const lastOfPage = index === Math.ceil(page.rows.length / rowsPerFrame) - 1;

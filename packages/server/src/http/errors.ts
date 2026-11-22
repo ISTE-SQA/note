@@ -39,6 +39,23 @@ export const forbidden = (message = "Not permitted"): AppError => new AppError("
 /** 404: no such thing — also what a caller is told about something it may not learn exists. */
 export const notFound = (message = "Not found"): AppError => new AppError("not_found", message);
 
+/**
+ * Whether `error` is the 404 above — "no such thing, or none this caller may learn of". For a catch that
+ * absorbs absence and must let every other failure (a database that is down, a bug) through.
+ */
+export const isNotFound = (error: unknown): boolean => error instanceof AppError && error.code === "not_found";
+
+/**
+ * A `.catch` for a lookup whose absence is an answer: `undefined` for {@link isNotFound}, and every other
+ * failure rethrown to whatever handles the caller's rejection.
+ */
+export function absentIfNotFound(error: unknown): undefined {
+    if (isNotFound(error)) {
+        return undefined;
+    }
+    throw error;
+}
+
 /** 409: the request contradicts the current state. */
 export const conflict = (message: string): AppError => new AppError("conflict", message);
 

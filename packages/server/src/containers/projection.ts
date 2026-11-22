@@ -501,7 +501,11 @@ export class DocumentProjection {
 
     /** Whether collecting one of these could be taken back. See {@link collectParts}. */
     private async collectable(type: string): Promise<boolean> {
-        const descriptor = await this.types.describeType(type).catch(() => undefined);
+        const descriptor = await this.types.describeType(type).catch((error: unknown) => {
+            // Not collectable is the safe answer; a type nobody describes (its plugin gone) is routine.
+            this.log.debug({ err: error, type }, "could not describe a part's type; leaving it uncollected");
+            return undefined;
+        });
         return (
             descriptor !== undefined &&
             !descriptor.derived &&

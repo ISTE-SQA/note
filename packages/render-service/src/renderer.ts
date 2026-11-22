@@ -193,6 +193,7 @@ export class Renderer {
         const browser = this.browser;
         this.browser = undefined;
         this.launching = undefined;
+        // best-effort: at shutdown a Chromium that already crashed or disconnected has nothing left to close
         await browser?.close().catch(() => undefined);
     }
 

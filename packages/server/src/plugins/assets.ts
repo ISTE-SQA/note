@@ -1,6 +1,6 @@
 import { isContentHashed, type PluginManifest } from "@note/protocol";
 import type { FastifyInstance } from "fastify";
-import { AppError, notFound } from "../http/errors.js";
+import { absentIfNotFound, AppError, notFound } from "../http/errors.js";
 import { manifestOf } from "./manifest.js";
 
 /**
@@ -65,7 +65,8 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
             config: { rateLimit: { max: app.config.PLUGIN_ASSET_RATE_LIMIT, timeWindow: "1 minute" } }
         },
         async (request, reply) => {
-            const row = await app.pluginRegistry.row(request.params.id).catch(() => undefined);
+            // Only an unknown plugin is a 404; a failing lookup is a 500, which no browser caches as "gone".
+            const row = await app.pluginRegistry.row(request.params.id).catch(absentIfNotFound);
             if (!row || !row.enabled) {
                 // A disabled plugin serves nothing. Same 404 as an unknown one: whether a plugin is
                 // installed is administrative information.

@@ -332,6 +332,7 @@ async function capabilityNames(deps: OperationDeps): Promise<string[]> {
 
 /** The type of the container with this id; nothing if there is no such container or no such type. */
 async function descriptorOf(deps: OperationDeps, containerId: string): Promise<ContainerTypeDescriptor | undefined> {
+    // Fails closed whatever the cause: no descriptor is classified `confirm` and refused by `run`.
     const row = await deps.containers.row(containerId).catch(() => undefined);
     return row ? (await deps.types.ready()).get(row.type) : undefined;
 }
@@ -362,6 +363,7 @@ async function findAction(deps: OperationDeps, args: Record<string, unknown>) {
 
 /** Titles for the approval sentence. A container that does not exist is named by nothing. */
 async function titleOf(deps: OperationDeps, containerId: string): Promise<string> {
+    // cosmetic: an unnamed container in the approval sentence; `run` meets and reports the real failure
     const row = await deps.containers.row(containerId).catch(() => undefined);
     return row?.title ?? "";
 }

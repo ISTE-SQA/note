@@ -90,65 +90,83 @@ export function rangesOf(blocks: readonly number[]): Array<[number, number]> {
     return ranges;
 }
 
+/** What one warm-up has done so far, shared by its workers. */
+interface WarmState {
+    readonly root: string;
+    readonly started: number;
+    stopped: boolean;
+    done: boolean;
+    files: number;
+    bytes: number;
+    budget: number;
+    /** The files not yet taken by a worker. */
+    readonly queue: Array<[string, number[]]>;
+}
+
+/** Reads one file's listed blocks into a scratch buffer and drops them; a file that cannot be read is skipped. */
+async function warmFile(state: WarmState, path: string, blocks: number[]): Promise<void> {
+    let handle;
+    try {
+        handle = await open(join(state.root, path), "r");
+    } catch {
+        return;
+    }
+    try {
+        state.files += 1;
+        const scratch = Buffer.allocUnsafe(chunkBytes);
+        for (const [offset, length] of rangesOf(blocks)) {
+            for (let at = 0; at < length && !state.stopped && state.budget > 0; at += chunkBytes) {
+                const size = Math.min(chunkBytes, length - at, state.budget);
+                const { bytesRead } = await handle.read(scratch, 0, size, offset + at);
+                state.bytes += bytesRead;
+                state.budget -= size;
+                if (bytesRead < size) {
+                    break;
+                }
+            }
+        }
+    } catch {
+        // A file Postgres removed or truncated since the list was written.
+    } finally {
+        await handle.close().catch(() => undefined);
+    }
+}
+
+/** Takes files off the queue one at a time until it is empty, the warm-up is stopped or the budget is spent. */
+async function warmWorker(state: WarmState): Promise<void> {
+    while (!state.stopped && state.budget > 0) {
+        const next = state.queue.shift();
+        if (!next) {
+            return;
+        }
+        await warmFile(state, next[0], next[1]);
+    }
+}
+
 /**
  * Reads the listed files ahead of need, so the open under way finds them in the page cache while
  * PGlite compiles. The list is the one the previous open recorded; {@link writeWarmList} writes the
  * next one.
  */
 export function warm(root: string, list: WarmList | undefined): Warming {
-    const started = Date.now();
-    let stopped = false;
-    let done = false;
-    let files = 0;
-    let bytes = 0;
-    let budget = maxBytes;
-    const queue = Object.entries(list ?? {});
-
-    const one = async (path: string, blocks: number[]): Promise<void> => {
-        let handle;
-        try {
-            handle = await open(join(root, path), "r");
-        } catch {
-            return;
-        }
-        try {
-            files += 1;
-            const scratch = Buffer.allocUnsafe(chunkBytes);
-            for (const [offset, length] of rangesOf(blocks)) {
-                for (let at = 0; at < length && !stopped && budget > 0; at += chunkBytes) {
-                    const size = Math.min(chunkBytes, length - at, budget);
-                    const { bytesRead } = await handle.read(scratch, 0, size, offset + at);
-                    bytes += bytesRead;
-                    budget -= size;
-                    if (bytesRead < size) {
-                        break;
-                    }
-                }
-            }
-        } catch {
-            // A file Postgres removed or truncated since the list was written.
-        } finally {
-            await handle.close().catch(() => undefined);
-        }
+    const state: WarmState = {
+        root,
+        started: Date.now(),
+        stopped: false,
+        done: false,
+        files: 0,
+        bytes: 0,
+        budget: maxBytes,
+        queue: Object.entries(list ?? {})
     };
-
-    const worker = async (): Promise<void> => {
-        while (!stopped && budget > 0) {
-            const next = queue.shift();
-            if (!next) {
-                return;
-            }
-            await one(next[0], next[1]);
-        }
-    };
-    void Promise.all(Array.from({ length: concurrency }, worker)).then(() => {
-        done = true;
+    void Promise.all(Array.from({ length: concurrency }, () => warmWorker(state))).then(() => {
+        state.done = true;
     });
 
     return {
         stop: () => {
-            stopped = true;
+            state.stopped = true;
         },
-        summary: () => ({ files, bytes, ms: Date.now() - started, done })
+        summary: () => ({ files: state.files, bytes: state.bytes, ms: Date.now() - state.started, done: state.done })
     };
 }

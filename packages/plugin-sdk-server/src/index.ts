@@ -72,3 +72,4 @@ export {
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";
 export { ownedOrUnder } from "./reach.js";
 export { changedContainer } from "./changed.js";
+export { readUpTo } from "./stream.js";

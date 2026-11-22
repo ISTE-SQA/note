@@ -1,4 +1,4 @@
-import { assertAllowedHost, assertSameOrigin, escapeSnippet } from "@note/plugin-sdk-server";
+import { assertAllowedHost, assertSameOrigin, escapeSnippet, readUpTo } from "@note/plugin-sdk-server";
 import {
     MAX_SCAN,
     type WikiCategoryMember,
@@ -238,25 +238,9 @@ async function readBounded(response: Response, limit: number, name: string): Pro
         }
         return bytes;
     }
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-            break;
-        }
-        total += value.byteLength;
-        if (total > limit) {
-            await reader.cancel().catch(() => undefined);
-            throw new Error(`${name} is larger than the ${limit} bytes this mirrors`);
-        }
-        chunks.push(value);
-    }
-    const bytes = new Uint8Array(total);
-    let at = 0;
-    for (const chunk of chunks) {
-        bytes.set(chunk, at);
-        at += chunk.byteLength;
+    const bytes = await readUpTo(reader, limit);
+    if (!bytes) {
+        throw new Error(`${name} is larger than the ${limit} bytes this mirrors`);
     }
     return bytes;
 }

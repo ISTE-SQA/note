@@ -1,4 +1,4 @@
-import { assertPublicUrl, isPrivateAddress } from "@note/plugin-sdk-server";
+import { assertPublicUrl, isPrivateAddress, readUpTo } from "@note/plugin-sdk-server";
 
 /**
  * Turning "something a person pasted" into a BibTeX entry (`Note.md` §7.10).
@@ -617,30 +617,13 @@ export async function downloadPdf(url: string, deps: LookupDeps, maxBytes: numbe
         throw new Error(`That PDF is ${Math.round(declared / 1_000_000)} MB, which is more than this will fetch`);
     }
 
-    const chunks: Uint8Array[] = [];
-    let total = 0;
     const reader = response.body?.getReader();
     if (!reader) {
         throw new Error("That address answered with nothing");
     }
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-            break;
-        }
-        total += value.byteLength;
-        if (total > maxBytes) {
-            await reader.cancel().catch(() => undefined);
-            throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1_000_000)} MB, so it was left alone`);
-        }
-        chunks.push(value);
-    }
-
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
+    const bytes = await readUpTo(reader, maxBytes);
+    if (!bytes) {
+        throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1_000_000)} MB, so it was left alone`);
     }
     if (!startsWithPdf(bytes)) {
         throw new Error(`${new URL(url).host} answered with something that is not a PDF`);

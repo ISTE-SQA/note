@@ -14,7 +14,7 @@ import type {
     NewDiscussion
 } from "./source.js";
 import { missingCredential, previewFor } from "./source.js";
-import { assertAllowedHost, safePublicFetch } from "@note/plugin-sdk-server";
+import { assertAllowedHost, readUpTo, safePublicFetch } from "@note/plugin-sdk-server";
 import { createHash, randomUUID } from "node:crypto";
 import { blocksFit, readAnswer, readBlocks, type UiAnswer, type UiBlock } from "../src/lib/uikit.js";
 import { readableDescription, type ChatCommand } from "../src/lib/commands.js";
@@ -296,28 +296,7 @@ async function readCapped(response: Response, max: number): Promise<Uint8Array |
     if (!response.body) {
         return new Uint8Array(await response.arrayBuffer());
     }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-            break;
-        }
-        total += value.byteLength;
-        if (total > max) {
-            await reader.cancel().catch(() => undefined);
-            return "too-big";
-        }
-        chunks.push(value);
-    }
-    const content = new Uint8Array(total);
-    let at = 0;
-    for (const chunk of chunks) {
-        content.set(chunk, at);
-        at += chunk.byteLength;
-    }
-    return content;
+    return (await readUpTo(response.body.getReader(), max)) ?? "too-big";
 }
 
 interface RawUser {

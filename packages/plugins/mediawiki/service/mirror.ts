@@ -281,27 +281,20 @@ export class WikiMirror {
      * other and was, before this, enough to start the next pass.
      */
     async syncIfSettingsChanged(site: Container): Promise<void> {
-        if (this.mirroredWith.get(site.id) === (await this.settingsMark(site))) {
+        let secrets: Record<string, string>;
+        try {
+            secrets = await this.deps.client.getSecrets(site.id);
+        } catch (error) {
+            // Whether the credential changed cannot be told, and a pass would fail on this same
+            // read; the next scheduled pass asks again. Read as "no credential", it used to start
+            // a pass for every event while the platform was not answering.
+            this.deps.logger.debug(`could not read ${site.title}'s credential; leaving it to the next pass`, error);
+            return;
+        }
+        if (this.mirroredWith.get(site.id) === settingsMark(site, secrets)) {
             return;
         }
         await this.syncSite(site.id);
-    }
-
-    /**
-     * The fingerprint plus the credential, which is a separate question to the platform.
-     *
-     * Asked here and not in {@link fingerprint} because a secret is not in the container: a password
-     * changed on its own leaves `config` byte-for-byte identical, and without this the person who has
-     * just fixed their password watches nothing happen for five minutes and concludes it did not
-     * work. The values themselves never go further than this line — what is kept is their length and
-     * whether they are set, which is enough to notice a change and not enough to be one.
-     */
-    private async settingsMark(site: Container): Promise<string> {
-        const secrets = await this.deps.client.getSecrets(site.id).catch(() => ({}) as Record<string, string>);
-        const shape = Object.entries(secrets)
-            .map(([name, value]) => `${name}:${value.length}:${hash(value)}`)
-            .sort();
-        return `${fingerprint(configOf(site))}|${shape.join(",")}`;
     }
 
     async syncAll(): Promise<void> {
@@ -325,11 +318,16 @@ export class WikiMirror {
     }
 
     /** Everything this service needs to talk to one site: its settings, and a source built from them. */
-    private async open(siteId: string): Promise<{ site: Container; settings: WikiSiteSettings; source: WikiSource }> {
+    private async open(siteId: string): Promise<{
+        site: Container;
+        secrets: Record<string, string>;
+        settings: WikiSiteSettings;
+        source: WikiSource;
+    }> {
         const site = await this.deps.client.getContainer(siteId);
         const secrets = await this.deps.client.getSecrets(siteId);
         const settings = readSettings(configOf(site), secrets);
-        return { site, settings, source: this.deps.connect?.(settings) ?? new MediaWikiSource(settings) };
+        return { site, secrets, settings, source: this.deps.connect?.(settings) ?? new MediaWikiSource(settings) };
     }
 
     /**
@@ -341,13 +339,14 @@ export class WikiMirror {
      * download of the whole thing.
      */
     private async readSite(siteId: string): Promise<void> {
-        const { site, settings, source } = await this.open(siteId);
+        const { site, secrets, settings, source } = await this.open(siteId);
         if (!settings.url) {
             this.unconfigured.warn(siteId, `${site.title} is not configured yet; skipping`);
             return;
         }
         this.unconfigured.clear(siteId);
-        this.mirroredWith.set(siteId, await this.settingsMark(site));
+        // The mark is of the credential this pass reads with: one changed while it runs is a change.
+        this.mirroredWith.set(siteId, settingsMark(site, secrets));
 
         try {
             const stubs = await source.listPages(settings.namespace, settings.pages);
@@ -403,7 +402,7 @@ export class WikiMirror {
             await this.deps.client.updateContainer(siteId, { config });
             // The write above is itself an update event, and the next pass must not read our own
             // bookkeeping as a reason to run again.
-            this.mirroredWith.set(siteId, await this.settingsMark({ ...site, config }));
+            this.mirroredWith.set(siteId, settingsMark({ ...site, config }, secrets));
         } finally {
             await source.close();
         }
@@ -889,4 +888,20 @@ export class WikiMirror {
             "replace"
         );
     }
+}
+
+/**
+ * The fingerprint plus the credential, which is a separate question to the platform.
+ *
+ * The credential is part of it because a secret is not in the container: a password changed on its
+ * own leaves `config` byte-for-byte identical, and without this the person who has just fixed their
+ * password watches nothing happen for five minutes and concludes it did not work. The values
+ * themselves never go further than this line — what is kept is their length and whether they are
+ * set, which is enough to notice a change and not enough to be one.
+ */
+function settingsMark(site: Container, secrets: Record<string, string>): string {
+    const shape = Object.entries(secrets)
+        .map(([name, value]) => `${name}:${value.length}:${hash(value)}`)
+        .sort();
+    return `${fingerprint(configOf(site))}|${shape.join(",")}`;
 }

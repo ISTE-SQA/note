@@ -720,6 +720,24 @@ describe("the wiki mirror", () => {
         expect(wiki.listCalls).toBe(2);
     });
 
+    it("does not mirror again because the credential could not be read", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        platform.secrets.password = "set";
+        await mirror.syncSite(site.id);
+
+        // The platform not answering is not a credential taken away: read as "none", it used to
+        // start a pass for every event while it lasted.
+        platform.client.getSecrets = async () => {
+            throw new Error("The platform answered 503");
+        };
+        await mirror.syncIfSettingsChanged(platform.containers.get(site.id)!);
+
+        expect(wiki.listCalls).toBe(1);
+    });
+
     it("mirrors again when the site is pointed at another wiki", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);

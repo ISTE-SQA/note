@@ -9,6 +9,7 @@ import { openTimestampPicker } from "./timestamp-picker.js";
 import { copyText } from "@note/ui/lib/clipboard";
 import { chromeBox } from "./embed-extent.js";
 import { createEmbedMenu, lineOf } from "./embed-menu.js";
+import { attachReferenceMenu } from "./reference-menu.js";
 import { drawnSizes, knownShapes, remeasureHeights, sizeKey, watchCard } from "./embed-size.js";
 
 /**
@@ -588,6 +589,10 @@ export class EmbedWidget extends WidgetType {
         // border. A margin on the card would be space CodeMirror's height map cannot see, and every
         // click below the embed would land a line low.
         const root = this.block ? wrapBlock(view, host) : host;
+        if (!this.block && this.ref.mode === "link") {
+            // A badge has no ⋯ button; its commands — make it an embed again — are on its right-click.
+            attachReferenceMenu(view, host);
+        }
 
         if (this.block) {
             // Started before the mount rather than after it, because two of the three things it

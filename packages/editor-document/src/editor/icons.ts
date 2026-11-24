@@ -68,6 +68,8 @@ export const iconPaths = {
     /** Lucide `forward`: an arrow bending away — this message, sent on to another conversation. */
     forward: ["m15 17 5-5-5-5", "M4 18v-2a4 4 0 0 1 4-4h12"],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
+    /** Lucide `panel-top`: a card with a title bar — what a reference becomes when it is made an embed. */
+    "panel-top": ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M3 9h18"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"],
     /**
      * Lucide `file-output`: a sheet with an arrow leaving it. What an embed becomes when the message

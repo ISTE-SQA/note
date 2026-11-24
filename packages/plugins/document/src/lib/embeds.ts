@@ -38,10 +38,15 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
  * *this* document and dropped back into it is a move within one page, which `blockDrag` handles as a
  * text edit, and embedding a document's own section into itself is the one thing this must not turn
  * it into.
+ *
+ * A plain drop leaves a **reference** and shift embeds (`dropModeOf`, reported 2026-11-24): a page is
+ * mostly prose, and a badge in the sentence is the smaller, more common thing to want there. A block
+ * carried in from another editor is still embedded — it is being moved, not named.
  */
 export function containerDrop(ctx: ContainerContext): Extension {
     return dropContainers(ctx, {
-        reject: (drag) => drag.origin === "block" && drag.block?.documentId === ctx.containerId
+        reject: (drag) => drag.origin === "block" && drag.block?.documentId === ctx.containerId,
+        prefer: "link"
     });
 }
 

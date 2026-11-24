@@ -33,8 +33,9 @@ underline when edited.
 1. **A document makes references by the same gestures every editor has.** The `references` option on
    `@note/editor-document`'s container gestures is gone rather than defaulted: one set of gestures,
    every editor gets all of it.
-   - Shift held over a drop writes `{mode=link}`, and the `dragover` says so before release: the drop
-     effect becomes `link` and the block rule gives way to the caret.
+   - A plain drop into a page writes `{mode=link}` and shift writes an embed (swapped on 2026-11-24,
+     [0012](0012-one-drag-many-drop-targets-and-the-target-decides.md)); the `dragover` says which before release: the drop effect is `link` and the caret
+     shows for a reference, `copy` and the block rule for an embed.
    - `/reference` is in the slash menu.
    - A container dropped into its own page **degrades to a reference** with the "Added as a reference
      instead" toast, rather than being refused. That degrade is what guards against a page mounting
@@ -82,3 +83,4 @@ underline when edited.
   shell.
 - 2026-09-16 — A link to a container is drawn as a badge in the editor too, and a bare URL is no longer
   hidden (was ADR 0177).
+- 2026-11-24 — A plain drop into a page leaves the reference and shift embeds.

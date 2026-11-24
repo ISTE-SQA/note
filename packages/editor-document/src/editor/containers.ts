@@ -9,6 +9,7 @@ import { draggingABlock } from "./block-drag.js";
 import { announceBlockTaken, blockMoveSource, draggedContainer } from "./block-move.js";
 import { blockRuleOnCards } from "./block-rule.js";
 import { dropPointAt } from "./drop-caret.js";
+import { dropEffectFor, dropModeOf } from "./drop-mode.js";
 import { cardAtCaret, placeEmbed, resolveMode } from "./embed-placement.js";
 import { pendingPastes, takeFiles } from "./file-upload.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
@@ -224,8 +225,8 @@ async function insertRef(
  * and the imprecise `posAtCoords` it uses answers "the end of the document" for a point below the last
  * line — which is what the space under a cell's text means.
  */
-export function offerBlockDrop(view: EditorView, event: DragEvent): void {
-    showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
+export function offerBlockDrop(view: EditorView, event: DragEvent, prefer?: EmbedMode): void {
+    showBlockDropLine(view, dropModeOf(event, prefer) === "link" ? null : insertionLineAt(view, event));
 }
 
 /** The line the offer promised, taken away as it is read: the drop lands where the rule was drawn. */
@@ -248,6 +249,12 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
      * thing that must not become.
      */
     reject?(drag: ContainerDrag): boolean;
+    /**
+     * What a plain drop leaves — `embed` unless said otherwise, and shift asks for the other one
+     * (`dropModeOf`). A page and a table cell pass `link`; a composer keeps the embed, because what it
+     * embeds is what goes out with the message.
+     */
+    prefer?: EmbedMode;
 }
 
 /**
@@ -322,7 +329,7 @@ function writable(ctx: ContainerContext, view?: EditorView): boolean {
  * rule away — which is what makes shift visibly change the answer while the pointer is still
  * moving, exactly as it already changes the badge.
  */
-function offerDrop(ctx: ContainerContext, event: DragEvent, view?: EditorView): boolean {
+function offerDrop(ctx: ContainerContext, prefer: EmbedMode | undefined, event: DragEvent, view?: EditorView): boolean {
     if (carriesFiles(event)) {
         if (!writable(ctx, view)) {
             return false;
@@ -338,11 +345,12 @@ function offerDrop(ctx: ContainerContext, event: DragEvent, view?: EditorView): 
         return false;
     }
     event.preventDefault();
-    // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
-    // different badge for each effect, and both are in the sidebar's `effectAllowed`.
-    event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    // `link` for a reference, so the cursor itself changes the moment shift goes down: the browser
+    // draws a different badge for each effect, and both are in the sidebar's `effectAllowed`.
+    const mode = dropModeOf(event, prefer);
+    event.dataTransfer.dropEffect = dropEffectFor(mode);
     if (view) {
-        showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
+        showBlockDropLine(view, mode === "link" ? null : insertionLineAt(view, event));
     }
     return true;
 }
@@ -380,11 +388,11 @@ function acceptDrop(
     // `dropPointAt` rather than the precise `posAtCoords`, which answers `null` for a point on a
     // line with no text under it and sent a shift-held reference to wherever the *cursor* was.
     const at = dropPointAt(view, event);
-    const requested: EmbedMode = event.shiftKey ? "link" : "embed";
+    const requested = dropModeOf(event, options.prefer);
     // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
     // said it would, and not one line off because the pointer moved between the last `dragover`
     // and the release.
-    const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
+    const insertLine = requested === "link" ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
     showBlockDropLine(view, null);
 
     // **Inserted first, and only then announced.** The source is told to let go of the block by
@@ -410,13 +418,14 @@ function acceptDrop(
  * having it land where the caret happened to be is the kind of small wrongness that makes an editor
  * feel untrustworthy.
  *
- * **Hold shift to drop a reference instead of an embed.** The two are the same gesture aimed at the
+ * **Hold shift for the other of embed and reference.** The two are the same gesture aimed at the
  * same place and differ only in how much of the container comes with it — the whole thing rendered
  * where it stands, or a badge naming it — so making the second one a second gesture (drop, undo, open
- * the slash menu, find the container again) would be asking for the same drag twice. Shift is the
- * modifier the rest of the product uses for "the smaller version of what you just asked for", and the
- * `dragover` below says which one is on offer before the mouse comes up, because a modifier whose
- * effect you can only discover by letting go is a modifier nobody presses.
+ * the slash menu, find the container again) would be asking for the same drag twice. Which one a
+ * plain drop gives is the host's {@link ContainerDropOptions.prefer} (`dropModeOf`): a page
+ * references, a composer embeds. The `dragover` below says which one is on offer before the mouse
+ * comes up, because a modifier whose effect you can only discover by letting go is a modifier nobody
+ * presses.
  *
  * **A file dragged in from outside the product**, which is the same gesture as pasting one.
  *
@@ -441,7 +450,7 @@ function acceptDrop(
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
     watchLocalDrags();
-    const offered = (event: DragEvent, view?: EditorView): boolean => offerDrop(ctx, event, view);
+    const offered = (event: DragEvent, view?: EditorView): boolean => offerDrop(ctx, options.prefer, event, view);
     const accept = (event: DragEvent, view: EditorView): boolean => acceptDrop(ctx, into, options, event, view);
 
     return [
@@ -621,15 +630,18 @@ function marginDrop(
  * and used to do nothing at all, because the only target that accepted one was that box — and only
  * once somebody had clicked into it, since before that there is no editor to drop onto.
  *
- * Shift means the same thing here as everywhere: the smaller version, a reference rather than an
- * embed.
+ * Shift means the same thing here as in the editor: the other of embed and reference, around what
+ * `prefer` says a plain drop leaves (`dropModeOf`).
  */
-export function containerFromDrag(event: DragEvent): { containerId: string; mode: EmbedMode } | undefined {
+export function containerFromDrag(
+    event: DragEvent,
+    prefer?: EmbedMode
+): { containerId: string; mode: EmbedMode } | undefined {
     const drag = draggedContainer(event);
     if (!drag?.containerId) {
         return undefined;
     }
-    return { containerId: drag.containerId, mode: event.shiftKey ? "link" : "embed" };
+    return { containerId: drag.containerId, mode: dropModeOf(event, prefer) };
 }
 
 /** Whether a drag carries a container, for a `dragover` that has to decide whether to accept it. */

@@ -259,53 +259,73 @@ async function centreOf(target: ReturnType<Page["locator"]>): Promise<{ x: numbe
 }
 
 /**
- * Drags a sidebar row into the open document, optionally with shift held.
+ * Drags a sidebar row into the open document, as an embed unless a reference is asked for.
+ *
+ * A plain drop into a page leaves a **reference**, and shift embeds (`dropModeOf`); this says which
+ * one the test wants rather than which key it presses, so the assertions read as what they check.
  *
  * The **middle** of the view, deliberately: a container dropped near a pane's edge splits the layout
  * and opens it there instead (§6.3), so an aim that drifts to the border tests the shell rather than
  * the editor. Playwright's `dragTo` is not usable here — the modifier has to be down *during* the
  * drag, and it presses and releases in one call.
  */
-async function dragRowIntoDocument(page: Page, title: string, options?: { shift?: boolean }): Promise<void> {
+async function dragRowIntoDocument(page: Page, title: string, mode: DropMode = "embed"): Promise<void> {
     const source = (await (await shownRow(page, title)).boundingBox())!;
     const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
     const x = view.x + view.width / 2;
     const y = view.y + view.height / 2;
     await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
     await page.mouse.down();
-    if (options?.shift) {
+    if (mode === "embed") {
         await page.keyboard.down("Shift");
     }
     // Two moves: the first starts the drag, the second is the one the editor sees as `dragover`.
     await page.mouse.move(x, y, { steps: 8 });
     await page.mouse.move(x, y, { steps: 2 });
     await page.mouse.up();
-    if (options?.shift) {
+    if (mode === "embed") {
         await page.keyboard.up("Shift");
     }
 }
 
+/** What a drop of a sidebar row is meant to leave in a page. */
+type DropMode = "embed" | "reference";
+
 /**
  * The same drag, aimed at an exact point rather than at the middle of the view.
  *
- * For the table below, where *which part of a cell* is the whole question.
+ * For the table below, where *which part of a cell* is the whole question. An embed, which in a page
+ * is the shift-held drop.
  */
 async function dragRowToPoint(page: Page, title: string, x: number, y: number): Promise<void> {
     const source = (await (await shownRow(page, title)).boundingBox())!;
-    await dragPointToPoint(page, { x: source.x + source.width / 2, y: source.y + source.height / 2 }, { x, y });
+    const from = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+    await dragPointToPoint(page, from, { x, y }, { shift: true });
 }
 
-/** A drag between two points. Two moves: the first starts it, the second is the `dragover` the target sees. */
+/**
+ * A drag between two points. Two moves: the first starts it, the second is the `dragover` the target sees.
+ *
+ * No shift unless asked: a **block** picked up by its grip is moved as what it is, and shift would
+ * turn it into a reference.
+ */
 async function dragPointToPoint(
     page: Page,
     from: { x: number; y: number },
-    to: { x: number; y: number }
+    to: { x: number; y: number },
+    options?: { shift?: boolean }
 ): Promise<void> {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
+    if (options?.shift) {
+        await page.keyboard.down("Shift");
+    }
     await page.mouse.move(to.x, to.y, { steps: 10 });
     await page.mouse.move(to.x, to.y, { steps: 3 });
     await page.mouse.up();
+    if (options?.shift) {
+        await page.keyboard.up("Shift");
+    }
 }
 
 test.describe("the document editor", () => {
@@ -396,8 +416,9 @@ test.describe("the document editor", () => {
     /**
      * The same drag, twice, with one key between them (§7.1).
      *
-     * Dropping a container into a document embeds it — the whole thing, rendered where it lands. Held
-     * with shift it leaves a reference instead: a badge in the sentence it was dropped into. They are
+     * Dropping a container into a document leaves a reference: a badge in the sentence it was dropped
+     * into. Held with shift it embeds — the whole thing, rendered where it lands (the default until
+     * 2026-11-24, when the two swapped). They are
      * the same gesture aimed at the same place and differ only in how much comes with it, so making
      * the second one a separate errand — drop, undo, open the slash menu, find the container again —
      * would be asking for the same drag twice.
@@ -405,7 +426,7 @@ test.describe("the document editor", () => {
      * Gone for a day with ADR 0159 and back with ADR 0176, which is why this test is worth having:
      * the modifier is the whole of the feature, and nothing else on screen says whether it is read.
      */
-    test("embeds a container dropped into the text, and references one dropped with shift", async ({ page }) => {
+    test("references a container dropped into the text, and embeds one dropped with shift", async ({ page }) => {
         const stamp = Date.now();
         const target = `Drop target ${stamp}`;
         await seedDirectory(target);
@@ -419,8 +440,8 @@ test.describe("the document editor", () => {
         await expect(embed).toHaveCount(1, { timeout: 15_000 });
         await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
 
-        // Shift held: a badge, and *not* a second embedded copy of the directory.
-        await dragRowIntoDocument(page, target, { shift: true });
+        // A plain drop: a badge, and *not* a second embedded copy of the directory.
+        await dragRowIntoDocument(page, target, "reference");
         const badge = shown(page).getByTestId("note-reference").first();
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(target);
@@ -573,10 +594,10 @@ test.describe("the document editor", () => {
         await row(page, "Overview").getByRole("button").first().click();
         await expect(row(page, heading)).toBeVisible({ timeout: 20_000 });
 
-        // A second page, and a reference in it to that section — shift is what makes a drop a badge
-        // rather than an embed.
+        // A second page, and a reference in it to that section — a plain drop is a badge, and shift
+        // would embed it.
         await createDocument(page, notes);
-        await dragRowIntoDocument(page, heading, { shift: true });
+        await dragRowIntoDocument(page, heading, "reference");
         const badge = shown(page).getByTestId("note-reference").first();
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(heading);
@@ -1537,12 +1558,15 @@ test.describe("the document editor", () => {
         const source = (await row(page, dropped).boundingBox())!;
         await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
         await page.mouse.down();
+        // Shift: an embed, which is what draws a rule between blocks — a plain drop is a reference.
+        await page.keyboard.down("Shift");
         // Two moves, as everywhere: the first starts the drag and dispatches nothing.
         await page.mouse.move(target.x, target.y, { steps: 10 });
         await page.mouse.move(target.x, target.y, { steps: 3 });
         // The promise, drawn on the card the block would land above.
         await expect(shown(page).locator(".cm-note-embed-block.cm-note-block-drop-before")).toHaveCount(1);
         await page.mouse.up();
+        await page.keyboard.up("Shift");
 
         await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(3, { timeout: 15_000 });
         // Between the two, and not opened in a tab of its own.

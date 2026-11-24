@@ -1,7 +1,7 @@
 import { blockDrag, type DraggableBlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
 import type { ContainerContext } from "@note/plugin-api";
-import { CONTAINER_DRAG_TYPE, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
+import { BLOCK_DRAG_TYPE, CONTAINER_DRAG_TYPE, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 
@@ -88,6 +88,9 @@ function beginBlockDrag(source: BlockSourceState, event: DragEvent, block: Dragg
         // `effectAllowed` is refused silently, with no event and no error.
         event.dataTransfer.effectAllowed = "all";
         event.dataTransfer.setData(CONTAINER_DRAG_TYPE, encodeContainerDrag(drag));
+        // Readable while the drag is in the air, unlike the payload: a target that references by
+        // default needs to know before the drop that this one is moving a block, and embeds it.
+        event.dataTransfer.setData(BLOCK_DRAG_TYPE, "block");
     }
 }
 

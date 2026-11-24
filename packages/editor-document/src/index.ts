@@ -52,6 +52,7 @@ export {
     type ContainerCommandOptions,
     type ContainerDropOptions
 } from "./editor/containers.js";
+export { dropEffectFor, dropModeOf } from "./editor/drop-mode.js";
 export { firstTable, tableImport, type FoundTable } from "./editor/table-import.js";
 export {
     containerUrl,

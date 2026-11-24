@@ -460,9 +460,10 @@ test.describe("the shell", () => {
     });
 
     /**
-     * One drop, one outcome (§6.3). A document takes a container dropped into its body as an *embed*,
-     * so the pane keeps only its border strip for splitting — and a drop that splits must not also
-     * leave an embed behind, which is what the count at the end is watching.
+     * One drop, one outcome (§6.3). A document takes a container dropped into its body — as a
+     * *reference*, unless shift asks for an embed — so the pane keeps only its border strip for
+     * splitting, and a drop that splits must not also leave a badge behind, which is what the count at
+     * the end is watching.
      */
     test("opens a container dragged out of the sidebar, and splits on an edge", async ({ page }) => {
         await resetLayout(admin);
@@ -481,7 +482,7 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await expect(tab(page, second)).toBeVisible();
 
-        // Dropped in the middle of the document: an embed in the text, and no third tab.
+        // Dropped in the middle of the document: a reference in the text, and no third tab.
         await tab(page, first).click();
         const pane = page.getByTestId("layout-pane").first();
         const editor = page.locator("[data-testid=layout-instance][data-visible] .cm-content");
@@ -489,23 +490,23 @@ test.describe("the shell", () => {
         // Well inside the body: the border strip that splits is narrow over a document, and the
         // first line of an empty one is inside it.
         await row(page, second).dragTo(editor, { targetPosition: { x: 300, y: 300 } });
-        await expect(page.locator(".cm-note-embed-block")).toHaveCount(1);
+        await expect(page.getByTestId("note-reference")).toHaveCount(1, { timeout: 15_000 });
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
 
         // Dropped near an edge: a new pane, which is the only way to make one with a pointer — and
-        // still one embed in the document, because the drop went to the pane rather than through it.
-        // Counted per pane: the split opens the same document again, so the second view draws the
-        // same one embed.
+        // still one reference in the document, because the drop went to the pane rather than through
+        // it. Counted per pane: the split opens the same document again, so the second view draws the
+        // same one badge.
         const box = (await pane.boundingBox())!;
         await row(page, first).dragTo(pane, { targetPosition: { x: box.width - 6, y: box.height / 2 } });
         await expect(page.getByTestId("layout-pane")).toHaveCount(2);
-        await expect(pane.locator(".cm-note-embed-block")).toHaveCount(1);
+        await expect(pane.getByTestId("note-reference")).toHaveCount(1);
     });
 
     /**
      * A tab is a drag source like a row is (ADR 0012): the same payload, so the same targets. It can
      * still be carried between panes, and it can now also be filed on the tree as a **link** and
-     * dropped into a document as an **embed**.
+     * dropped into a document as a **reference** (an embed with shift).
      */
     /**
      * The desktop app's window buttons (ADR 0002).
@@ -558,7 +559,7 @@ test.describe("the shell", () => {
         await expect(strips.first()).toHaveCSS("padding-right", "0px");
     });
 
-    test("drags a tab onto the tree as a link, and into a document as an embed", async ({ page }) => {
+    test("drags a tab onto the tree as a link, and into a document as a reference", async ({ page }) => {
         await resetLayout(admin);
         const page1 = `Tabbed A ${Date.now()}`;
         const page2 = `Tabbed B ${Date.now()}`;
@@ -603,12 +604,12 @@ test.describe("the shell", () => {
             .toBe(true);
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
 
-        // Into the open document: an embed, not a third tab and not a move of the tab.
+        // Into the open document: a reference, not a third tab and not a move of the tab.
         await tab(page, page1).click();
         const editor = page.locator("[data-testid=layout-instance][data-visible] .cm-content");
         await expect(editor).toBeVisible();
         await tab(page, page2).dragTo(editor, { targetPosition: { x: 300, y: 300 } });
-        await expect(page.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+        await expect(page.getByTestId("note-reference")).toHaveCount(1, { timeout: 15_000 });
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
     });
 

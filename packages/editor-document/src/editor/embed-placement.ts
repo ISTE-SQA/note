@@ -170,7 +170,12 @@ export async function placeEmbed(
     const onACard = decodeEmbed(aimed.text) !== null;
     const at = onACard ? aimed.to : aimedAt;
     const line = view.state.doc.lineAt(at);
-    const prefix = onACard || (mode === "embed" && line.text.slice(0, at - line.from).trim() !== "") ? "\n" : "";
+    const before = line.text.slice(0, at - line.from);
+    // A reference is a word: dropped at the end of one, it gets the space a typed word would have,
+    // or it reads as part of it ("paragraph.[badge]"). Common since a plain drop into a page leaves
+    // a reference (2026-11-24), and the end of a line is where a pointer past the text lands.
+    const wordGap = mode === "link" && before !== "" && !/\s$/.test(before) ? " " : "";
+    const prefix = onACard || (mode === "embed" && before.trim() !== "") ? "\n" : wordGap;
     const suffix = mode === "embed" ? "\n" : " ";
     const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
     view.dispatch({

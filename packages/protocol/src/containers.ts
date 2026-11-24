@@ -69,6 +69,17 @@ export type RenderMode = (typeof renderModes)[number];
 export const CONTAINER_DRAG_TYPE = "application/x-note-container";
 
 /**
+ * A second flavour, carried beside {@link CONTAINER_DRAG_TYPE} by a drag that picked up a **block** of a
+ * document — a card, a table, a heading with its section — and by nothing else.
+ *
+ * Its whole job is to be legible during `dragover`, when only the flavours are: a target that drops a
+ * reference by default (a page, a table cell) still has to embed a block that is being *moved*, or
+ * carrying a card into the cell below it would turn it into a badge. The value is meaningless; the
+ * payload is the container flavour's.
+ */
+export const BLOCK_DRAG_TYPE = "application/x-note-block";
+
+/**
  * Where a drag was picked up from.
  *
  * Carried so that a source can recognise its own drag coming back — a block dropped in the document

@@ -33,6 +33,8 @@ import {
     containerFromDrag,
     announceBlockTaken,
     draggedContainer,
+    dropEffectFor,
+    dropModeOf,
     endBlockDrop,
     endTextDrag,
     isContainerDrag,
@@ -140,7 +142,10 @@ const embed = (containerId: string, element: HTMLElement, options?: { mode?: Ren
     props.ctx.ui.embed(containerId, element, options);
 const here = { containerId: props.ctx.containerId };
 const cellCommands = [tableCommand(props.ctx, here), ...containerCommands(props.ctx, here)];
-const cellExtensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...here, sections: false })];
+const cellExtensions = [
+    containerDrop(props.ctx, { ...here, prefer: "link" }),
+    blockSource(props.ctx, { ...here, sections: false })
+];
 
 /** A size asked for at creation, clamped to something a person would want to look at. */
 function requestedSize(config: Record<string, unknown> | null): { rows: number; columns: number } | undefined {
@@ -308,12 +313,12 @@ function onCellDragOver(rowIndex: number, columnIndex: number, event: DragEvent)
         event.preventDefault();
         if (event.dataTransfer) {
             // The same two effects the editor offers, so the pointer says the same thing over the
-            // whole cell: shift is a reference, otherwise an embed.
-            event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+            // whole cell: a reference, or an embed with shift — a cell is a page (`dropModeOf`).
+            event.dataTransfer.dropEffect = dropEffectFor(dropModeOf(event, "link"));
         }
         // And the same *rule*, drawn by the cell's own editor, so the dead space answers where the
         // text does instead of going quiet two pixels below the last line (ADR 0012).
-        offerBlockDrop(view, event);
+        offerBlockDrop(view, event, "link");
         return;
     }
     // Text is the editor's business — which of move and copy this is, where it would land, and the
@@ -349,7 +354,7 @@ async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEven
         return;
     }
     if (offered === "container") {
-        const dropped = containerFromDrag(event);
+        const dropped = containerFromDrag(event, "link");
         if (!dropped) {
             return;
         }

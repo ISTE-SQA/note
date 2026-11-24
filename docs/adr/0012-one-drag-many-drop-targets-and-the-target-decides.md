@@ -52,7 +52,7 @@ can refuse a source. A target that acted on it would reintroduce the coupling th
 | a row of the file tree               | a `tree` drag is **filed** — moved, or linked where a move is refused; a tab or block leaves a **link** |
 | a tab strip                          | opens it as a tab at the insertion point; a `tab` drag reorders                                         |
 | the border strip of a pane           | splits and opens it there                                                                               |
-| the middle of a document             | an **embed** between blocks, or a **reference** with shift held                                         |
+| the middle of a document             | a **reference** in the text, or an **embed** between blocks with shift held; a moved block embeds       |
 | the middle of a pane showing a place | **filed** there, by the row's rule                                                                      |
 | the middle of anything else          | opens it as a tab in that pane                                                                          |
 | a message being written              | a **reference**, always                                                                                 |
@@ -62,9 +62,13 @@ can refuse a source. A target that acted on it would reintroduce the coupling th
   and linked across owners ([0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)). A tab or a block files a **name**, never the container.
   "A place" is any **structural** container — a directory, a wiki category, a calendar's month — not a
   type named here. A drop nothing will hold still opens a tab: the gesture lands somewhere.
-- **Shift means "the smaller version of this."** Wherever a drop would embed, shift leaves a reference
-  (`!embed[…]{mode=link}`, a badge — [0176](0176-a-reference-to-a-container-is-a-badge-however-written.md)). The pointer says which is on offer before the
-  mouse comes up: `copy` for an embed or a link-filing, `link` for a reference, `move` for a move.
+- **Shift means "the other one."** A host says what a plain drop leaves (`dropModeOf`,
+  `editor-document/src/editor/drop-mode.ts`): a page and a table cell leave a reference
+  (`!embed[…]{mode=link}`, a badge — [0176](0176-a-reference-to-a-container-is-a-badge-however-written.md)) and a composer an embed; shift asks for the other. A
+  **block** carried in from another editor (a card, a section) embeds either way unless shift asks for a
+  reference, because it is being moved, not named; it is recognised during `dragover` by a second
+  flavour, `BLOCK_DRAG_TYPE`. The pointer says which is on offer before the mouse comes up: `copy` for
+  an embed or a link-filing, `link` for a reference, `move` for a move.
   An embed that would put a page inside itself is quietly downgraded to a reference, with a toast.
 - **A message is a record of what was said.** The agent's composer, a mail draft and a RocketChat
   message take a container only as a reference (`plugins/chat/src/lib/chat-drop.ts`); shift changes
@@ -169,5 +173,7 @@ can refuse a source. A target that acted on it would reintroduce the coupling th
 - 2026-08-27 — a block moves within one page; cells take block drops over their whole box (was ADR 0082).
 - 2026-08-28 (undated in the records) — "one page" became "one outermost shadow root", after a card
   dragged between two cells of one table stayed in both.
+- 2026-11-24 — A plain drop into a page or a table cell leaves a reference and shift embeds (it was the
+  other way round); composers keep embedding, and a moved block keeps embedding.
 - 2026-08-29 — drops use `dropPointAt` and Note's own drop caret (was ADR 0098).
 - 2026-09-06 — the middle of a pane showing a place files what is dropped (was ADR 0127).

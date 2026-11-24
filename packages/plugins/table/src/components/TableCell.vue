@@ -4,7 +4,8 @@ export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
 </script>
 
 <script setup lang="ts">
-import { cellTextContainer, type CellAlign } from "../lib/model";
+import { cellTextContainer, pasteCells, type CellAlign } from "../lib/model";
+import { pastedGrid } from "../lib/pasted-grid";
 import { NoteEditor, SETUP_ORIGIN, type EmbedRenderer } from "@note/editor-document";
 import type { SlashCommand } from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
@@ -112,6 +113,22 @@ function onKeydown(event: KeyboardEvent, view: EditorView): boolean {
     return event.defaultPrevented;
 }
 
+/**
+ * A markdown table pasted into a cell fills the grid from this cell rightwards and down, growing the
+ * table only as far as it runs past the edge — what a spreadsheet does with a pasted range.
+ *
+ * Kept as text it was a block of pipes in one cell that nothing would ever convert: the page's
+ * importer runs over the page, not inside a cell. Anything that is not a whole table is the editor's.
+ */
+function onPaste(event: ClipboardEvent): boolean {
+    const cells = props.editable ? pastedGrid(event.clipboardData?.getData("text/plain") ?? "") : null;
+    if (!cells || !pasteCells(props.doc, { rowId: props.rowId, columnId: props.columnId }, cells)) {
+        return false;
+    }
+    event.preventDefault();
+    return true;
+}
+
 const extensions = computed<Extension[]>(() => [
     /**
      * **Highest precedence**, or Tab never arrives.
@@ -121,7 +138,7 @@ const extensions = computed<Extension[]>(() => [
      * grid never heard about it. At the top of the stack this sees every key first, and returns false
      * for everything it does not act on, which is nearly all of them.
      */
-    Prec.highest(EditorView.domEventHandlers({ keydown: onKeydown })),
+    Prec.highest(EditorView.domEventHandlers({ keydown: onKeydown, paste: onPaste })),
     // The cell is as tall as its content and no taller. In `style.css` rather than in a theme here:
     // a CodeMirror theme is one class deep and loses the tie against `.cm-note-host .cm-content`,
     // which is the rule that has to be beaten.

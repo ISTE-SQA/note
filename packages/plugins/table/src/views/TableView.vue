@@ -19,6 +19,7 @@ import {
     setAlign,
     setColumnWidths,
     setHeaderRow,
+    settleBirths,
     type CellAlign,
     type Grid
 } from "../lib/model";
@@ -46,7 +47,17 @@ import {
 } from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
 import type { RenderMode } from "@note/protocol";
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    ref,
+    shallowRef,
+    watch,
+    watchEffect,
+    type Directive,
+    type Ref
+} from "vue";
 
 /**
  * The table container (`Note.md` §7.1), edited as a grid.
@@ -164,6 +175,17 @@ void props.ctx.document(props.ctx.containerId).then(async (value) => {
     watchEffect(() => {
         grid.value = bound.grid.value;
     });
+    // The scaffold above can race a table that was made filled — see `settleBirths`. Whoever may edit
+    // repairs the merge when it arrives, as setup rather than as a step anybody would undo.
+    watch(
+        bound.grid,
+        () => {
+            if (editable.value) {
+                settleBirths(value.doc, SETUP_ORIGIN);
+            }
+        },
+        { immediate: true }
+    );
 });
 
 onBeforeUnmount(() => release?.());
@@ -413,28 +435,17 @@ type OpenMenu = NonNullable<typeof menu.value>;
 /**
  * Runs a menu action against the menu that was open, then closes it.
  *
- * The action is handed the menu rather than reading it: closing first is what keeps a `confirm`
- * dialog from being raised behind the popup, and an action that reached for `menu.value` afterwards
- * would find the null this just wrote.
+ * The action is handed the menu rather than reading it, because an action that reached for
+ * `menu.value` afterwards would find the null this just wrote.
+ *
+ * Neither delete asks first: the column stopped asking on 2026-09-25 and the row on 2026-11-24, when
+ * a dialog for one axis and none for the other was reported as the inconsistency it was.
  */
 function run(action: (open: OpenMenu) => unknown): void {
     const open = menu.value;
     menu.value = null;
     if (open) {
-        void Promise.resolve(action(open));
-    }
-}
-
-/**
- * Only a row asks first. "Delete column" goes straight to `removeColumn` from its menu, without a
- * dialog (2026-09-25).
- *
- * The last row is not worth a dialog — an empty table is not a destructive outcome — but any other
- * delete takes content with it.
- */
-async function confirmRemoveRow(id: string, index: number): Promise<void> {
-    if (rows.value.length <= 1 || (await props.ctx.ui.confirm(`Delete row ${index + 1}?`))) {
-        removeRow(doc(), id);
+        action(open);
     }
 }
 
@@ -1116,7 +1127,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                 size="sm"
                                 class="justify-start text-destructive"
                                 type="button"
-                                @click="run((open) => confirmRemoveRow(open.id, open.index))"
+                                @click="run((open) => removeRow(doc(), open.id))"
                             >
                                 Delete row
                             </Button>

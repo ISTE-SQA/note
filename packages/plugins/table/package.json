@@ -16,6 +16,7 @@
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.43.15",
         "@note/editor-document": "^1.0.0",
+        "@note/editor-model": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/protocol": "^1.0.0",
         "@note/ui": "^1.0.0",

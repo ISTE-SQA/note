@@ -1000,8 +1000,10 @@ test.describe("the document editor", () => {
         const below = (await shown(page).locator(".note-table").last().boundingBox())!;
         expect(box.y + box.height, "the item reaches over the next table").toBeGreaterThan(below.y);
 
+        // The click landed on the item, not on what is under it: the row goes, and nothing asks first.
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-        await expect(page.getByText("Delete row 3?")).toBeVisible();
+        await expect(upper.locator("tbody tr")).toHaveCount(2);
+        await expect(page.getByText("Delete row 3?")).toHaveCount(0);
     });
 
     test("deletes a column without asking", async ({ page }) => {

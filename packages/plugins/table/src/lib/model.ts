@@ -18,8 +18,8 @@ import type { LoroDoc } from "loro-crdt";
  * ## The shape
  *
  * ```
- * columns : MovableList<Map{ id, align }>
- * rows    : MovableList<Map{ id }>
+ * columns : MovableList<Map{ id, align, width?, birth? }>
+ * rows    : MovableList<Map{ id, birth? }>
  * cells   : Map<"<rowId>/<columnId>", MovableList<Block>>
  * meta    : Map{ headerRow }
  *
@@ -62,10 +62,14 @@ interface ColumnMeta {
      * changed width as it was typed into, which is exactly the thing being escaped from.
      */
     width?: number;
+    /** Which whole-grid write made this column, when one did — see {@link settleBirths}. */
+    birth?: string;
 }
 
 interface RowMeta {
     id: string;
+    /** Which whole-grid write made this row, when one did — see {@link settleBirths}. */
+    birth?: string;
 }
 
 export interface CellBlock {
@@ -86,6 +90,14 @@ const COLUMNS = "columns";
 const ROWS = "rows";
 const CELLS = "cells";
 const META = "meta";
+
+/**
+ * The two kinds of whole-grid write a row or column can be born of. A fill is somebody's content and a
+ * scaffold is the blank grid a view draws into an empty table, so a fill wins over a scaffold — and the
+ * prefixes are chosen so that, as strings, it also sorts first.
+ */
+const FILL = "fill:";
+const SCAFFOLD = "scaffold:";
 
 /** The key a cell's text is stored under in the cell map: its row and its column. */
 export function cellKey(rowId: string, columnId: string): string {
@@ -146,17 +158,23 @@ export function isEmpty(doc: LoroDoc): boolean {
 
 // --- structure ---------------------------------------------------------------------------------
 
-function insertColumn(doc: LoroDoc, index: number): string {
+function insertColumn(doc: LoroDoc, index: number, birth?: string): string {
     const id = newId();
     const column = columnList(doc).insertContainer(index, new LoroMap());
     column.set("id", id);
+    if (birth !== undefined) {
+        column.set("birth", birth);
+    }
     return id;
 }
 
-function insertRow(doc: LoroDoc, index: number): string {
+function insertRow(doc: LoroDoc, index: number, birth?: string): string {
     const id = newId();
     const row = rowList(doc).insertContainer(index, new LoroMap());
     row.set("id", id);
+    if (birth !== undefined) {
+        row.set("birth", birth);
+    }
     return id;
 }
 
@@ -169,11 +187,12 @@ export function initialise(
     if (!isEmpty(doc)) {
         return;
     }
+    const birth = `${SCAFFOLD}${newId()}`;
     for (let index = 0; index < size.columns; index++) {
-        insertColumn(doc, index);
+        insertColumn(doc, index, birth);
     }
     for (let index = 0; index < size.rows; index++) {
-        insertRow(doc, index);
+        insertRow(doc, index, birth);
     }
     doc.getMap(META).set("headerRow", true);
     doc.commit(origin === undefined ? undefined : { origin });
@@ -296,14 +315,24 @@ function share(value: number): number {
  * divides by the total anyway; this keeps the stored numbers honest.
  */
 export function setColumnWidths(doc: LoroDoc, widths: Record<string, number>): void {
+    if (writeColumnWidths(doc, widths)) {
+        doc.commit();
+    }
+}
+
+/**
+ * {@link setColumnWidths} without the commit, for a caller whose own commit it is part of. False when
+ * there was nothing to divide.
+ */
+function writeColumnWidths(doc: LoroDoc, widths: Record<string, number>): boolean {
     const columns = columnMapsOf(doc);
     const raw = columns.map(({ meta }) => Math.max(MIN_COLUMN_SHARE, widths[meta.id] ?? meta.width ?? 0));
     const total = raw.reduce((sum, value) => sum + value, 0);
     if (total <= 0) {
-        return;
+        return false;
     }
     columns.forEach(({ map }, index) => map.set("width", share((raw[index]! / total) * 100)));
-    doc.commit();
+    return true;
 }
 
 /** Back to columns that size themselves to what is in them. */
@@ -328,7 +357,7 @@ function rebalance(doc: LoroDoc): void {
         return;
     }
     const even = 100 / columns.length;
-    setColumnWidths(doc, Object.fromEntries(columns.map(({ meta }) => [meta.id, meta.width ?? even])));
+    writeColumnWidths(doc, Object.fromEntries(columns.map(({ meta }) => [meta.id, meta.width ?? even])));
 }
 
 // --- cell content ------------------------------------------------------------------------------
@@ -396,25 +425,25 @@ export function cellTextContainer(doc: LoroDoc, rowId: string, columnId: string,
     return text;
 }
 
-/**
- * Writes a cell's text as the smallest edit that gets there.
- *
- * Replacing the whole `LoroText` on every keystroke would be correct for one person and wrong for
- * two: a wholesale delete-and-insert conflicts with every concurrent edit to the same cell, so the
- * other person's typing disappears. Trimming the common prefix and suffix turns "the field now says
- * this" back into the insertion or deletion it actually was, which is what the CRDT can merge.
- */
-export function setCellText(doc: LoroDoc, rowId: string, columnId: string, blockId: string | null, next: string): void {
+/** The cell's text: the block with this id, or its first text block, made when it has none. */
+function cellTextFor(doc: LoroDoc, rowId: string, columnId: string, blockId: string | null): LoroText {
     const blocks = blocksOf(doc, rowId, columnId);
-    let text = textBlockAt(blocks, blockId);
-    if (!text) {
-        const block = appendBlock(blocks);
-        text = block.setContainer("text", new LoroText());
-    }
+    return textBlockAt(blocks, blockId) ?? appendBlock(blocks).setContainer("text", new LoroText());
+}
 
+/**
+ * Rewrites a text as the smallest edit that gets it to `next`, without committing. False when it
+ * already said that.
+ *
+ * Replacing the whole `LoroText` would be correct for one person and wrong for two: a wholesale
+ * delete-and-insert conflicts with every concurrent edit to the same cell, so the other person's
+ * typing disappears. Trimming the common prefix and suffix turns "the field now says this" back into
+ * the insertion or deletion it actually was, which is what the CRDT can merge.
+ */
+function rewriteText(text: LoroText, next: string): boolean {
     const current = text.toString();
     if (current === next) {
-        return;
+        return false;
     }
 
     let prefix = 0;
@@ -435,16 +464,16 @@ export function setCellText(doc: LoroDoc, rowId: string, columnId: string, block
     if (inserted) {
         text.insert(prefix, inserted);
     }
-    doc.commit();
+    return true;
 }
 
-/**
- * Fills a blank table from a rectangle of plain strings — the import path.
- *
- * This is how a markdown table stops being one: the pipes are parsed once, on arrival, and from then
- * on the grid is the document. Cell strings arrive already unescaped, so a `\|` that a person typed
- * to mean a pipe becomes a pipe and never needs escaping again.
- */
+/** Writes a cell's text as the smallest edit that gets there (see {@link rewriteText}), and commits. */
+export function setCellText(doc: LoroDoc, rowId: string, columnId: string, blockId: string | null, next: string): void {
+    if (rewriteText(cellTextFor(doc, rowId, columnId, blockId), next)) {
+        doc.commit();
+    }
+}
+
 /**
  * Empties a grid — every row, every column, every cell — leaving a document {@link fillFromCells} can
  * fill as though it were new.
@@ -478,12 +507,17 @@ export function clearGrid(doc: LoroDoc): void {
 /**
  * Writes a grid of plain strings into the document as new columns and rows, one block of text per
  * non-empty cell — what an import and the service's `fill` start from.
+ *
+ * This is how a markdown table stops being one: the pipes are parsed once, on arrival, and from then
+ * on the grid is the document. Cell strings arrive already unescaped, so a `\|` that a person typed
+ * to mean a pipe becomes a pipe and never needs escaping again.
  */
 export function fillFromCells(doc: LoroDoc, cells: string[][], options: { headerRow?: boolean } = {}): void {
+    const birth = `${FILL}${newId()}`;
     const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0);
-    const columnIds = Array.from({ length: width }, (_, index) => insertColumn(doc, index));
+    const columnIds = Array.from({ length: width }, (_, index) => insertColumn(doc, index, birth));
     cells.forEach((row, rowIndex) => {
-        const rowId = insertRow(doc, rowIndex);
+        const rowId = insertRow(doc, rowIndex, birth);
         row.forEach((value, columnIndex) => {
             const columnId = columnIds[columnIndex];
             if (columnId && value !== "") {
@@ -494,6 +528,123 @@ export function fillFromCells(doc: LoroDoc, cells: string[][], options: { header
     });
     doc.getMap(META).set("headerRow", options.headerRow !== false);
     doc.commit();
+}
+
+// --- concurrent births -------------------------------------------------------------------------
+
+/**
+ * The birth that is the table, when the rows and columns carry more than one — or nothing.
+ *
+ * A fill before a scaffold, and between two of a kind the smallest, so that every peer looking at the
+ * same merged document picks the same one without asking anybody.
+ */
+function winningBirth(grid: Grid): string | undefined {
+    const births = new Set<string>();
+    for (const item of [...grid.columns, ...grid.rows]) {
+        if (item.birth !== undefined) {
+            births.add(item.birth);
+        }
+    }
+    return births.size > 1 ? [...births].sort()[0] : undefined;
+}
+
+/** Deletes the items with these ids from a row or column list, and the cells under these keys. */
+function deleteItems(doc: LoroDoc, list: LoroMovableList, ids: Set<string>, keys: string[]): void {
+    const items = list.toJSON() as { id: string }[];
+    for (let index = items.length - 1; index >= 0; index--) {
+        if (ids.has(items[index]!.id)) {
+            list.delete(index, 1);
+        }
+    }
+    for (const key of keys) {
+        cellMap(doc).delete(key);
+    }
+}
+
+/**
+ * Takes back the blank rows and columns of a grid that was born twice, and commits. True when it did.
+ *
+ * An empty table is given its rows by whichever view opens it first ({@link initialise}), and a pasted
+ * one arrives already filled ({@link fillFromCells}). Each is a list insert, and list inserts made
+ * concurrently do not conflict — they **interleave**. So a view that opened the new table before its
+ * content reached it, which the desktop app does by design (its own copy answers the window at once,
+ * and has not yet heard of a container made a moment ago on the server), drew a 3 × 3 scaffold beside
+ * the pasted 2 × 4 grid, and the merge was a 5 × 7 table with the paste in one corner (2026-11-24).
+ * Two windows opening one blank table at once is the same race and gave a 6 × 6 one.
+ *
+ * Nothing can stop the two writes happening, so the merge is what is repaired: every row and column
+ * remembers which whole-grid write made it, and when a document holds more than one, the losers'
+ * rows and columns that hold nothing go. One that somebody has typed into stays — a row of somebody's
+ * words is not scaffolding, whatever made it. Rows and columns added one at a time carry no birth
+ * and are never touched. Idempotent, and every peer agrees on the outcome, so two of them repairing at
+ * once delete the same things.
+ */
+export function settleBirths(doc: LoroDoc, origin?: string): boolean {
+    const grid = readGrid(doc);
+    const winner = winningBirth(grid);
+    if (winner === undefined) {
+        return false;
+    }
+    const holds = (rowId: string, columnId: string): boolean => cellText(grid.cells[cellKey(rowId, columnId)]) !== "";
+    const loses = (item: { birth?: string }): boolean => item.birth !== undefined && item.birth !== winner;
+    const rows = grid.rows.filter((row) => loses(row) && !grid.columns.some((column) => holds(row.id, column.id)));
+    const columns = grid.columns.filter(
+        (column) => loses(column) && !grid.rows.some((row) => holds(row.id, column.id))
+    );
+    if (rows.length === 0 && columns.length === 0) {
+        return false;
+    }
+    const keys = Object.keys(grid.cells).filter((key) => {
+        const [rowId, columnId] = key.split("/");
+        return rows.some((row) => row.id === rowId) || columns.some((column) => column.id === columnId);
+    });
+    deleteItems(doc, rowList(doc), new Set(rows.map((row) => row.id)), keys);
+    deleteItems(doc, columnList(doc), new Set(columns.map((column) => column.id)), []);
+    if (columns.length > 0) {
+        rebalance(doc);
+    }
+    doc.commit(origin === undefined ? undefined : { origin });
+    return true;
+}
+
+// --- pasting a grid ----------------------------------------------------------------------------
+
+/** The ids of `count` consecutive rows or columns from `start`, appending as many as the list is short of. */
+function idsFrom(list: LoroMovableList, start: number, count: number, insert: (index: number) => string): string[] {
+    const ids = (list.toJSON() as { id: string }[]).slice(start, start + count).map((item) => item.id);
+    while (ids.length < count) {
+        ids.push(insert(list.length));
+    }
+    return ids;
+}
+
+/**
+ * Writes a rectangle of strings into the grid with its top-left corner on a cell, and commits once —
+ * a grid pasted into a cell. True when it was written; false when that cell is gone.
+ *
+ * It is what a spreadsheet does: each string replaces what its cell held, the table grows by rows and
+ * columns at the end only as far as the rectangle runs past it, and nothing outside the rectangle is
+ * touched. A ragged row leaves the cells it has no string for as they were. A header row in what was
+ * pasted is just its first row: where it lands is the cell it was pasted into, not the table's head.
+ */
+export function pasteCells(doc: LoroDoc, at: { rowId: string; columnId: string }, cells: string[][]): boolean {
+    const rowIndex = (rowList(doc).toJSON() as RowMeta[]).findIndex((row) => row.id === at.rowId);
+    const columnIndex = (columnList(doc).toJSON() as ColumnMeta[]).findIndex((column) => column.id === at.columnId);
+    const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0);
+    if (rowIndex < 0 || columnIndex < 0 || width === 0) {
+        return false;
+    }
+    const before = columnList(doc).length;
+    const columnIds = idsFrom(columnList(doc), columnIndex, width, (index) => insertColumn(doc, index));
+    const rowIds = idsFrom(rowList(doc), rowIndex, cells.length, (index) => insertRow(doc, index));
+    if (columnList(doc).length !== before) {
+        rebalance(doc);
+    }
+    cells.forEach((row, r) => {
+        row.forEach((value, c) => rewriteText(cellTextFor(doc, rowIds[r]!, columnIds[c]!, null), value));
+    });
+    doc.commit();
+    return true;
 }
 
 // --- projections -------------------------------------------------------------------------------

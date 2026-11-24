@@ -135,8 +135,10 @@ exhaustive per-route decisions (ADR 0042, 0107). **What changes is the leg behin
   pacing, its `304`s and its size ceiling are unchanged. Each arriving piece resets the walk's
   silence deadline, as a streaming body did. Files' bytes and plugin code are still fetched.
 - A call for an account other than the socket's, or one the socket does not carry, is fetched as before.
-- A socket that cannot be had throws, as `fetch` throws, so the origin's offline path is the one it
-  already had.
+- **Only a welcomed socket carries a call.** While it is down, dialling, or refused, the call is
+  fetched as before — a socket that is not up is not the same as no network, and a fetch that comes
+  back tells the gateway to dial at once. Only a socket held down on purpose (the Android app away on
+  a metered connection, ADR 0211) fails the call at once, so the origin's offline path answers it.
 
 The window keeps `socket` absent in `lib/api.ts` (`state/auth.ts`), because its HTTP ends in this
 process, and the gateway still refuses a window's `request` frame.
@@ -190,3 +192,6 @@ process, and the gateway still refuses a window's `request` frame.
   an error frame means nothing ran".
 - 2026-11-19 — The desktop copy's walk reads on the socket too: six batched reads join the list, one
   answer window per socket replaces one per answer, and answers carry the account's `rate`.
+- 2026-11-24 — The desktop and Android core fetch a container call while the socket is not welcomed,
+  instead of failing it. Back from the background the Android app's socket was down or refused while
+  HTTP worked, and a tapped notification's container, not yet in the copy, was "no longer available".

@@ -761,6 +761,11 @@ export class SyncGateway {
     /** See {@link hold}. */
     private heldBack = false;
 
+    /** Whether {@link hold} has put the connection down: no network for this process, by policy. */
+    get heldDown(): boolean {
+        return this.heldBack;
+    }
+
     /**
      * Puts the connection to the server down, and keeps it down until released (ADR 0211): the
      * Android app off the screen on a metered connection, where the person has not allowed syncing.

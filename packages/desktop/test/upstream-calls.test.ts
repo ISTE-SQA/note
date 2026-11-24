@@ -108,6 +108,45 @@ describe("a container operation from a window", () => {
     });
 });
 
+describe("a socket that is not up", () => {
+    /**
+     * The Android app back from the background: its socket was dropped while it slept and the server
+     * refuses the token it dials with, while HTTP — carrying the window's fresh bearer — reaches the
+     * server at once. A tapped notification's container, not yet in the copy, was answered 503 here
+     * (2026-11-24), and the shell said it was no longer available.
+     */
+    beforeEach(async () => {
+        server.refuseHellos = true;
+        server.dropSockets();
+        await until(() => !app.gateway.online, "the app's socket to be down");
+    });
+
+    it("fetches a read the copy cannot answer instead of failing it", async () => {
+        const answer = await ask("GET", `/api/containers/batch?ids=${containerId}`);
+
+        expect(answer.status).toBe(200);
+        expect(server.reads.map((call) => [call.path, call.via])).toEqual([
+            [`/api/containers/batch?ids=${containerId}`, "http"]
+        ]);
+    });
+
+    it("fetches a write too", async () => {
+        const answer = await ask("PATCH", `/api/containers/${containerId}`, { title: "Renamed" });
+
+        expect(answer.status).toBe(200);
+        expect(server.calls.map((call) => [call.path, call.via])).toEqual([[`/api/containers/${containerId}`, "http"]]);
+    });
+
+    it("asks nothing while the socket is held down on purpose", async () => {
+        app.gateway.hold(true);
+
+        const answer = await ask("GET", `/api/containers/batch?ids=${containerId}`);
+
+        expect(answer.status).toBe(503);
+        expect(server.reads).toEqual([]);
+    });
+});
+
 describe("the copy's walk", () => {
     /**
      * The walk reads through the origin's `warm` and paces itself by the budget the answer states.

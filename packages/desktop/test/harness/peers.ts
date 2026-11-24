@@ -139,6 +139,11 @@ export class FakeServer {
      * budget is counted — `ws/requests.ts` has its own tests for that.
      */
     readonly rate = { limit: 600, remaining: 599, resetSeconds: 42 };
+    /**
+     * Closes every socket on its hello as an expired access token does (`4002`), while HTTP still
+     * answers — the Android app back from the background, before a window has offered a fresh token.
+     */
+    refuseHellos = false;
 
     constructor(readonly port: number) {}
 
@@ -301,6 +306,10 @@ export class FakeServer {
             since?: number;
         };
 
+        if (message.type === "hello" && this.refuseHellos) {
+            subscriber.socket.close(4002, "Invalid access token");
+            return;
+        }
         if (message.type === "hello") {
             subscriber.socket.send(
                 JSON.stringify({

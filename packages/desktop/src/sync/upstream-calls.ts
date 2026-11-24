@@ -127,6 +127,20 @@ export function socketCaller(gateway: () => SyncGateway | undefined): UpstreamCa
             return undefined;
         }
         /*
+         * **Only a welcomed socket carries a call; until then it is fetched** — unless the socket is
+         * held down on purpose (ADR 0211), when the call fails at once and the copy answers.
+         *
+         * A socket that is not up is not the same as no network. Back from the background the Android
+         * app's socket is dead, on a backoff, or saying hello with the access token a window offered
+         * before the phone slept, which the server refuses — while HTTP, with the window's fresh
+         * bearer, reaches the server at once. Failing the call there answered a tapped notification's
+         * container from a copy that had not been sent it yet, and the shell said it was "no longer
+         * available" (2026-11-24). A fetch that comes back also tells the gateway to dial now.
+         */
+        if (!socket.online && !socket.heldDown) {
+            return undefined;
+        }
+        /*
          * **The socket acts as the account that said hello on it**, and a call carries its own bearer.
          * Within one installation those are the same person — a second account swaps the copy and the
          * windows with it — but the rule a server would apply per request is applied here per call:

@@ -194,6 +194,44 @@ function pageConditions(
 }
 
 /**
+ * The listing filter, as the server writes it (`filterMatches`, the server's
+ * containers/service/listing.ts): a page of the rows the trigram index on `filter_text` answers, and a
+ * page of the title matches among the rows it leaves out, ordered together. One predicate with an
+ * `or` would read the whole folder. Answers a `matched` CTE to append after `cursor_row`, and the
+ * `from` clause that drives the page from it.
+ *
+ * **A materialized CTE the page is joined from** — not `c.id in (…)`, which is what this was. Nothing
+ * runs ANALYZE on this database, so the planner believes a folder holds one row and took the `in` as a
+ * nested-loop semi join that ran both halves again **for every row of the folder**: quadratic in its
+ * size. Measured 2026-11-24 on 3,000 mail threads: 7.4 s and 14.6 M buffer hits for a needle matching
+ * a hundred of them, on the one connection every read of every window waits behind — a mail search
+ * that froze the whole desktop app while leaving it responsive. Materialized, each half runs once and
+ * the page is at most two pages of key lookups.
+ */
+function filterMatches(page: {
+    conditions: string[];
+    order: string;
+    direction: string;
+    limitParam: string;
+    pattern: string;
+}): { cte: string; from: string } {
+    const { conditions, order, direction, limitParam, pattern } = page;
+    const half = (match: string) =>
+        `(select c.id from container c left join cursor_row on true
+           where ${[...conditions, match].join(" and ")}
+           order by ${order} ${direction}, c.id ${direction}
+           limit ${limitParam})`;
+    return {
+        cte: `, matched as materialized (
+            ${half(`c.filter_text ilike ${pattern} escape '\\'`)}
+            union all
+            ${half(`c.filter_text is null and ${displayedTitle} ilike ${pattern} escape '\\'`)}
+        )`,
+        from: "matched m join container c on c.id = m.id left join cursor_row on true"
+    };
+}
+
+/**
  * `hasChildren`, read off the rows rather than out of the column (ADR 0103).
  *
  * The column is what the server said when it last sent the row, and the server does not re-send a
@@ -259,18 +297,40 @@ export class ContainerModel {
     /** The field map last written to `container_filter_field`, so an unchanged one costs nothing. */
     private filterFieldsWritten: string | undefined;
 
+    /** The sync under way, which every listing asking meanwhile waits on rather than starting its own. */
+    private filterFieldsSyncing: { key: string; done: Promise<void> } | undefined;
+
     /**
-     * Brings `container_filter_field` in step with the held type listing, and recomputes the rows of
-     * every type whose fields changed — what `ContainerTypeRegistry.syncFilterFields` does on the
-     * server, done here before the first filtered listing that needs it. Setting `filter_text` to
-     * anything makes the trigger compute it (`database-engine.ts`); links follow their targets.
+     * Brings `container_filter_field` in step with the held type listing, before the first filtered
+     * listing that needs it — see {@link writeFilterFields}.
+     *
+     * **One at a time.** The recompute is a bulk update over every row of the changed types, and the
+     * written key is only set once it ends: each keystroke of a search typed while it ran used to read
+     * the old fields, start the same full update again, and queue it on the copy's one connection.
      */
-    private async syncFilterFields(): Promise<void> {
+    private syncFilterFields(): Promise<void> {
         const wanted = this.filterFields();
         const key = JSON.stringify(wanted);
         if (key === this.filterFieldsWritten) {
-            return;
+            return Promise.resolve();
         }
+        if (this.filterFieldsSyncing?.key !== key) {
+            const done = this.writeFilterFields(wanted, key).finally(() => {
+                if (this.filterFieldsSyncing?.done === done) {
+                    this.filterFieldsSyncing = undefined;
+                }
+            });
+            this.filterFieldsSyncing = { key, done };
+        }
+        return this.filterFieldsSyncing.done;
+    }
+
+    /**
+     * Writes `container_filter_field` and recomputes the rows of every type whose fields changed — what
+     * `ContainerTypeRegistry.syncFilterFields` does on the server. Setting `filter_text` to anything
+     * makes the trigger compute it (`database-engine.ts`); links follow their targets.
+     */
+    private async writeFilterFields(wanted: Record<string, string[]>, key: string): Promise<void> {
         const held = await this.db.query<{ type: string; paths: string[] }>(
             "select type, paths from container_filter_field"
         );
@@ -501,26 +561,11 @@ export class ContainerModel {
 
         const { conditions, params, cursorParam, limitParam } = pageConditions(parentId, options, order, comparison);
 
-        /*
-         * The filter, as the server writes it (`filterMatches`, the server's containers/service/listing.ts):
-         * a page of the rows the trigram index on `filter_text` answers, and a page of the title matches
-         * among the rows it leaves out, ordered together. One predicate with an `or` would read the whole folder.
-         */
-        let filtered = "";
+        let filter = { cte: "", from: "container c left join cursor_row on true" };
         if (options.query) {
             await this.syncFilterFields();
             params.push(likePattern(options.query));
-            const pattern = `$${params.length}`;
-            const half = (match: string) =>
-                `(select c.id from container c left join cursor_row on true
-                   where ${[...conditions, match].join(" and ")}
-                   order by ${order} ${direction}, c.id ${direction}
-                   limit ${limitParam})`;
-            filtered = `and c.id in (
-                ${half(`c.filter_text ilike ${pattern} escape '\\'`)}
-                union all
-                ${half(`c.filter_text is null and ${displayedTitle} ilike ${pattern} escape '\\'`)}
-            )`;
+            filter = filterMatches({ conditions, order, direction, limitParam, pattern: `$${params.length}` });
         }
 
         const rows = await this.db.query<ContainerRow>(
@@ -528,12 +573,10 @@ export class ContainerModel {
                  select c.id as id, ${order} as at
                    from container c
                   where c.id = ${cursorParam}::uuid and c.parent_id = $1
-             )
+             )${filter.cte}
              select c.*, ${liveHasChildren}
-               from container c
-               left join cursor_row on true
+               from ${filter.from}
               where ${conditions.join(" and ")}
-                ${filtered}
               order by ${order} ${direction}, c.id ${direction}
               limit ${limitParam}`,
             params

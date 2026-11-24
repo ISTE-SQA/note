@@ -347,6 +347,57 @@ describe("the container model", () => {
         expect(drafts?.items.map((item) => item.id)).toEqual([id(2)]);
     });
 
+    it("pages a filtered level, matches by field and by title together, in every order", async () => {
+        const items: Container[] = [];
+        for (let n = 1; n <= 12; n++) {
+            const day = String(n + 10).padStart(2, "0");
+            items.push(
+                container({
+                    id: id(n),
+                    // Every third by its sender, every fourth by its title, the rest not at all.
+                    title: n % 4 === 0 ? `Invoice ${n}` : `Note ${n}`,
+                    type: "mail-message",
+                    sortKey: `a${String(n).padStart(2, "0")}`,
+                    updatedAt: `2026-08-${day}T00:00:00.000Z`,
+                    config: { from: n % 3 === 0 ? "billing@x.test" : "friend@x.test" }
+                })
+            );
+        }
+        await level(items);
+        model = new ContainerModel(database, () => ({ "mail-message": ["from"] }));
+        for (const sort of ["tree", "updated"] as ChildrenSort[]) {
+            for (const dir of ["asc", "desc"] as const) {
+                const byTitle = { sort, dir, query: "inv" };
+                const bySender = { sort, dir, query: "billing" };
+                expect(new Set(await paged(200, byTitle))).toEqual(new Set([id(4), id(8), id(12)]));
+                expect(new Set(await paged(200, bySender))).toEqual(new Set([id(3), id(6), id(9), id(12)]));
+                // Paging small gives the same sequence as asking for everything, under a filter too.
+                expect(await paged(1, byTitle)).toEqual(await paged(200, byTitle));
+                expect(await paged(2, bySender)).toEqual(await paged(200, bySender));
+            }
+        }
+    });
+
+    it("recomputes the filter fields once while several filtered listings wait on it", async () => {
+        await level([container({ id: id(1), title: "Hi", type: "mail-message", config: { from: "bob@x.test" } })]);
+        const filtering = new ContainerModel(database, () => ({ "mail-message": ["from"] }));
+        const original = database.query.bind(database);
+        let recomputes = 0;
+        database.query = ((sql: string, params?: unknown[]) => {
+            if (sql.includes("update container set filter_text = null")) {
+                recomputes += 1;
+            }
+            return original(sql, params);
+        }) as typeof database.query;
+        // Keystrokes of one search, arriving while the first listing's recompute is still running.
+        const answers = await Promise.all(
+            ["b", "bo", "bob"].map((query) => filtering.children(parent, { limit: 50, includeDeleted: false, query }))
+        );
+        database.query = original;
+        expect(answers.map((answer) => answer?.items.map((item) => item.id))).toEqual([[id(1)], [id(1)], [id(1)]]);
+        expect(recomputes).toBe(1);
+    });
+
     it("takes a wildcard in a query as a character, not as a wildcard", async () => {
         await level([container({ id: id(1), title: "100% cotton" }), container({ id: id(2), title: "10 cotton" })]);
         const found = await model.children(parent, { limit: 200, includeDeleted: false, query: "100%" });

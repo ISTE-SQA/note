@@ -287,6 +287,11 @@ const FILE_TYPE = "file";
 
 type FoundEmbed = ReturnType<typeof findEmbeds>[number];
 
+/** Where the line holding offset `at` starts. */
+function lineStart(markdown: string, at: number): number {
+    return markdown.lastIndexOf("\n", at - 1) + 1;
+}
+
 /**
  * Whether this embed is the only thing on its line, once every other one on that line that also
  * leaves nothing behind is taken away — so two referenced files on one line both go, and a file named
@@ -298,7 +303,7 @@ function aloneOnLine(
     embeds: readonly FoundEmbed[],
     leavesNothing: (ref: EmbedRef) => boolean
 ): boolean {
-    const start = markdown.lastIndexOf("\n", embed.from - 1) + 1;
+    const start = lineStart(markdown, embed.from);
     const newline = markdown.indexOf("\n", embed.to);
     const end = newline === -1 ? markdown.length : newline;
     let rest = "";
@@ -312,6 +317,46 @@ function aloneOnLine(
     }
     rest += markdown.slice(at, end);
     return rest.trim() === "";
+}
+
+/**
+ * The references that leave **nothing** in the message: each referenced file standing on a line with
+ * nothing else but other such files. It is attached, and a sentence that does not name it has no word
+ * for it to stay as.
+ *
+ * Decided once, on the source lines, and read by the plain-text body and the HTML body alike. The HTML
+ * used to decide for itself from the shape of its tree — a reference that was a block of its own —
+ * and the two disagreed exactly where a person types: `the contract:` and a reference on the next line
+ * are one paragraph, so the text (all RocketChat ever sends) left the name out while the mail's HTML,
+ * which is what the recipient reads, wrote it in under the attachment it already had.
+ */
+function silentReferences(
+    markdown: string,
+    embeds: readonly FoundEmbed[],
+    sendsFile: (ref: EmbedRef) => boolean
+): Set<FoundEmbed> {
+    return new Set(embeds.filter((embed) => sendsFile(embed.ref) && aloneOnLine(markdown, embed, embeds, sendsFile)));
+}
+
+/**
+ * The source with every line that holds a silent reference taken out whole — newline and all, so the
+ * HTML neither breaks a paragraph after its last word nor ends one where nobody typed a gap. Such a
+ * line holds nothing else that leaves anything ({@link aloneOnLine}).
+ */
+function withoutSilentLines(markdown: string, silent: ReadonlySet<FoundEmbed>): string {
+    if (silent.size === 0) {
+        return markdown;
+    }
+    const starts = new Set([...silent].map((embed) => lineStart(markdown, embed.from)));
+    const kept: string[] = [];
+    let at = 0;
+    for (const line of markdown.split("\n")) {
+        if (!starts.has(at)) {
+            kept.push(line);
+        }
+        at += line.length + 1;
+    }
+    return kept.join("\n");
 }
 
 function escapeHtml(text: string): string {
@@ -358,11 +403,13 @@ interface EmbedPlan {
     inlined: (ref: EmbedRef) => MessagePart | undefined;
     /** Whether this is a reference to a file, which is the file being handed over. */
     sendsFile: (ref: EmbedRef) => boolean;
+    /** The references that are attached and leave nothing in either body ({@link silentReferences}). */
+    silent: ReadonlySet<FoundEmbed>;
 }
 
 /** The plain-text body: each embed replaced by what it leaves behind, widths stripped, empty lines folded. */
 function outboundText(plan: EmbedPlan): string {
-    const { markdown, embeds, labels, inlined, sendsFile } = plan;
+    const { markdown, embeds, labels, inlined, silent } = plan;
     let text = markdown;
     // From the end, so each replacement leaves every earlier offset valid.
     for (const embed of [...embeds].reverse()) {
@@ -373,11 +420,7 @@ function outboundText(plan: EmbedPlan): string {
         // referenced file on a line of its own is not in a sentence, so it leaves nothing either. One
         // that is written into the body leaves its plain-text form in the plain-text body.
         const replacement =
-            embed.ref.mode === "embed"
-                ? (inlined(embed.ref)?.text ?? "")
-                : sendsFile(embed.ref) && aloneOnLine(markdown, embed, embeds, sendsFile)
-                  ? ""
-                  : label.title;
+            embed.ref.mode === "embed" ? (inlined(embed.ref)?.text ?? "") : silent.has(embed) ? "" : label.title;
         text = `${text.slice(0, embed.from)}${replacement}${text.slice(embed.to)}`;
     }
     // A line that held nothing but an embed is now an empty line; two of them in a row are a gap in
@@ -391,16 +434,14 @@ function outboundText(plan: EmbedPlan): string {
 
 /** The HTML body, with each embed written in, named, or left out where it stood. */
 function outboundHtml(plan: EmbedPlan): string {
-    const { labels, inlined, sendsFile } = plan;
+    const { labels, inlined } = plan;
     // The same source, drawn by the same projection the service would have used, with each embed
     // replaced at the node it is: written in, its title for a reference, or nothing for an attachment.
-    return astToHtml(toAst(plan.markdown), {
+    // A referenced file that leaves nothing is gone before the drawing, on the same lines the
+    // plain-text body leaves it out of — so a mail says exactly what a chat message would.
+    return astToHtml(toAst(withoutSilentLines(plan.markdown, plan.silent)), {
         embed: (ref, block) => {
             if (ref.mode !== "embed") {
-                // A referenced file standing as its own block is attached and nothing else.
-                if (block && sendsFile(ref)) {
-                    return "";
-                }
                 const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
                 return block ? `<p>${title}</p>` : title;
             }
@@ -490,7 +531,8 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // A reference to a file is the file being handed over (see the top of this file).
     const sendsFile = (ref: EmbedRef): boolean =>
         ref.mode === "link" && labels.get(ref.containerId)?.type === FILE_TYPE;
-    const plan: EmbedPlan = { markdown, embeds, labels, inlined, sendsFile };
+    const silent = silentReferences(markdown, embeds, sendsFile);
+    const plan: EmbedPlan = { markdown, embeds, labels, inlined, sendsFile, silent };
 
     const text = outboundText(plan);
     const html = options.inline ? outboundHtml(plan) : undefined;

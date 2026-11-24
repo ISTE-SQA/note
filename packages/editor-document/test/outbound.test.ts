@@ -436,7 +436,7 @@ describe("a referenced file", () => {
             asFiles: true,
             inline: true
         });
-        expect(outbound.html).toBe("<p>the contract:</p>\n");
+        expect(outbound.html).toBe("<p>the contract:</p>");
         expect(outbound.text).toBe("the contract:");
         expect(calls.created).toEqual([{ type: "file", parentId: "draft" }]);
         expect(outbound.attachments).toEqual([
@@ -448,6 +448,46 @@ describe("a referenced file", () => {
                 contentType: "application/pdf"
             }
         ]);
+    });
+
+    /** What a mail and a chat message say for the same draft: the HTML body agrees with the text. */
+    async function mailed(source: string): Promise<{ html: string | undefined; text: string; attached: number }> {
+        const { ctx } = withFile();
+        ctx.exports.messagePartFor = async () => undefined as never;
+        const mail = await exportEmbeds(ctx, source, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            asFiles: true,
+            inline: true
+        });
+        const chat = await exportEmbeds(withFile().ctx, source, { storeIn: "room", accepts: ["*/*"] });
+        // RocketChat sends the text and nothing else; the mail's text is the same text.
+        expect(mail.text).toBe(chat.text);
+        expect(chat.attachments).toHaveLength(1);
+        return { html: mail.html, text: mail.text, attached: mail.attachments.length };
+    }
+
+    it("leaves no name in a mail's HTML on the line under the sentence that introduces it", async () => {
+        // One paragraph: the line typed under `the contract:` is not a block of its own in the HTML,
+        // which once wrote the file's name there under the attachment RocketChat sent without it.
+        const sent = await mailed(`the contract:\n!embed[${FILE}]{mode=link}\nsee you Friday`);
+        expect(sent.html).toBe("<p>the contract:<br>see you Friday</p>");
+        expect(sent.html).not.toContain("contract.pdf");
+        expect(sent.text).toBe("the contract:\n\nsee you Friday");
+        expect(sent.attached).toBe(1);
+    });
+
+    it("leaves no names in a mail's HTML for files referenced side by side on a line", async () => {
+        const sent = await mailed(`here:\n\n!embed[${FILE}]{mode=link} !embed[${FILE}]{mode=link}`);
+        expect(sent.html).toBe("<p>here:</p>");
+        expect(sent.text).toBe("here:");
+        expect(sent.attached).toBe(1);
+    });
+
+    it("names a file in a mail's HTML wherever the text names it — a list item", async () => {
+        const sent = await mailed(`- !embed[${FILE}]{mode=link}`);
+        expect(sent.text).toBe("- contract.pdf");
+        expect(sent.html).toContain("contract.pdf");
     });
 
     it("keeps its name in a mail's HTML where it is mid-sentence", async () => {

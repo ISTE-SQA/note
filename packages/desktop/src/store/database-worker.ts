@@ -20,7 +20,10 @@ const say =
     };
 const log: Logger = { debug: say("debug"), info: say("info"), warn: say("warn"), error: say("error") };
 
-const engine = new DatabaseEngine(data.directory, new Sealer(data.key), log, data.options);
+const engine = new DatabaseEngine(data.directory, new Sealer(data.key), log, {
+    ...data.options,
+    queueCheckpoint: () => enqueue({ id: checkpointId, method: "checkpoint" })
+});
 const closed = new Int32Array(data.closed);
 
 async function answer(call: Call): Promise<unknown> {
@@ -37,6 +40,8 @@ async function answer(call: Call): Promise<unknown> {
             return engine.clear();
         case "forgetSetAside":
             return engine.forgetSetAside();
+        case "checkpoint":
+            return engine.checkpoint();
         case "close":
             await engine.close();
             // For a main thread that is blocked rather than awaiting: Windows ending the session
@@ -48,8 +53,20 @@ async function answer(call: Call): Promise<unknown> {
 }
 
 function reply(call: Call, value: unknown, ranMs: number, ahead?: Ahead): void {
+    if (call.id === checkpointId) {
+        return;
+    }
+    const deliverMs = deliveredIn.get(call);
+    deliveredIn.delete(call);
     try {
-        port.postMessage({ id: call.id, ok: true, value, ranMs, ...(ahead && { ahead }) } satisfies Reply);
+        port.postMessage({
+            id: call.id,
+            ok: true,
+            value,
+            ranMs,
+            ...(ahead && { ahead }),
+            ...(deliverMs !== undefined && { deliverMs })
+        } satisfies Reply);
     } catch (error) {
         // A row with something in it a message cannot carry. Refused, rather than never answered.
         port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
@@ -117,7 +134,12 @@ async function work(): Promise<void> {
                 reply(call, value, ms, ahead);
             } catch (error) {
                 record(call, performance.now() - started);
-                port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
+                deliveredIn.delete(call);
+                if (call.id === checkpointId) {
+                    log.warn({ err: error }, "could not checkpoint the local database");
+                } else {
+                    port.postMessage({ id: call.id, ok: false, error: toWire(error) } satisfies Reply);
+                }
             }
         }
     } finally {
@@ -145,7 +167,14 @@ function record(call: Call, ms: number): void {
     }
 }
 
-port.on("message", (call: Call) => {
+/** The id of the checkpoint this thread queues itself, which nobody is waiting to be answered about. */
+const checkpointId = -1;
+
+/** How long each waiting call took to be read off the port. See `Reply.deliverMs`. */
+const deliveredIn = new WeakMap<Call, number>();
+
+/** Puts a call in its queue and starts the queue if it is not running. */
+function enqueue(call: Call): void {
     if (call.urgent) {
         queuedAt.set(call, { urgent: ran.urgent, rest: ran.rest, finished });
     }
@@ -153,4 +182,11 @@ port.on("message", (call: Call) => {
     if (!running) {
         void work();
     }
+}
+
+port.on("message", (call: Call) => {
+    if (call.sentAt !== undefined) {
+        deliveredIn.set(call, Math.max(0, performance.timeOrigin + performance.now() - call.sentAt));
+    }
+    enqueue(call);
 });

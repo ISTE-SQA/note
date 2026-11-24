@@ -32,6 +32,11 @@ export interface RequestCost {
     dbBackground: number;
     dbBackgroundMax: number;
     /**
+     * How long its statements took to be read by the database's thread at all (2026-11-24): the thread
+     * busy outside its queue, where {@link dbAhead} and {@link dbBackground} cannot see.
+     */
+    dbDeliver: number;
+    /**
      * Asked with `x-note-priority: background` (2026-11-21): the window's own housekeeping — the
      * re-check after a reconnect — whose statements must not go ahead of a read somebody is waiting
      * to see. They are costed as usual and queued with the walk's.
@@ -54,6 +59,7 @@ export function newRequestCost(): RequestCost {
         dbAhead: 0,
         dbBackground: 0,
         dbBackgroundMax: 0,
+        dbDeliver: 0,
         background: false,
         done: false
     };

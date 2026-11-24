@@ -106,6 +106,35 @@ describe("the local database on a thread", () => {
         await database.close();
     });
 
+    /*
+     * Run straight from its timer, a checkpoint held the thread where no queue could see it, and an
+     * overdue one fires the moment Android thaws the app — when a tapped notification's reads arrive
+     * (2026-11-24). Queued behind them, it is counted like any background statement.
+     */
+    it("checkpoints from its background queue, and says how long a statement took to reach it", async () => {
+        const dir = tempDir("note-db-thread-");
+        const { log, lines } = recording();
+        const database = new LocalDatabase(dir, new Sealer(randomBytes(32)), log, {
+            thread: true,
+            checkpointAfterMs: 20
+        });
+        await database.open();
+        await database.write("create table busy (n int)");
+        await database.write("insert into busy (n) values (1)");
+
+        const deadline = Date.now() + 10_000;
+        while (!lines.some((line) => line.message === "checkpointed the local database") && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(lines.map((line) => line.message)).toContain("checkpointed the local database");
+
+        const cost = newRequestCost();
+        await requestCost.run(cost, () => database.query("select count(*) from busy"));
+        expect(cost.dbDeliver).toBeGreaterThanOrEqual(0);
+        expect(cost.dbDeliver).toBeLessThanOrEqual(cost.db);
+        await database.close();
+    }, 30_000);
+
     it("lets work a request left running wait its turn like any other", async () => {
         const dir = tempDir("note-db-thread-");
         const database = new LocalDatabase(dir, new Sealer(randomBytes(32)), recording().log, { thread: true });

@@ -9,8 +9,13 @@ export type Call = {
      * that way (`database-worker.ts`). Absent is the walk, the push and the projection's timer.
      */
     urgent?: boolean;
+    /**
+     * When the main thread sent it, on the clock both threads share (`performance.timeOrigin` plus
+     * `performance.now()`), so the thread can say how long the message took to be read. See `deliverMs`.
+     */
+    sentAt?: number;
 } & (
-    | { method: "open" | "clear" | "forgetSetAside" | "close" }
+    | { method: "open" | "clear" | "forgetSetAside" | "close" | "checkpoint" }
     | { method: "query" | "write"; text: string; params: unknown[] }
     | { method: "exec"; text: string }
 );
@@ -28,6 +33,12 @@ export type Reply =
            * and the longest single one of the second kind. See `RequestCost.dbAhead`.
            */
           ahead?: { urgent: number; rest: number; restMax: number };
+          /**
+           * From being sent to the thread reading it (2026-11-24). Only a thread busy outside its queue
+           * — one statement nobody asked for holding it, or a frozen process thawing — makes this more
+           * than a millisecond, and nothing in `ahead` can see that wait. See `RequestCost.dbDeliver`.
+           */
+          deliverMs?: number;
       }
     | { id: number; ok: false; error: unknown }
     | { log: Level; fields: unknown; message?: string };

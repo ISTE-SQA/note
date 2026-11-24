@@ -208,7 +208,7 @@ class DatabaseThread {
             }
             // Taken now: the answer comes back on the thread's message, outside the request's context.
             this.pending.set(id, { resolve, reject, cost: requestCost.getStore() });
-            this.worker.postMessage({ ...body, id } as Call);
+            this.worker.postMessage({ ...body, id, sentAt: performance.timeOrigin + performance.now() } as Call);
         });
     }
 
@@ -251,6 +251,9 @@ class DatabaseThread {
                 waiting.cost.dbAhead += reply.ahead.urgent;
                 waiting.cost.dbBackground += reply.ahead.rest;
                 waiting.cost.dbBackgroundMax = Math.max(waiting.cost.dbBackgroundMax, reply.ahead.restMax);
+            }
+            if (waiting.cost && reply.deliverMs !== undefined) {
+                waiting.cost.dbDeliver += reply.deliverMs;
             }
             waiting.resolve(reply.value);
         } else {

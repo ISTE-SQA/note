@@ -505,7 +505,7 @@ describe("server timing on a forwarded answer", () => {
 
         const shell = await withSecret("/");
         expect(shell.headers.get("server-timing")).toMatch(
-            /^local;dur=[\d.]+, stalled;dur=[\d.]+, prior;dur=[\d.]+, busy;dur=[\d.]+, db;dur=[\d.]+, db-run;dur=[\d.]+, db-ahead;dur=[\d.]+, db-bg;dur=[\d.]+, db-bg-max;dur=[\d.]+$/
+            /^local;dur=[\d.]+, stalled;dur=[\d.]+, prior;dur=[\d.]+, busy;dur=[\d.]+, db;dur=[\d.]+, db-run;dur=[\d.]+, db-ahead;dur=[\d.]+, db-bg;dur=[\d.]+, db-bg-max;dur=[\d.]+, db-deliver;dur=[\d.]+$/
         );
     });
 });

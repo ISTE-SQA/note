@@ -142,6 +142,8 @@ export class RequestTiming {
      *   answered, and the part of that the database spent running them. The rest is the queue.
      * - `db-ahead`, `db-bg` and `db-bg-max` (2026-11-21): what ran while they queued — other requests'
      *   statements, background ones, and the longest single background one.
+     * - `db-deliver` (2026-11-24): how long they took to reach the database's thread — a wait none of
+     *   the three above can see, because the thread was busy outside its queue.
      */
     private markTiming(
         response: ServerResponse,
@@ -161,7 +163,8 @@ export class RequestTiming {
             ["db-run", cost.dbRun],
             ["db-ahead", cost.dbAhead],
             ["db-bg", cost.dbBackground],
-            ["db-bg-max", cost.dbBackgroundMax]
+            ["db-bg-max", cost.dbBackgroundMax],
+            ["db-deliver", cost.dbDeliver]
         ];
         const add = (existing: unknown): string =>
             metrics.reduce(

@@ -474,14 +474,20 @@ export class DatabaseEngine {
     /** The next checkpoint, armed by a write. See {@link checkpointAfterMs}. */
     private checkpointing: ReturnType<typeof setTimeout> | undefined;
     private readonly checkpointAfterMs: number;
+    /**
+     * Where a due checkpoint goes instead of running at once: the thread's background queue
+     * (`database-worker.ts`). See {@link wrote}.
+     */
+    private readonly queueCheckpoint: (() => void) | undefined;
 
     constructor(
         directory: string,
         private readonly sealer: Sealer,
         private readonly log: Logger,
-        options: { checkpointAfterMs?: number } = {}
+        options: { checkpointAfterMs?: number; queueCheckpoint?: () => void } = {}
     ) {
         this.checkpointAfterMs = options.checkpointAfterMs ?? checkpointAfterMs;
+        this.queueCheckpoint = options.queueCheckpoint;
         this.data = join(directory, "index.pgdata");
         this.dump = join(directory, "index.pglite");
         this.warmList = join(directory, "index.warm");
@@ -750,19 +756,37 @@ export class DatabaseEngine {
         if (this.checkpointing) {
             return;
         }
+        /*
+         * **Queued, on a thread, behind what a request is waiting on** (2026-11-24).
+         *
+         * Run straight from the timer, a checkpoint held the thread outside its queue: a statement no
+         * call had asked for, which the queue's accounting could not see and an urgent read could not
+         * go ahead of. And a timer armed just before Android froze the app is overdue the moment it
+         * thaws — which is the moment a tapped notification's reads arrive. The phone's fifth export
+         * had copy reads waiting 0.45–0.9 s with nothing counted ahead of them.
+         */
         this.checkpointing = setTimeout(() => {
             this.checkpointing = undefined;
-            const db = this.db;
-            if (!db) {
+            if (this.queueCheckpoint) {
+                this.queueCheckpoint();
                 return;
             }
-            const started = Date.now();
-            void db
-                .exec("checkpoint")
-                .then(() => this.log.debug({ ms: Date.now() - started }, "checkpointed the local database"))
-                .catch((error: unknown) => this.log.warn({ err: error }, "could not checkpoint the local database"));
+            void this.checkpoint().catch((error: unknown) => {
+                this.log.warn({ err: error }, "could not checkpoint the local database");
+            });
         }, this.checkpointAfterMs);
         this.checkpointing.unref?.();
+    }
+
+    /** Writes the log back into the tables now. Nothing when the database is closed. See {@link checkpointAfterMs}. */
+    async checkpoint(): Promise<void> {
+        const db = this.db;
+        if (!db) {
+            return;
+        }
+        const started = Date.now();
+        await db.exec("checkpoint");
+        this.log.debug({ ms: Date.now() - started }, "checkpointed the local database");
     }
 
     async close(): Promise<void> {

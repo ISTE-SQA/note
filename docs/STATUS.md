@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-24 — cluster6 on `v1.0.53`; desktop 1.0.38 and android 1.0.20 published.** All twelve
+workloads carry the v1.0.53 digests (`server@2fa97f5d`), the five bootstrap Jobs completed, and every
+pod rolled with no restarts; Postgres, Redis, rustfs and nginx were untouched. The redeploy hazard was
+checked rather than assumed: all thirteen plugins resolve their content-hashed entry with a 200, so
+`plugins-sync` took, and the shell's build moved `58a1f846` to `9ffdfa95`. `infra/tofu` and
+`.gitlab-ci.yml` are unchanged across the 396 commits since `v1.0.51`, and `drizzle` still ends at
+`0012`, so `migrate` had nothing to do.
+
+Both natives were rebuilt because 109 files under `packages/desktop` changed — the core split into
+modules under `origin/`, a container call fetched while the socket is down, the checkpoint waiting its
+turn, the silent-catch pass. `packages/android` has no source change of its own but packs
+`packages/desktop/dist`, so it needs the same release. No `nativeContract` raise: the app provides 5
+and the shell needs 3. The published `sha512` for `Note Setup 1.0.38.exe` matches the bytes on disk,
+and both artefacts serve a 200 with the right `Content-Length` through the public address.
+
+**The rollback target is `v1.0.52`, not the version that was running.** The registry keeps two tags
+per image by date, and the v1.0.52 and v1.0.53 builds together swept `v1.0.51` — so the digest the
+cluster served until this deploy is no longer backed by any tag. That is the cost of two releases
+between deploys, and it is worth knowing before an incident rather than during one.
+
+Two things about this workstation that cost time and will again:
+
+- **Only port 443 reaches the university.** With the VPN down, `git.sqa…:5050` and the apiserver on
+  `:6443` both time out while GitLab and the instance answer on 443 — so a deploy cannot be planned
+  (digest resolution is a registry call) and the registry token is `read_registry`, which the GitLab
+  API refuses with `insufficient_scope`. There is no way to confirm a tag was built from off the
+  network, and `pin_digests = false` deploys a tag that may not exist.
+- **`scripts/publish-desktop-release.mjs` cannot run in a fresh clone.** Its one non-builtin import is
+  `releasePlatforms` from `@note/protocol`, and there is no `node_modules` here (npm must not run on
+  this box). `../note2`'s `node_modules/@note/*` are absolute symlinks into _this_ checkout's path,
+  written when note2 was `note`, so they do not stand in. The constant was supplied from a directory
+  above both checkouts and removed afterwards.
+
 **2026-11-22 (latest) — second quality pass: file size, cycles, dead code, dependencies; behaviour is
 meant to be unchanged.** Every source file is ≤ 600 code lines (`max-lines`, an error; 38 were over,
 `desktop/src/origin.ts` at 2,205 — now a 300-line entry and 21 modules under `origin/`), split by

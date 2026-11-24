@@ -1,9 +1,10 @@
 import { indentLess, indentMore } from "@codemirror/commands";
-import { Facet, type Extension } from "@codemirror/state";
+import type { Extension } from "@codemirror/state";
+import { hostEmoji } from "./emoji-complete.js";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { activeFormats, timestampMarkup } from "@note/editor-model";
 import { caretBlock, insertCodeBlock, insertDivider, toggleLineBlock } from "./block-format.js";
-import { KEYBOARD_TARGET_EVENT, type KeyboardTarget, type KeyboardTool, type PictureEmoji } from "./keyboard-target.js";
+import { KEYBOARD_TARGET_EVENT, type KeyboardTarget, type KeyboardTool } from "./keyboard-target.js";
 import { applyFormat, link } from "./format-bar.js";
 import { matchMentions, mentionPeople } from "./mention-complete.js";
 import type { SlashCommand } from "./slash.js";
@@ -23,18 +24,6 @@ import type { SlashCommand } from "./slash.js";
  * context, and arrive as the host's slash commands (`containers.ts`); a host with no such command gets
  * no such button.
  */
-
-/**
- * The host's own emoji for the keyboard's emoji panel, found by what was searched for — a chat server's
- * custom emoji (RocketChat's composer). The completion menu gets them through a source of its own;
- * this is for the panel, which the shell draws and so cannot ask the host itself.
- */
-export const keyboardEmoji = Facet.define<
-    (query: string) => PictureEmoji[],
-    ((query: string) => PictureEmoji[]) | undefined
->({
-    combine: (values) => values.at(-1)
-});
 
 const ORDER: readonly KeyboardTool[] = ["format", "emoji", "mention", "embed", "table", "attach", "time"];
 
@@ -143,7 +132,7 @@ function targetInsertions(
     };
     return {
         emoji: (name) => edit(() => insertAtCaret(view, spaced(view, `:${name}:`))),
-        pictureEmoji: (query) => view.state.facet(keyboardEmoji)?.(query) ?? [],
+        pictureEmoji: (query) => view.state.facet(hostEmoji)?.(query) ?? [],
         people: (query) => {
             const people = view.state.facet(mentionPeople);
             return people ? matchMentions(people(), query, 100) : [];

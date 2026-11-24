@@ -138,7 +138,7 @@ export function searchEmoji(query: string, limit = 50): Emoji[] {
         if (!wantsTone && /_tone[1-5]$/.test(emoji.name)) {
             continue;
         }
-        const band = rank(emoji, needle);
+        const band = emojiBand(emoji, needle);
         if (band !== null) {
             ranked.push({ emoji, band });
         }
@@ -147,7 +147,12 @@ export function searchEmoji(query: string, limit = 50): Emoji[] {
     return ranked.slice(0, limit).map((entry) => entry.emoji);
 }
 
-function rank(emoji: Emoji, needle: string): number | null {
+/**
+ * How well `emoji` matches a lower-case query, as {@link searchEmoji} ranks it: 0 the name itself, 1 a
+ * name starting with it, 2 an alternate starting with it, 3 a name containing it, 4 a keyword starting
+ * with it; null for no match. Exported so a menu merging other emoji into the list can rank them alike.
+ */
+export function emojiBand(emoji: Emoji, needle: string): number | null {
     if (emoji.name === needle) {
         return 0;
     }

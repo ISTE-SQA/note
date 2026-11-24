@@ -80,7 +80,7 @@ export { closeMenu, openMenu, type MenuItem, type MenuPlacement } from "./editor
  * names its icon out of this set, so a second drawing of one has no other way to resolve the name.
  */
 export { iconSvg, type IconName } from "./editor/icons.js";
-export { keyboardEmoji, keyboardTools } from "./editor/keyboard-tools.js";
+export { keyboardTools } from "./editor/keyboard-tools.js";
 export {
     KEYBOARD_TARGET_EVENT,
     type KeyboardFormats,
@@ -103,7 +103,8 @@ export {
     type SlashCommand,
     type SlashResult
 } from "./editor/slash.js";
-export { inLiteral } from "./editor/emoji-complete.js";
+export { emojiCompletions, hostEmoji, inLiteral } from "./editor/emoji-complete.js";
+export { emojiUse } from "./emoji-usage.js";
 export { matchMentions, mentionCompletions, mentions, type Mentionable } from "./editor/mention-complete.js";
 export { CONTENT, documentText } from "./editor/collab.js";
 export { writeShared } from "./share.js";

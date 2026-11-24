@@ -15,7 +15,7 @@ import {
     containerCommands,
     containerDrop,
     editOnUp,
-    keyboardEmoji,
+    hostEmoji,
     mentions,
     sendOnEnter,
     tableCommand,
@@ -27,7 +27,6 @@ import {
 import { maybeContainer, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { searchCustomEmoji, useCustomEmoji } from "../lib/custom-emoji";
-import { customEmojiCompletions } from "../lib/custom-emoji-complete";
 import { useCornerStrip } from "./composer/corner-strip";
 import { useCorrection } from "./composer/correction";
 import { useFormCard } from "./composer/form-card";
@@ -245,15 +244,15 @@ const extensions = computed(() => [
     sendOnEnter((typed) => void send(typed)),
     editOnUp(() => correct()),
     mentions(() => props.mentionable?.() ?? []),
-    // The server's own emoji after a colon, read each time so a list that arrives later is offered.
-    completionSources.of(customEmojiCompletions(() => customEmoji.value.list)),
     // The server's slash commands after a `/` at the start of the message (ADR 0231).
     completionSources.of(chatCommandCompletions(() => (correcting.value ? [] : (props.commands ?? [])))),
-    // And in the phone's emoji panel, which the shell draws and so cannot look them up itself.
-    keyboardEmoji.of((query) =>
+    // The server's own emoji, in the `:emoji:` menu — ranked with the standard ones, drawn from their
+    // pictures — and in the phone's emoji panel, which the shell draws and so cannot look them up
+    // itself. Read each time, so a list that arrives later is offered.
+    hostEmoji.of((query) =>
         searchCustomEmoji(customEmoji.value.list, query).flatMap((emoji) => {
             const src = customEmoji.value.url(emoji.name);
-            return src ? [{ name: emoji.name, src }] : [];
+            return src ? [{ name: emoji.name, src, aliases: emoji.aliases }] : [];
         })
     )
 ]);

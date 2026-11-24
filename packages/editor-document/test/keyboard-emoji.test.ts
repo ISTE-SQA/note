@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { keyboardEmoji, keyboardTools } from "../src/editor/keyboard-tools";
+import { hostEmoji } from "../src/editor/emoji-complete";
+import { keyboardTools } from "../src/editor/keyboard-tools";
 import { KEYBOARD_TARGET_EVENT, type KeyboardTarget, type PictureEmoji } from "../src/editor/keyboard-target";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -39,7 +40,7 @@ async function offered(extensions: Extension[]): Promise<KeyboardTarget> {
 
 describe("the host's own emoji in the keyboard's emoji panel", () => {
     it("hands over what the host finds for a search", async () => {
-        const target = await offered([keyboardEmoji.of((query) => ("partyparrot".includes(query) ? [PARROT] : []))]);
+        const target = await offered([hostEmoji.of((query) => ("partyparrot".includes(query) ? [PARROT] : []))]);
         expect(target.pictureEmoji?.("")).toEqual([PARROT]);
         expect(target.pictureEmoji?.("parr")).toEqual([PARROT]);
         expect(target.pictureEmoji?.("cat")).toEqual([]);
@@ -50,7 +51,7 @@ describe("the host's own emoji in the keyboard's emoji panel", () => {
     });
 
     it("inserts a picked one as its shortcode", async () => {
-        const target = await offered([keyboardEmoji.of(() => [PARROT])]);
+        const target = await offered([hostEmoji.of(() => [PARROT])]);
         target.emoji(PARROT.name);
         expect(view?.state.doc.toString()).toBe(":partyparrot:");
     });

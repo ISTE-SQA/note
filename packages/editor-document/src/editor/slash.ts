@@ -174,6 +174,12 @@ const slashTheme = EditorView.theme({
             lineHeight: 1
         },
 
+        // A host's own emoji is a picture, drawn the size the characters beside it are.
+        "& .cm-note-emoji-option-picture": {
+            blockSize: "1.25rem",
+            objectFit: "contain"
+        },
+
         "& .cm-completionDetail": {
             flex: "none",
             color: "var(--muted-foreground, #71717a)",
@@ -210,8 +216,9 @@ export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): 
         autocompletion({
             // The host's first. With `filter: false` — which every source here uses — CodeMirror orders
             // options by the order of the sources that produced them and ignores `boost`, so this
-            // order is the ranking: a server's own `:emoji:` above the standard ones a name also
-            // matches, and a chat server's `/poll` above `/table` at the start of a message.
+            // order is the ranking: a chat server's `/poll` above `/table` at the start of a message.
+            // A server's own `:emoji:` is not a host source: it is ranked with the standard ones in
+            // `emojiCompletions`, through the `hostEmoji` facet.
             override: [fromHosts, (context) => complete(context, commands), emojiCompletions],
             // The list is short and known; showing it the moment `/` is typed is the point.
             activateOnTyping: true,

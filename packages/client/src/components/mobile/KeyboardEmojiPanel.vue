@@ -8,8 +8,8 @@ import KeyboardPanelSearch from "@/components/mobile/KeyboardPanelSearch.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
- * The emoji panel in the keyboard's place (`MobileKeyboardBar.vue`): a search field, what was used
- * lately, and then every emoji in JoyPixels' order — faces first, flags last.
+ * The emoji panel in the keyboard's place (`MobileKeyboardBar.vue`): a search field, what is used
+ * most, and then every emoji in JoyPixels' order — faces first, flags last.
  *
  * A press inserts the shortcode, as `:ta` → 🎉 does, and leaves the panel up: emoji come in twos and
  * threes. The table is the editor model's, loaded the first time the panel opens rather than with the
@@ -23,36 +23,25 @@ import { computed, onMounted, ref, shallowRef } from "vue";
 
 const emit = defineEmits<{ pick: [name: string] }>();
 
-const RECENT_KEY = "note.keyboard.recent-emoji";
+/** How many of the most used the panel shows above the rest. */
 const RECENT_KEEP = 24;
 
 const table = shallowRef<typeof import("@note/editor-document/emoji")>();
 const all = shallowRef<Emoji[]>([]);
 const query = ref("");
-const recent = ref<string[]>(readRecent());
+/** Most used first, from the record every emoji picker shares (`emojiUse`): reactions and `:` picks count. */
+const recent = ref<string[]>([]);
 
 onMounted(async () => {
     const module = await import("@note/editor-document/emoji");
     table.value = module;
     all.value = module.pickerEmoji();
+    recent.value = module.emojiUse.ranked().slice(0, RECENT_KEEP);
 });
 
-function readRecent(): string[] {
-    try {
-        const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? "[]");
-        return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : [];
-    } catch {
-        return [];
-    }
-}
-
+/** Counts a press as a use. The row is left as it was until the panel opens again, so it does not jump. */
 function remember(name: string): void {
-    recent.value = [name, ...recent.value.filter((other) => other !== name)].slice(0, RECENT_KEEP);
-    try {
-        window.localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value));
-    } catch {
-        // A private window or blocked storage: the row of recent ones is a convenience, not a record.
-    }
+    table.value?.emojiUse.remember(name);
 }
 
 /** The host's own emoji, all of them: none in a document, the server's in a chat composer. */
@@ -102,7 +91,7 @@ const sections = computed<GridSection[]>(() => {
         return [{ emoji: [...own, ...standard] }];
     }
     const before: GridSection[] = [
-        ...(recentEmoji.value.length > 0 ? [{ title: "Recent", emoji: recentEmoji.value }] : []),
+        ...(recentEmoji.value.length > 0 ? [{ title: "Frequently used", emoji: recentEmoji.value }] : []),
         ...(own.length > 0 ? [{ title: "Custom", emoji: own }] : [])
     ];
     return before.length === 0 ? [{ emoji: standard }] : [...before, { title: "All", emoji: standard }];

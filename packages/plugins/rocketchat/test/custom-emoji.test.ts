@@ -1,11 +1,11 @@
 import { CompletionContext } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
+import { emojiCompletions, hostEmoji } from "@note/editor-document";
 import { noteMarkdownExtensions } from "@note/editor-model";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { customEmojiSet, indexCustomEmoji, readCustomEmoji, searchCustomEmoji } from "../src/lib/custom-emoji.js";
-import { customEmojiCompletions } from "../src/lib/custom-emoji-complete.js";
 
 /**
  * A server's custom emoji as the browser reads them off the server container (`custom-emoji.ts`):
@@ -54,14 +54,21 @@ describe("custom emoji in the composer's completion", () => {
     const language = markdown({ extensions: noteMarkdownExtensions });
 
     function offered(doc: string): string[] | null {
-        const state = EditorState.create({ doc, extensions: [language] });
-        const result = customEmojiCompletions(() => list)(new CompletionContext(state, doc.length, false));
-        return result && !(result instanceof Promise) ? result.options.map((option) => option.label) : null;
+        const pictures = hostEmoji.of((query) =>
+            searchCustomEmoji(list, query).map((emoji) => ({ name: emoji.name, src: "/p", aliases: emoji.aliases }))
+        );
+        const state = EditorState.create({ doc, extensions: [language, pictures] });
+        const result = emojiCompletions(new CompletionContext(state, doc.length, false));
+        // Only the server's own here; the standard ones a name also matches are `emoji.test.ts`'s.
+        return result
+            ? result.options.filter((option) => option.detail === "custom").map((option) => option.label)
+            : null;
     }
 
     it("offers the server's emoji after a colon and two characters", () => {
         expect(offered("ship :sq")).toEqual([":shipit:"]);
         expect(offered(":par")).toEqual([":party:", ":partyparrot:"]);
+        expect(offered(":squ")).toEqual([":shipit:"]);
     });
 
     it("stays shut for one character, after a word, and in code", () => {

@@ -29,6 +29,8 @@ export interface PictureEmoji {
     name: string;
     /** Same-origin, like every image a plugin may show. */
     src: string;
+    /** Other names that draw it, for ranking a match on one of them below a match on the name. */
+    aliases?: string[];
 }
 
 export interface KeyboardTarget {

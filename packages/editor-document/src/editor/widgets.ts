@@ -515,6 +515,16 @@ function wrapBlock(view: EditorView, host: HTMLElement): HTMLElement {
     return root;
 }
 
+interface Drawing {
+    /** The shell's mount, resolving to its disposer. */
+    dispose?: Promise<() => void>;
+    /** A card's size watcher. */
+    unwatch?: () => void;
+}
+
+/** What each DOM an {@link EmbedWidget} drew is holding, keyed by the element `toDOM` returned. */
+const drawings = new WeakMap<HTMLElement, Drawing>();
+
 /**
  * An embedded container (§3.3), mounted by the shell.
  *
@@ -524,11 +534,16 @@ function wrapBlock(view: EditorView, host: HTMLElement): HTMLElement {
  * The mount is asynchronous and the widget can be discarded before it resolves, so the disposer is
  * stored as a promise and `destroy` chains onto it. Dropping that would leak a container instance —
  * and with it a CRDT subscription — every time an embed scrolled out of the viewport.
+ *
+ * **Kept per drawing, not per widget** ({@link drawings}). One widget is drawn more than once: live
+ * preview hands CodeMirror the same instance for a line it did not change, and a line redrawn for
+ * another reason — a line decoration arriving, as the rule a block drop draws does — calls `toDOM`
+ * again on it before `destroy` is called for the old DOM. Held on the instance, the second mount
+ * overwrote the first's disposer and the old DOM's `destroy` then took down the **new** mount: a
+ * badge whose page was dragged over went blank, an empty shadow root holding its place in the line,
+ * and stayed that way (reported 2026-11-24, "existing references become invisible when I drag").
  */
 export class EmbedWidget extends WidgetType {
-    private dispose: Promise<() => void> | undefined;
-    private unwatch: (() => void) | undefined;
-
     constructor(
         private readonly ref: EmbedRef,
         private readonly render: EmbedRenderer | undefined,
@@ -594,12 +609,14 @@ export class EmbedWidget extends WidgetType {
             attachReferenceMenu(view, host);
         }
 
+        const drawing: Drawing = {};
+        drawings.set(root, drawing);
         if (this.block) {
             // Started before the mount rather than after it, because two of the three things it
             // measures are true of an empty card: where its trailing edge is, which is where the
             // resize handle stands, and where the ⋯ button goes. The observer catches the rest when
             // the container arrives and every time it changes size afterwards.
-            this.unwatch = watchCard(view, root, host, sizeKey(this.ref));
+            drawing.unwatch = watchCard(view, root, host, sizeKey(this.ref));
         }
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service
@@ -617,25 +634,25 @@ export class EmbedWidget extends WidgetType {
         //
         // `link` mode asks for a **reference** instead: the shell draws the container as a badge, and
         // nothing of the container itself is mounted (§7.1).
-        this.dispose = this.render(this.ref.containerId, host, {
+        drawing.dispose = this.render(this.ref.containerId, host, {
             mode: this.ref.mode === "link" ? "reference" : "embed",
             readonly: view.state.readOnly
         });
-        this.dispose.catch(() => {
+        drawing.dispose.catch(() => {
             host.textContent = "This container could not be loaded.";
             host.classList.add("cm-note-embed-failed");
         });
         return root;
     }
 
-    override destroy(): void {
-        this.unwatch?.();
-        this.unwatch = undefined;
-        const pending = this.dispose;
-        this.dispose = undefined;
+    /** Tears down the mount drawn into `dom`, and only that one — see the class comment. */
+    override destroy(dom: HTMLElement): void {
+        const drawing = drawings.get(dom);
+        drawings.delete(dom);
+        drawing?.unwatch?.();
         // best-effort: a render that failed already said so in the card, and a teardown that throws
         // has nothing left to tear down for
-        void pending?.then((dispose) => dispose()).catch(() => undefined);
+        void drawing?.dispose?.then((dispose) => dispose()).catch(() => undefined);
     }
 
     /** Clicks, drags and keystrokes inside an embed belong to the embedded container, not to us. */

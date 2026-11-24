@@ -27,6 +27,7 @@ import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import { describe, readAhead, type Row, type RowSource } from "./mail-list/rows";
 import { revealHere, showRevealed, type RevealScope } from "./mail-list/reveal";
 import { followTree, type FollowedList } from "./mail-list/tree-follow";
+import { useTextMatches } from "./mail-list/text-matches";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -224,11 +225,13 @@ const revealed = props.ctx.view.ref<string | undefined>(scope("reveal"), undefin
  * It used to filter the rows in hand on subject, sender **and** preview. That searched the whole
  * folder only because the whole folder was in memory; with pages taken as they are scrolled to, the
  * same code would search the part somebody had already seen and quietly miss the rest — a search
- * that is wrong in a way nothing on screen would say. The platform's `query` is complete instead,
- * and narrower: it matches the subject and the people on the row — sender and recipients, which the
- * manifest names as `filterFields` — but not the preview.
+ * that is wrong in a way nothing on screen would say. The platform's `query` is complete instead: it
+ * matches what a row shows — the subject, the people, the preview — which the manifest names as
+ * `filterFields`. The rest of a mail's text is the full-text index's, and its hits follow the
+ * listing's rows (`useTextMatches`), so the box is a search of the mail and not of its addresses.
  */
-const shown = computed(() => rows.value);
+const fromText = useTextMatches({ ctx: props.ctx, source: rowSource, folderId, query: filter, listed: rows });
+const shown = computed(() => (filter.value.trim() ? [...rows.value, ...fromText.value] : rows.value));
 
 /**
  * The rows in the DOM: the ones the reader can see, and a screenful either side of them.
@@ -1155,13 +1158,12 @@ onMounted(() => {
                     <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
                     <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
                     <p
-                        v-else-if="rows.length === 0 && filter.trim()"
+                        v-else-if="shown.length === 0 && filter.trim()"
                         class="px-[0.1rem] py-2 text-muted-foreground select-none"
                     >
-                        No subject, sender or recipient in this folder matches “{{ filter }}”. Search (Ctrl+K) reads the
-                        mail itself, and asks the mail server too.
+                        No mail in this folder matches “{{ filter }}”. Search (Ctrl+K) asks the mail server too.
                     </p>
-                    <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
+                    <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                         Nothing mirrored here yet. The server checks every minute; the button checks now.
                     </p>
 

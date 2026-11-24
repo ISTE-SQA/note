@@ -132,7 +132,17 @@ export interface ContainerApi {
      * you type has to search from inside the editor, and the alternative is `ui.pickContainer`, which
      * is a modal and stops what you were doing.
      */
-    search(query: string, options?: { types?: string[]; limit?: number }): Promise<FoundContainer[]>;
+    search(
+        query: string,
+        options?: {
+            types?: string[];
+            limit?: number;
+            /** Only this container and what is beneath it — a mail folder searching its own mail. */
+            container?: string;
+            /** Abandons the request. A box that searches as you type passes one per keystroke. */
+            signal?: AbortSignal;
+        }
+    ): Promise<FoundContainer[]>;
     /**
      * What the **upstream** behind a container has, past what has been mirrored (ADR 0062).
      *

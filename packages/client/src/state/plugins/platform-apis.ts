@@ -131,11 +131,15 @@ export const containerApi: ContainerApi = {
         }
     },
     async search(query, options) {
-        const response = await api.search({
-            q: query,
-            ...(options?.types && { type: options.types }),
-            limit: options?.limit ?? 10
-        });
+        const response = await api.search(
+            {
+                q: query,
+                ...(options?.types && { type: options.types }),
+                ...(options?.container && { container: options.container }),
+                limit: options?.limit ?? 10
+            },
+            options?.signal
+        );
         return response.hits.map((hit) => ({ id: hit.containerId, type: hit.type, title: hit.title }));
     },
     /**

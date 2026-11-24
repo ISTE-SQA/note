@@ -479,9 +479,15 @@ run: there is no such operation, in a graph or anywhere else.`
             // Its text is every message in the conversation — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
-            // A folder's filter finds a conversation by who wrote its latest mail and to whom — the people
-            // its row names — as well as by its subject.
-            filterFields: ["summary.latest.from", "summary.latest.fromName", "summary.latest.to"],
+            // A folder's filter finds a conversation by everything its row shows: the subject, who wrote its
+            // latest mail and to whom, and the opening of what it says (the preview). The rest of the text
+            // is the full-text index's, which the list asks as well.
+            filterFields: [
+                "summary.latest.from",
+                "summary.latest.fromName",
+                "summary.latest.to",
+                "summary.latest.preview"
+            ],
             name: "Mail thread",
             icon: "messages-square",
             creatableIn: ["mail-folder"],
@@ -496,9 +502,9 @@ run: there is no such operation, in a graph or anywhere else.`
             // worse outcome: search, the agent's `write-a-reply` skill and every reply built from it then
             // read a subject the mail does not have.
             derived: true,
-            // A folder lists its mails as links to these, and its filter matches the sender and the
-            // recipients through the link — the names on the row — as well as the subject.
-            filterFields: ["from", "fromName", "to"],
+            // A folder lists its mails as links to these, and its filter matches through the link what the
+            // row shows — the subject, the sender, the recipients (cc too) and the preview.
+            filterFields: ["from", "fromName", "to", "cc", "preview"],
             name: "Mail message",
             icon: "mail",
             // A conversation and nothing else (ADR 0027). A message's parent *is* the conversation

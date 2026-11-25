@@ -37,17 +37,28 @@ month.**
 - **Why it was invisible.** `LLM_MODELS` is set, so `GET /api/agent/models` answers `200` with
   `provider: litellm` from configuration **without calling the gateway at all**. The selector looked
   healthy and litellm *was* healthy; only a real turn touched the address.
-- **Why it got lost**, which is the part worth keeping. The address has never existed in a committed
-  file — `git log -S "dgx.sqa" --all` is empty — and the only two places it lived were the gitignored
-  `infra/tofu/litellm-access.md` and the stale `terraform-nkc.tfstate` (which still records the dead
-  `http://dgx…:4000`). `terraform.tfvars` never set `llm_base_url`, so every apply took the
-  `variables.tf` default, and committed configuration here names hosts as `example.org`
-  placeholders — so what the deployment got was a placeholder, indistinguishable in a Deployment from
-  a value somebody chose. The 2026-10-20
-  fix — the one recorded above as "the LLM gateway moved to 443, which is what was wrong with the
-  agent" — changed that default's **scheme and port** and left the host: it swapped one name that
-  does not resolve for another. That entry's claim of a verified live turn cannot be reconciled with
-  the state file, which has carried the placeholder since at least serial 895; treat it as wrong.
+- **Why it got lost, established afterwards and not what the first pass said.** The address was
+  **right until 2026-10-20**, and the fix of that date is what made it wrong. It lived in the
+  gitignored `terraform.tfvars`, on `:4000`, where git cannot see it. Two independent proofs: the
+  2026-10-09 entry below records the in-pod DNS answer as `2001:7c0:2015:217:2::245`, which is
+  **exactly** the gateway's real AAAA record today (its IPv4 in that entry, `192.0.2.45`, is
+  TEST-NET-1 — sanitised, where the IPv6 was not); and `terraform-nkc.tfstate` still records
+  `http://dgx.sqa…:4000` as a deployed env value, which can only have come from a tfvars or a `-var`
+  at apply time, because committed configuration has never held that host (`git log -S "dgx.sqa"
+  --all` is empty).
+- **So the sequence was: the institute moved the gateway to 443, and `:4000` began refusing
+  connections** — a real, external breakage with the same `fetch failed` symptom. The 2026-10-20
+  session diagnosed that correctly and then changed the wrong file: it edited the **default** in
+  `variables.tf` and recorded "terraform.tfvars never set it". The tfvars value stopped being
+  supplied in the course of that session, which is also why its apply showed exactly one env diff
+  instead of none. That entry's claim of a verified live turn cannot be reconciled with a pod that
+  answers ENOTFOUND; treat it as wrong.
+- **What made that mistake available is the sanitisation convention.** Committed prose writes this
+  gateway as `llm.example.org` — ADR 0150, every STATUS entry, both probe scripts — and the
+  placeholder default was the same string. In `variables.tf` a placeholder and the sanitised name of
+  the real address are therefore indistinguishable on sight, so "fix the host in the default" is a
+  change that cannot be made correctly and cannot be seen to be wrong. Which is why the fix is a
+  variable with **no default at all** rather than a better one.
 - **And nothing could catch it**, because both probe scripts *also* defaulted to
   `https://llm.example.org` and read only the key out of the tfvars. Every probe in that entry passed
   with the real address typed as `$1`, testing an address no deployment used.

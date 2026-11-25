@@ -59,6 +59,16 @@ month.**
   for the cross-variable reference that second validation needs. Both probe scripts now default to
   the configured `llm_base_url` and refuse to run without one — `./llm-probe.sh` with no arguments
   reports `200 "I'm alive!"` and 30 models against the real gateway.
+- **The apply then failed for an unrelated reason worth writing down**: `jq: command not found`,
+  from `data.external.image_digests`. jq is installed and answering — in Git Bash. Terraform resolves
+  the `bash` in `images.tf` out of PATH, and from PowerShell the first match is
+  `C:/windows/system32/bash.exe`, the **WSL launcher**: a different machine, with neither jq nor curl.
+  So the interpreter is now `var.bash_program` (default `bash`), pinned in the tfvars on this
+  workstation to `C:/Program Files/Git/bin/bash.exe`, and the script's tool preflight was moved
+  **above** its own first `jq` call — it ran after, so the first thing anybody saw was
+  `line 19: jq: command not found` rather than the message written for exactly this case. A plan from
+  PowerShell now succeeds and is the same single diff. README prerequisites say so too.
+
 - **Not applied from this session**: the plan is `5 to add, 1 to change, 0 to destroy` — the five
   bootstrap Jobs as ever, and `kubernetes_deployment.server` with `LLM_BASE_URL` as its only diff
   (image unchanged, verified in the plan JSON). The apply is the one step left, and the check after

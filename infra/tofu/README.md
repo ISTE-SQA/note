@@ -81,9 +81,14 @@ server and everything else to the client.
 
 ## Prerequisites
 
-- OpenTofu ≥ 1.8, `kubectl`, `curl` and `jq` on the machine that applies. **No Docker** — it stopped
+- OpenTofu ≥ 1.9, `kubectl`, `curl` and `jq` on the machine that applies. **No Docker** — it stopped
   being a prerequisite when the images stopped being built here. `scripts/publish-images.sh` needs
   one, and nothing else does.
+- **On Windows, set `bash_program`.** A plan runs `scripts/image-digests.sh` through the `bash` it
+  finds on PATH, and the first one there is `C:/windows/system32/bash.exe` — the WSL launcher, which
+  has neither `jq` nor `curl` however well they work in Git Bash. The symptom is a plan that fails
+  with `jq: command not found` while jq is installed and answering;
+  `bash_program = "C:/Program Files/Git/bin/bash.exe"` in the tfvars is the fix.
 - **A GitLab project with its container registry enabled, and a release published from it.** See
   [Where the images come from](#where-the-images-come-from) — that is the section to read first.
 - A cluster, and a kubeconfig for it.

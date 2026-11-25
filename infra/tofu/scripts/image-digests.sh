@@ -13,17 +13,24 @@
 # per image and a single token for all twelve is not a thing that exists.
 set -euo pipefail
 
+# The preflight comes before the first `jq`, and names the shell that is missing it rather than
+# only the tool. Terraform resolves the `bash` in images.tf out of PATH, and on Windows the first
+# match is `C:/windows/system32/bash.exe` - the WSL launcher, a different machine with none of
+# these tools installed, while jq and curl sit in Git Bash's PATH a metre away. The error that cost
+# an apply was `line 19: jq: command not found`, which reads as "install jq" when jq was installed
+# and working. `bash_program` in the tofu configuration pins the interpreter.
+for tool in curl jq; do
+    command -v "$tool" >/dev/null || {
+        echo "image-digests.sh needs $tool, and ran under ${BASH:-bash} ($(uname -o 2>/dev/null || echo unknown))." >&2
+        echo "On Windows that is usually WSL bash rather than Git Bash: set bash_program in your tfvars." >&2
+        exit 1
+    }
+done
+
 # `tr -d '\r'` after every `jq -r`: a native `jq.exe` run from Git Bash ends its lines in CRLF, so the
 # eval below would hand every variable a trailing carriage return and the bearer token would carry
 # one into the Authorization header — a 401 that reads exactly like a credential without access.
 eval "$(jq -r '@sh "REGISTRY=\(.registry) REPO=\(.repo) TAG=\(.tag) IMAGES=\(.images) USERNAME=\(.username) TOKEN=\(.token)"' | tr -d '\r')"
-
-for tool in curl jq; do
-    command -v "$tool" >/dev/null || {
-        echo "image-digests.sh needs $tool" >&2
-        exit 1
-    }
-done
 
 # The manifest types worth accepting. Without these the registry is entitled to answer with a
 # schema-1 manifest, whose digest is a different string for the same image — so the deployment would

@@ -135,6 +135,11 @@ image_tag = "v1.0.2"
 # of a re-cut tag, and what turns "that release was never published" into a plan that fails by name.
 # pin_digests = true
 
+# Which bash runs scripts/image-digests.sh while pin_digests is on. The default, `bash`, is resolved
+# out of PATH — and on Windows that is WSL's bash, which has neither jq nor curl, so a plan fails
+# with `jq: command not found` while both work in Git Bash.
+# bash_program = "C:/Program Files/Git/bin/bash.exe"
+
 # ---------------------------------------------------------------------------------------------
 # The LLM gateway — external, not deployed here
 # ---------------------------------------------------------------------------------------------

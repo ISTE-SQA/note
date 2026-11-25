@@ -501,6 +501,21 @@ variable "redis_credential_rotation" {
 # The LLM gateway — external, not deployed here.
 # ---------------------------------------------------------------------------------------------
 
+variable "bash_program" {
+  description = <<-EOT
+    The shell that runs `scripts/image-digests.sh`, which every plan needs while `pin_digests` is on.
+
+    `bash` is resolved out of PATH, and on Windows the first match is `C:/windows/system32/bash.exe`
+    — the **WSL launcher**: a different machine, with neither `jq` nor `curl` installed, while both
+    sit in Git Bash's PATH a metre away. So a plan from PowerShell failed with
+    `jq: command not found` while jq was installed and answering (2026-11-25). Pin the interpreter
+    here when the applying machine has more than one — on that workstation,
+    `bash_program = "C:/Program Files/Git/bin/bash.exe"`.
+  EOT
+  type        = string
+  default     = "bash"
+}
+
 variable "llm_provider" {
   description = <<-EOT
     LLM_PROVIDER — who answers the agent. `litellm` is every real deployment, and is the default

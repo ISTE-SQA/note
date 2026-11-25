@@ -45,7 +45,7 @@ locals {
 data "external" "image_digests" {
   count = var.pin_digests ? 1 : 0
 
-  program = ["bash", "${path.module}/scripts/image-digests.sh"]
+  program = [var.bash_program, "${path.module}/scripts/image-digests.sh"]
 
   query = {
     registry = var.gitlab_registry_host

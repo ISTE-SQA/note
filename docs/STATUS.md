@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-25 — cluster6 on `v1.0.54`; desktop 1.0.39 and android 1.0.21 published.** Apply was 5
+added, 12 changed, nothing destroyed; all twelve workloads carry the v1.0.54 digests
+(`server@0bfd83cd`), the five bootstrap Jobs completed, and every pod rolled with no restarts. All
+thirteen plugins resolve their content-hashed entry with a 200, which mattered more than usual: 15
+files under `packages/plugins` and 21 under `packages/editor-document` changed, so every hash moved
+and a missed `plugins-sync` would have broken every container of those types. Shell build went
+`9ffdfa95` to `ed5d420c`. `infra/tofu`, `.gitlab-ci.yml` and `drizzle` are untouched by the eight
+commits, so there was no config drift and `migrate` had nothing to do.
+
+Both natives were rebuilt for one file: `packages/desktop/src/store/model.ts` (+97/-27, with 51 lines
+of new tests) — a filtered listing no longer stalls the copy's one connection. Main-process code, so
+it reaches no installed app without an installer and no phone without an APK. Published `sha512` for
+`Note Setup 1.0.39.exe` matches the bytes on disk, both artefacts serve a 200 with the right
+`Content-Length`, and no `nativeContract` raise was needed (app 5, shell 3).
+
+**An image's `org.opencontainers.image.revision` label is how to tell what a tag contains.** Deciding
+whether a redeploy was due had been a comparison of the image's build timestamp against commit dates,
+which is circumstantial. The label on `server:v1.0.54` reads `8ddf2ff1`, exactly `origin/main`, and
+settles it outright. Read the label, not the clock.
+
+**The rollback target is `v1.0.53`.** `v1.0.52` has been swept; the registry keeps two tags per image
+by date, so the tag behind the one deployed is all there is.
+
 **2026-11-24 — cluster6 on `v1.0.53`; desktop 1.0.38 and android 1.0.20 published.** All twelve
 workloads carry the v1.0.53 digests (`server@2fa97f5d`), the five bootstrap Jobs completed, and every
 pod rolled with no restarts; Postgres, Redis, rustfs and nginx were untouched. The redeploy hazard was

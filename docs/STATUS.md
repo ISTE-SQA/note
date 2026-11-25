@@ -22,6 +22,48 @@ Not done: waking the Android core on an FCM push to prefetch while the app is in
 Kotlin + an APK, and a call on whether it may run on metered networks — ADR 0211 says unmetered by
 default). The RC notification-open fixes came from reading the code, not a reproduction.
 
+**2026-11-25 (later) — the agent was pointed at `llm.example.org`, which does not exist. For a
+month.**
+
+- **The symptom** was `fetch failed` in the chat and nothing else. The server log carried the cause
+  the UI dropped: `TypeError: fetch failed / caused by: getaddrinfo ENOTFOUND llm.example.org`, and
+  `"a workflow model step failed; asking again"` three times per workflow step.
+- **Proved from inside the running pod**, which is where it has to be proved: `llm.example.org` is
+  ENOTFOUND, while `dgx.sqa.iste.uni-stuttgart.de` resolves to 129.69.217.245, answers
+  `/health/liveliness` with `200 "I'm alive!"`, and answers `/v1/models` with the pod's own
+  `LLM_API_KEY` with `200`, **30 model groups**, `qwen-38-27B` among them. `git.sqa…` and
+  `registry.npmjs.org` resolve from the same pod, so this was never DNS, egress, TLS or the key —
+  only the configured name.
+- **Why it was invisible.** `LLM_MODELS` is set, so `GET /api/agent/models` answers `200` with
+  `provider: litellm` from configuration **without calling the gateway at all**. The selector looked
+  healthy and litellm *was* healthy; only a real turn touched the address.
+- **Why it got lost**, which is the part worth keeping. The address has never existed in a committed
+  file — `git log -S "dgx.sqa" --all` is empty — and the only two places it lived were the gitignored
+  `infra/tofu/litellm-access.md` and the stale `terraform-nkc.tfstate` (which still records the dead
+  `http://dgx…:4000`). `terraform.tfvars` never set `llm_base_url`, so every apply took the
+  `variables.tf` default, and committed configuration here names hosts as `example.org`
+  placeholders — so what the deployment got was a placeholder, indistinguishable in a Deployment from
+  a value somebody chose. The 2026-10-20
+  fix — the one recorded above as "the LLM gateway moved to 443, which is what was wrong with the
+  agent" — changed that default's **scheme and port** and left the host: it swapped one name that
+  does not resolve for another. That entry's claim of a verified live turn cannot be reconciled with
+  the state file, which has carried the placeholder since at least serial 895; treat it as wrong.
+- **And nothing could catch it**, because both probe scripts *also* defaulted to
+  `https://llm.example.org` and read only the key out of the tfvars. Every probe in that entry passed
+  with the real address typed as `$1`, testing an address no deployment used.
+- **Fixed in four places.** `llm_base_url` is set in `terraform.tfvars` (and in
+  `terraform-nkc.tfvars` and `rollback-212.tfvars`, so neither a second instance nor a rollback
+  reintroduces it); `variables.tf` has **no default any more** and two validations — a URL shape, and
+  a ban on the reserved documentation domains that applies when `llm_provider` is `litellm`, so an
+  unset or placeholder address now fails the plan rather than the turn. `required_version` is `>= 1.9.0`
+  for the cross-variable reference that second validation needs. Both probe scripts now default to
+  the configured `llm_base_url` and refuse to run without one — `./llm-probe.sh` with no arguments
+  reports `200 "I'm alive!"` and 30 models against the real gateway.
+- **Not applied from this session**: the plan is `5 to add, 1 to change, 0 to destroy` — the five
+  bootstrap Jobs as ever, and `kubernetes_deployment.server` with `LLM_BASE_URL` as its only diff
+  (image unchanged, verified in the plan JSON). The apply is the one step left, and the check after
+  it is a real agent turn, not `/api/agent/models`, which is 200 either way.
+
 **2026-11-25 — cluster6 on `v1.0.54`; desktop 1.0.39 and android 1.0.21 published.** Apply was 5
 added, 12 changed, nothing destroyed; all twelve workloads carry the v1.0.54 digests
 (`server@0bfd83cd`), the five bootstrap Jobs completed, and every pod rolled with no restarts. All

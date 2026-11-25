@@ -4,18 +4,26 @@
 # ask it. A pass is `finish_reason: "tool_calls"` with the id echoed in the arguments; a group that
 # cannot is an immediate empty `finish_reason: "stop"`.
 #
-#   ./llm-toolcall.sh                                     # the deployment's own model
-#   ./llm-toolcall.sh https://llm.example.org gpt-oss-120b
+#   ./llm-toolcall.sh                                     # this deployment's gateway and model
+#   ./llm-toolcall.sh "" gpt-oss-120b                     # ...another model, same gateway
+#   ./llm-toolcall.sh https://other.example gpt-oss-120b
 set -eu
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-base="${1:-https://llm.example.org}"
 tfvar() {
     sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$here/terraform.tfvars" | head -1
 }
+# `${1:-}` then `${base:-}`, so both an absent $1 and the documented empty one fall back.
+base="${1:-}"
+base="${base:-$(tfvar llm_base_url)}"
 key=$(tfvar llm_api_key)
 model="${2:-$(tfvar llm_model)}"
 model="${model:-qwen-38-27B}"
+
+if [ -z "$base" ]; then
+    echo "no llm_base_url in $here/terraform.tfvars, and none given as \$1" >&2
+    exit 1
+fi
 
 if [ -z "$key" ]; then
     echo "no llm_api_key in $here/terraform.tfvars" >&2

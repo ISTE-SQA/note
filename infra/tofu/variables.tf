@@ -524,17 +524,35 @@ variable "llm_base_url" {
     The LiteLLM proxy the agent talks to. Reachable from the cluster; nothing in this configuration
     runs it.
 
-    **HTTPS on 443, and no longer `:4000`** (2026-10-20). The institute moved the gateway and the
-    old port stopped accepting connections outright, so every agent turn on the deployed instance
-    failed at the transport with nothing in the repository to blame. The new address answers
-    `/health/liveliness` and serves the same 29 model groups to the same virtual key.
+    **No default, on purpose** (2026-11-25). There was one, `https://llm.example.org`, and it is
+    what the production instance ran on for over a month: `terraform.tfvars` never set this
+    variable, so every apply handed `note-server` a hostname that does not exist, and every agent
+    turn died at the transport with `getaddrinfo ENOTFOUND` while the gateway itself was healthy and
+    the model selector — answered from `LLM_MODELS` without calling the gateway — looked fine.
+    Committed configuration here names hosts as `example.org` placeholders, so the default could only
+    ever be one, and a placeholder default is indistinguishable from a configured value once it is in
+    a Deployment. The address is per-instance: it belongs in the gitignored tfvars beside this
+    configuration, and an unset variable now fails the plan rather than the turn.
 
-    The `:4000` in `.env.example`, in the server's own default and in `docker-compose.yaml` is a
-    different gateway — the one the dev stack runs locally, with a `mock` model and no GPU. Leave
-    those alone.
+    **HTTPS on 443, and not `:4000`** (2026-10-20): the institute moved the gateway and the old port
+    refuses connections outright. The `:4000` in `.env.example`, in the server's own default and in
+    `docker-compose.yaml` is a different gateway — the one the dev stack runs locally, with a `mock`
+    model and no GPU. Leave those alone.
   EOT
   type        = string
-  default     = "https://llm.example.org"
+
+  validation {
+    condition     = can(regex("^https?://[^/]+", var.llm_base_url))
+    error_message = "llm_base_url must be a URL with a scheme and a host, e.g. \"https://llm.internal\"."
+  }
+
+  # The placeholder ban, and the reason this variable has a second validation at all: a reserved
+  # documentation domain resolves nowhere, so deploying one is a guaranteed outage that no health
+  # check sees. Only `litellm` consults the URL, so a `mock` deployment may still name anything.
+  validation {
+    condition     = var.llm_provider != "litellm" || !can(regex("(^|[.])example[.](org|com|net)(:[0-9]+)?/?$", var.llm_base_url))
+    error_message = "llm_base_url is the documentation placeholder; set the real gateway in terraform.tfvars."
+  }
 }
 
 variable "llm_api_key" {

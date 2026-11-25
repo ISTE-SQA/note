@@ -139,10 +139,13 @@ image_tag = "v1.0.2"
 # The LLM gateway — external, not deployed here
 # ---------------------------------------------------------------------------------------------
 
-# HTTPS on 443 since 2026-10-20, when the institute moved the gateway off `:4000` — the old port
-# refuses connections, so an instance left pointing at it fails every agent turn at the transport.
-# llm_base_url = "https://llm.example.org"
-llm_api_key = ""
+# REQUIRED when llm_provider is `litellm` (the default). `variables.tf` carries no default: the one
+# it used to carry was the placeholder below, and the production instance deployed it for a month —
+# every agent turn failing at `getaddrinfo` while the gateway was healthy (2026-11-25). The address
+# is per-instance, so it is set here and not in committed configuration. HTTPS on 443 since
+# 2026-10-20, when the gateway moved off `:4000`.
+llm_base_url = "https://llm.example.org"
+llm_api_key  = ""
 
 # A model that cannot call tools is useless here: everything the agent does is a tool call, and a
 # group that ignores the `tools` array produces a chat that talks and does nothing. `qwen-38-27B` is

@@ -1,5 +1,7 @@
 terraform {
-  required_version = ">= 1.8.0"
+  # 1.9 is the floor because `llm_base_url`'s validation references `llm_provider`, and
+  # cross-variable validation landed in Terraform 1.9 / OpenTofu 1.9.
+  required_version = ">= 1.9.0"
 
   required_providers {
     kubernetes = {

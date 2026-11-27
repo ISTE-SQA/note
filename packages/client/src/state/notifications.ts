@@ -154,6 +154,9 @@ function receive(core: StoreCore, notification: Notification, unreadCount: numbe
         // said a second time, marked unread again. One that arrives already read is a row the
         // server is correcting, not news.
         core.options.announce?.(notification, { centreOpen: core.centreOpen.value });
+        if (notification.containerId) {
+            core.options.prefetch?.(notification.containerId);
+        }
     }
 }
 
@@ -312,6 +315,11 @@ const store = createNotificationStore({
                 announceUnlessSeen(notification, () => announceNotification(notification, context))
             )
             .catch((error: unknown) => logger.warn("could not decide whether to show a notification", error)),
+    // Imported when it is needed, like `open` below: it reaches the plugin loader and the store.
+    prefetch: (containerId) =>
+        void import("@/state/notifications/prefetch")
+            .then(({ prefetchNotified }) => prefetchNotified(containerId))
+            .catch((error: unknown) => logger.debug("could not prefetch a notification's container", error)),
     async open(containerId: string): Promise<void> {
         // Imported at the point of use rather than at the top of the file: `navigate` pulls in the
         // router, whose history object needs a `window` at module scope, and this module is unit

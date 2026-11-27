@@ -117,6 +117,8 @@ let notices: string[];
 let openFails: boolean;
 /** What was handed to the announcer, with the centre state it was handed alongside. */
 let announced: { id: string; centreOpen: boolean }[];
+/** The containers handed over to be made ready before they are opened. */
+let prefetched: string[];
 
 beforeEach(() => {
     api = new FakeApi();
@@ -124,6 +126,7 @@ beforeEach(() => {
     opened = [];
     notices = [];
     announced = [];
+    prefetched = [];
     openFails = false;
     let listener: (message: ServerMessage) => void = () => {};
     push = (message) => listener(message);
@@ -143,7 +146,8 @@ beforeEach(() => {
             opened.push(id);
         },
         notice: (message) => notices.push(message),
-        announce: (notification, context) => announced.push({ id: notification.id, centreOpen: context.centreOpen })
+        announce: (notification, context) => announced.push({ id: notification.id, centreOpen: context.centreOpen }),
+        prefetch: (id) => prefetched.push(id)
     });
 });
 
@@ -576,6 +580,16 @@ describe("announcing an arrival", () => {
         push(notification(1, { count: 2, updatedAt: "2026-08-12T12:00:00.000Z" }));
 
         expect(announced).toEqual([{ id: first, centreOpen: false }]);
+    });
+
+    it("makes what an arrival is about ready before it is opened, and not what was already read", async () => {
+        await store.ensureLoaded();
+
+        push(notification(1));
+        push(notification(1, { id: second, readAt: "2026-08-12T10:30:00.000Z" }));
+        push(notification(1, { id: "01912f00-0000-7000-8000-0000000000a3", containerId: null }));
+
+        expect(prefetched).toEqual([containerId]);
     });
 
     it("stays quiet about one that arrives already read", async () => {

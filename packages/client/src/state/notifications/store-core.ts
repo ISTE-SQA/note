@@ -52,6 +52,11 @@ export interface NotificationStoreOptions {
     retract?: (ids: readonly string[] | "all") => void;
     /** What "open what this is about" means. The shell passes `openContainer`. */
     open?: (containerId: string) => Promise<void>;
+    /**
+     * Told the container of every notification that arrives unread, to make it ready before it is
+     * opened (`notifications/prefetch.ts`). Best effort; the store does not wait for it.
+     */
+    prefetch?: (containerId: string) => void;
     notice?: NotificationNotice;
     /**
      * Told about every notification that *arrives* — a new row, or one the server re-raised — so that

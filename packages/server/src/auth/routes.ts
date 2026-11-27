@@ -32,7 +32,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { normalizeIP } from "@fastify/rate-limit";
-import { unauthorized } from "../http/errors.js";
+import { AppError, unauthorized } from "../http/errors.js";
 import {
     downloadCookieName,
     downloadCookieOptions,
@@ -165,8 +165,13 @@ function registerSessionRoutes(app: FastifyInstance): void {
                 const issued = await app.authService.refresh(token, sessionMeta(request));
                 return sendSession(app, reply, issued);
             } catch (error) {
-                // A refresh that fails leaves a cookie behind that will fail forever. Clear it so the
-                // client lands on the login screen instead of retrying on every page load.
+                // A refresh the server *refused* leaves a cookie behind that will fail forever. Clear it
+                // so the client lands on the login screen instead of retrying on every page load. Only
+                // a refusal: a database blip answered 500 used to clear a perfectly good session too,
+                // and the app then signed out at its next refresh (2026-11-27).
+                if (!(error instanceof AppError) || (error.statusCode !== 401 && error.statusCode !== 403)) {
+                    throw error;
+                }
                 void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
                 void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
                 void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));

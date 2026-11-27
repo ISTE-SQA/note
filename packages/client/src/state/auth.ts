@@ -176,7 +176,8 @@ export async function restoreSession(): Promise<void> {
             }
             return;
         }
-        const result = await refreshPatiently();
+        const answer = await refreshPatiently();
+        const result = answer === "unreachable" ? undefined : answer;
         if (result) {
             adopt(result);
         } else {
@@ -215,6 +216,13 @@ async function fromThisMachine(): Promise<{ session: AuthResult; local: boolean 
  */
 async function chaseTheRealSession(): Promise<void> {
     const result = await refreshPatiently();
+    if (result === "unreachable") {
+        // Not a refusal: the window keeps the session this machine let it in on, and the probe trades
+        // it for a real one when the server answers (`state/probe.ts`). Going anonymous here signed a
+        // phone out after thirty seconds of bad network (2026-11-27).
+        logger.info("the server did not answer; staying on the session this machine remembered");
+        return;
+    }
     if (result) {
         adopt(result);
         return;
@@ -234,8 +242,11 @@ const restorePatienceMs = 30_000;
  * and treating it as "signed out" sent a person with a perfectly good session to the sign-in page.
  * Bounded, because a server that is really down for longer should still end somewhere a person can
  * act; the sign-in page is that place, and signing in works once the server is back.
+ *
+ * Answers the session, `undefined` when the server refused the cookie, and `"unreachable"` when it gave
+ * up without an answer — which only a cold load in a browser treats as signed out.
  */
-async function refreshPatiently(): Promise<AuthResult | undefined> {
+async function refreshPatiently(): Promise<AuthResult | undefined | "unreachable"> {
     const giveUpAt = Date.now() + restorePatienceMs;
     for (let delay = 500; ; delay = Math.min(delay * 2, 5000)) {
         try {
@@ -243,7 +254,7 @@ async function refreshPatiently(): Promise<AuthResult | undefined> {
         } catch (error) {
             if (Date.now() + delay > giveUpAt) {
                 logger.warn("could not reach the server to restore the session", error);
-                return undefined;
+                return "unreachable";
             }
             logger.debug("the session refresh did not get through; asking again", error);
             await new Promise((resolve) => setTimeout(resolve, delay));

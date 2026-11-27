@@ -50,6 +50,30 @@ describe("a refresh that fails", () => {
         expect(api.token).toBe("token");
     });
 
+    it("keeps the session on a 4xx that is not a refusal: a rate limit, a portal, the app restarting", async () => {
+        for (const [status, code] of [
+            [429, "rate_limited"],
+            [408, "internal"],
+            [403, "internal"]
+        ] as const) {
+            const api = new ApiClient();
+            api.setSession(session);
+            fetchMock.mockResolvedValue(answer(status, { error: { code, message: "not a refusal" } }));
+
+            await expect(api.refresh()).rejects.toMatchObject({ status });
+            expect(api.token).toBe("token");
+        }
+    });
+
+    it("ends the session when the account was disabled", async () => {
+        const api = new ApiClient();
+        api.setSession(session);
+        fetchMock.mockResolvedValue(answer(403, { error: { code: "forbidden", message: "disabled" } }));
+
+        await expect(api.refresh()).resolves.toBeUndefined();
+        expect(api.token).toBeUndefined();
+    });
+
     it("keeps the session and throws on a server error", async () => {
         const api = new ApiClient();
         api.setSession(session);

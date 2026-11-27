@@ -185,27 +185,52 @@ describe("refresh rotation", () => {
         expect(second).not.toBe(first);
     });
 
+    const refresh = (token: string) =>
+        app.server.inject({ method: "POST", url: "/api/auth/refresh", cookies: { note_refresh: token } });
+
     it("revokes the whole family when a used token is presented again", async () => {
         const first = cookieFrom(await login())!;
-        const second = cookieFrom(
-            await app.server.inject({ method: "POST", url: "/api/auth/refresh", cookies: { note_refresh: first } })
-        )!;
+        const second = cookieFrom(await refresh(first))!;
+        // The legitimate holder has moved on: the successor has been presented.
+        const third = cookieFrom(await refresh(second))!;
 
         // The captured, already-rotated token: this is what a thief would hold.
-        const reuse = await app.server.inject({
-            method: "POST",
-            url: "/api/auth/refresh",
-            cookies: { note_refresh: first }
-        });
+        const reuse = await refresh(first);
         expect(reuse.statusCode).toBe(401);
 
         // ...and the legitimate holder is logged out too, which is the point.
-        const victim = await app.server.inject({
-            method: "POST",
-            url: "/api/auth/refresh",
-            cookies: { note_refresh: second }
-        });
+        const victim = await refresh(third);
         expect(victim.statusCode).toBe(401);
+    });
+
+    it("answers again when a rotation's answer was lost, and the session lives on", async () => {
+        const first = cookieFrom(await login())!;
+        // Rotated on the server; the answer never reached the phone, which still holds `first`.
+        expect((await refresh(first)).statusCode).toBe(200);
+
+        const again = await refresh(first);
+        expect(again.statusCode).toBe(200);
+        const kept = cookieFrom(again)!;
+        expect(kept).not.toBe(first);
+
+        // Lost a second time, and answered again: the phone is on a bad network, not a thief.
+        const twice = await refresh(first);
+        expect(twice.statusCode).toBe(200);
+        const next = await refresh(cookieFrom(twice)!);
+        expect(next.statusCode).toBe(200);
+    });
+
+    it("still revokes the family when the superseded successor turns up", async () => {
+        const first = cookieFrom(await login())!;
+        const victims = cookieFrom(await refresh(first))!;
+        // A thief presents the rotated-away token before the victim has used its successor: answered,
+        // and the victim's successor is revoked unused...
+        const thief = await refresh(first);
+        expect(thief.statusCode).toBe(200);
+
+        // ...so the victim's next refresh is the reuse, and it ends the family for both.
+        expect((await refresh(victims)).statusCode).toBe(401);
+        expect((await refresh(cookieFrom(thief)!)).statusCode).toBe(401);
     });
 
     it("refuses a refresh with no cookie at all", async () => {

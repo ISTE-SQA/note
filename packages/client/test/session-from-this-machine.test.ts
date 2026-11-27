@@ -112,6 +112,24 @@ describe("restoring a session on a desktop app", () => {
         expect(authStatus.value).toBe("anonymous");
     });
 
+    /** A bad network is not a sign-out: the window stays on the remembered session (2026-11-27). */
+    it("stays on the remembered session when the server never answers the chase", async () => {
+        vi.useFakeTimers();
+        fetchMock.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) => {
+            if (init.headers["x-note-copy-first"] === "1") {
+                return answer(remembered);
+            }
+            throw new TypeError("Failed to fetch");
+        });
+        const { restoreSession, authStatus } = await import("@/state/auth");
+
+        await restoreSession();
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(authStatus.value).toBe("authenticated");
+        vi.useRealTimers();
+    });
+
     it("falls back to asking the server properly when this machine has nothing", async () => {
         fetchMock.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) => {
             refreshes.push(init.headers["x-note-copy-first"] === "1");

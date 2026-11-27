@@ -14,7 +14,7 @@ import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
 import type { Database } from "../db/index.js";
-import { apiTokens, identities, invites, sessions, users, type UserRow } from "../db/schema.js";
+import { apiTokens, identities, invites, sessions, users, type SessionRow, type UserRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { fakeVerify, hashPassword, needsRehash, verifyPassword } from "./passwords.js";
@@ -141,8 +141,9 @@ export class AuthService {
 
     /**
      * Rotates a refresh token. The presented token is invalidated whether or not the rotation
-     * succeeds, and re-presenting an already-rotated token revokes the entire family: that can only
-     * happen if the cookie was captured, so both the thief and the victim are logged out.
+     * succeeds, and re-presenting an already-rotated token revokes the entire family — the cookie was
+     * captured, so both the thief and the victim are logged out — **unless the rotation's answer was
+     * lost** (see {@link refreshAgain}).
      */
     async refresh(refreshToken: string, meta: SessionMeta): Promise<IssuedSession> {
         const tokenHash = hashOpaqueToken(refreshToken);
@@ -153,27 +154,14 @@ export class AuthService {
         }
 
         if (session.revokedAt) {
-            this.log.warn(
-                { userId: session.userId, familyId: session.familyId },
-                "refresh token reuse detected; revoking session family"
-            );
-            await this.revokeFamily(session.familyId);
-            throw unauthorized("Session revoked");
+            return this.refreshAgain(session, meta);
         }
 
         if (session.expiresAt.getTime() <= Date.now()) {
             throw unauthorized("Session expired");
         }
 
-        const [user] = await this.db.select().from(users).where(eq(users.id, session.userId)).limit(1);
-        if (!user) {
-            throw unauthorized("Invalid session");
-        }
-        if (user.disabledAt) {
-            await this.revokeFamily(session.familyId);
-            throw forbidden("This account is disabled");
-        }
-
+        const user = await this.sessionUser(session);
         const issued = await this.issue(user, session.familyId, meta);
 
         await this.db
@@ -757,6 +745,68 @@ export class AuthService {
             throw unauthorized("That is not your password");
         }
         return user;
+    }
+
+    /** The live account a session belongs to; a disabled one revokes the family and refuses. */
+    private async sessionUser(session: SessionRow): Promise<UserRow> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Invalid session");
+        }
+        if (user.disabledAt) {
+            await this.revokeFamily(session.familyId);
+            throw forbidden("This account is disabled");
+        }
+        return user;
+    }
+
+    /**
+     * A token presented after it was rotated: **a lost answer, or a stolen cookie**.
+     *
+     * A rotation commits whether or not its answer arrives, and on a phone it often does not — the
+     * network drops mid-request, the app gives up after its deadline and keeps the old cookie, and the
+     * next refresh presents a token the server rotated away. Treating that as theft revoked the family
+     * and signed the phone out for good (2026-11-27, "offline sometimes signs me out").
+     *
+     * So the one case that can only be a lost answer is answered again: the presented token was
+     * rotated by being presented (`lastUsedAt`), and its successor has **never been presented and is
+     * still live**. That successor is revoked unused and a new one issued in the family. Detection
+     * still holds: whoever holds that superseded successor presents a token that was revoked without
+     * ever being used, which is the reuse below; and a successor someone already presented means two
+     * parties hold the family, which is reuse too.
+     */
+    private async refreshAgain(session: SessionRow, meta: SessionMeta): Promise<IssuedSession> {
+        const successor =
+            session.lastUsedAt && session.replacedBy && session.expiresAt.getTime() > Date.now()
+                ? (await this.db.select().from(sessions).where(eq(sessions.id, session.replacedBy)).limit(1))[0]
+                : undefined;
+        // Claimed atomically, so two presentations racing each other cannot both be answered.
+        const claimed =
+            successor && !successor.revokedAt && !successor.lastUsedAt
+                ? await this.db
+                      .update(sessions)
+                      .set({ revokedAt: new Date() })
+                      .where(
+                          and(eq(sessions.id, successor.id), isNull(sessions.revokedAt), isNull(sessions.lastUsedAt))
+                      )
+                      .returning({ id: sessions.id })
+                : [];
+        if (claimed.length === 0) {
+            this.log.warn(
+                { userId: session.userId, familyId: session.familyId },
+                "refresh token reuse detected; revoking session family"
+            );
+            await this.revokeFamily(session.familyId);
+            throw unauthorized("Session revoked");
+        }
+        const user = await this.sessionUser(session);
+        const issued = await this.issue(user, session.familyId, meta);
+        await this.db.update(sessions).set({ replacedBy: issued.sessionId }).where(eq(sessions.id, session.id));
+        this.log.info(
+            { userId: session.userId, familyId: session.familyId },
+            "a rotated refresh token came back with its successor unused: the answer was lost, issued again"
+        );
+        return issued.result;
     }
 
     private async revokeFamily(familyId: string): Promise<void> {

@@ -23,6 +23,19 @@ import { ref, type Ref } from "vue";
  * A request that failed: the platform's error code and message, or a code of the client's own
  * (`network`, `totp_required`, `offline`) when the answer was not the platform's.
  */
+/**
+ * Whether a failed refresh is the server **refusing the session**: 401, or 403 from the platform (a
+ * disabled account). Nothing else signs a person out — not the platform's own 429, and not a 4xx from a
+ * captive portal, a proxy or the desktop app's origin restarting, which used to be read as a refusal and
+ * sent a phone on a bad network to the sign-in page (2026-11-27).
+ */
+function refusedSession(error: unknown): boolean {
+    return (
+        error instanceof ApiRequestError &&
+        (error.status === 401 || (error.status === 403 && error.code === "forbidden"))
+    );
+}
+
 export class ApiRequestError extends Error {
     constructor(
         readonly code: ErrorCode | "network" | "totp_required" | "offline",
@@ -445,7 +458,7 @@ export class ApiTransport {
             this.setSession(result);
             return result;
         } catch (error) {
-            if (error instanceof ApiRequestError && error.status >= 400 && error.status < 500) {
+            if (refusedSession(error)) {
                 // The server looked at the cookie and refused it: the session really is gone.
                 this.clearSession();
                 return undefined;

@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-27 — nine reported bugs, eight commits on `main`, nothing deployed or released.**
+`93850efcc`…`fa5600af9`. Which half each needs:
+
+- **Shell/plugins (reach users on the next deploy):** offline Enter/Send in RC (`ctx.rpc` refused
+  offline with a synchronous throw, so the typing indicator killed `send`; the button turned it into
+  "This view could not be rendered"); a room reopened mid-send no longer puts the text back in the box;
+  the first file dropped into a room with no draft lands (`start` handed back nothing while a draft was
+  being made); one drop outline everywhere (`@note/ui/lib/drop-highlight`, `[data-note-dropping]`); an RC
+  room opened from a notification stays selected and retries a failed first read; notification
+  prefetch while a window runs; a 4xx other than 401/platform-403 on refresh no longer signs out.
+- **Server (next deploy):** a refresh whose answer was lost is answered again instead of revoking the
+  family (the likely Android "offline signed me out"); the refresh route clears cookies only on 401/403.
+- **Desktop/Android main process (need an installer and an APK):** a refresh the window gave up on still
+  finishes upstream and its cookie is kept; online detection is lenient (probe 8 s, two missed deadlines
+  before "offline", core socket heartbeat 10/20 s). The browser-side leniency ships with the shell.
+
+Not done: waking the Android core on an FCM push to prefetch while the app is in the background (needs
+Kotlin + an APK, and a call on whether it may run on metered networks — ADR 0211 says unmetered by
+default). The RC notification-open fixes came from reading the code, not a reproduction.
+
 **2026-11-25 — cluster6 on `v1.0.54`; desktop 1.0.39 and android 1.0.21 published.** Apply was 5
 added, 12 changed, nothing destroyed; all twelve workloads carry the v1.0.54 digests
 (`server@0bfd83cd`), the five bootstrap Jobs completed, and every pod rolled with no restarts. All

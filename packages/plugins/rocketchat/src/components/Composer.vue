@@ -471,11 +471,32 @@ function begin(): Promise<void> {
     return start(true);
 }
 
+/**
+ * The draft being made right now, so a second caller waits for it rather than finding no draft.
+ *
+ * Opening a room puts the focus on the stand-in quietly; the window coming back to the front (a file
+ * dragged in from the desktop) focuses it again, *loudly*, which starts a draft — and the drop that
+ * follows called `start` mid-creation, was told "already starting" by a bare `return`, found no draft
+ * and dropped the file on the floor. Only the first drag into a room with no draft, only with the
+ * focus still in the box (2026-11-27).
+ */
+let making: Promise<void> | undefined;
+
 /** `focus: false` makes the draft without taking the focus — after a send on a phone (see `send`). */
-async function start(focus: boolean): Promise<void> {
-    if (draft.value || starting.value || props.ctx.permission.value === "view") {
-        return;
+function start(focus: boolean): Promise<void> {
+    if (making) {
+        return making;
     }
+    if (draft.value || starting.value || props.ctx.permission.value === "view") {
+        return Promise.resolve();
+    }
+    making = makeDraft(focus).finally(() => {
+        making = undefined;
+    });
+    return making;
+}
+
+async function makeDraft(focus: boolean): Promise<void> {
     starting.value = true;
     try {
         const created = await createDraft(props.ctx, props.roomId, props.threadId ?? "");

@@ -65,7 +65,11 @@ export async function awaitRotation(
             settled();
             ctx.settlingRefresh = undefined;
         });
-    throw new Error(`the refresh did not begin answering within ${deadline} ms; it goes on without the window`);
+    const timeout = new Error(
+        `the refresh did not begin answering within ${deadline} ms; it goes on without the window`
+    );
+    timeout.name = "TimeoutError";
+    throw timeout;
 }
 
 /** A refresh's late answer: the server is there, and its cookie and user are what this machine holds now. */

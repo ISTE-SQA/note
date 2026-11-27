@@ -69,7 +69,7 @@ const whenOfflineMs = 4_000;
  * Comfortably above the longest deadline the app puts on this request itself, or the window hangs up
  * before the answer it is waiting for exists.
  */
-const patienceMs = 10_000;
+const patienceMs = 20_000;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let asking = false;

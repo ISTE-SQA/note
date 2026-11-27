@@ -1,5 +1,6 @@
 import { bootMark } from "@/lib/boot-timeline";
 import { logger } from "@/lib/logger";
+import { runningInDesktop } from "@/lib/window-controls";
 import { api } from "@/state/auth";
 import {
     decodeBinaryFrame,
@@ -53,16 +54,20 @@ const maxDelayMs = 30_000;
 /**
  * How often to ask, and how long to wait for the answer.
  *
- * Three and three: silence is noticed at most a ping apart, then given a ping's worth of time to
- * break, so the worst case is about eight seconds counting the grace below and the ordinary case five
- * or six. The deadline is armed once and only an inbound frame disarms it, so the two numbers do not
- * have to be ordered — see {@link Connection.startHeartbeat}. It costs one small
- * frame every three seconds on an **idle** connection and none at all on a busy one, since any
- * inbound frame answers the question the ping was going to ask. That is worth a great deal less than
- * the minutes of a window insisting it is online while everything it does quietly fails.
+ * Silence is noticed at most a ping apart, then given the timeout to break. The deadline is armed
+ * once and only an inbound frame disarms it, so the two numbers do not have to be ordered — see
+ * {@link Connection.startHeartbeat}. It costs one small frame every few seconds on an **idle**
+ * connection and none at all on a busy one, since any inbound frame answers the question the ping was
+ * going to ask. That is worth a great deal less than the minutes of a window insisting it is online
+ * while everything it does quietly fails.
  */
-const heartbeatMs = 3_000;
-const pongTimeoutMs = 3_000;
+// Lengthened 2026-11-27 ("even high latency and low bandwidth should still count as online"): at
+// three seconds a link with a multi-second round trip — or one still delivering a large frame, which
+// holds the pong behind it — was dropped and redialled for ever, and the dot flapped red. Silence of
+// five plus fifteen is still noticed in about twenty seconds, and the browser's own `offline` (below)
+// is instant when the machine knows.
+const heartbeatMs = 5_000;
+const pongTimeoutMs = 15_000;
 /**
  * How long a window may be *trying* before it admits it is offline.
  *
@@ -72,7 +77,7 @@ const pongTimeoutMs = 3_000;
  * shell saying "reconnecting…" for as long as TCP takes to give up. So the count of failures cannot
  * be the only rule: something that never fails never counts.
  */
-const offlineAfterMs = 2_000;
+const offlineAfterMs = 6_000;
 /**
  * How long one attempt to connect may take before it is given up on.
  *
@@ -83,7 +88,7 @@ const offlineAfterMs = 2_000;
  * then said "reconnecting…" for ever while making exactly one attempt, which is the worst of both
  * behaviours.
  */
-const openTimeoutMs = 8_000;
+const openTimeoutMs = 20_000;
 
 /**
  * How long a write may be unanswered before the promise is broken.
@@ -371,6 +376,10 @@ export class Connection {
 
     /** One inbound frame: binary to the binary listeners, JSON to {@link handle}; a malformed one is dropped. */
     private receiveFrame(data: unknown): void {
+        // **Any** frame proves the socket carries traffic — binary too. Only JSON used to disarm the
+        // heartbeat, so a socket busy delivering a large document was declared dead (2026-11-27).
+        clearTimeout(this.pongTimer);
+        this.pongTimer = undefined;
         if (data instanceof ArrayBuffer) {
             const frame = decodeBinaryFrame(new Uint8Array(data));
             if (!frame) {
@@ -798,6 +807,34 @@ export class Connection {
         }
     }
 
+    /** Offline, said: the dot goes red, and what is still waiting for a socket is told now. */
+    private admitOffline(): void {
+        this.looksOffline.value = true;
+        // As `fetch` tells a page with no network, rather than at the end of its own wait.
+        this.failCalls((entry) =>
+            entry.sent ? undefined : new SocketUnavailable("the server cannot be reached", true)
+        );
+    }
+
+    /**
+     * The browser says the machine has **no network at all** — the one direction `navigator.onLine` is
+     * reliable in. Offline at once, rather than after the heartbeat's silence. Not in the desktop or
+     * Android app, whose window talks to this machine's own core over loopback, which is still there;
+     * that core decides being offline for them.
+     */
+    networkGone(): void {
+        if (this.closedByUs || runningInDesktop()) {
+            return;
+        }
+        logger.info("the browser says the network is gone");
+        if (this.socket) {
+            this.abandon();
+        }
+        clearTimeout(this.offlineTimer);
+        this.offlineTimer = undefined;
+        this.admitOffline();
+    }
+
     private stopHeartbeat(): void {
         clearInterval(this.heartbeatTimer);
         clearTimeout(this.pongTimer);
@@ -812,14 +849,7 @@ export class Connection {
         // Armed once and left running until something connects: restarting it on every attempt would
         // mean a shell that never admits to being offline as long as it keeps trying, which is the
         // whole of the problem.
-        this.offlineTimer ??= setTimeout(() => {
-            this.looksOffline.value = true;
-            // What is still waiting for a socket is told now, as `fetch` tells a page with no network,
-            // rather than at the end of its own wait.
-            this.failCalls((entry) =>
-                entry.sent ? undefined : new SocketUnavailable("the server cannot be reached", true)
-            );
-        }, offlineAfterMs);
+        this.offlineTimer ??= setTimeout(() => this.admitOffline(), offlineAfterMs);
         const backoff = Math.min(baseDelayMs * 2 ** (this.attempt - 1), maxDelayMs);
         const delay = backoff / 2 + Math.random() * (backoff / 2);
         this.state.value = "reconnecting";
@@ -844,6 +874,9 @@ export const connection = new Connection();
  */
 if (typeof window !== "undefined") {
     window.addEventListener("online", () => connection.reconnectNow("the browser says the network is back"));
+    // The one direction the browser is reliable in: no network at all. Said at once, rather than after
+    // the heartbeat's twenty seconds (2026-11-27).
+    window.addEventListener("offline", () => connection.networkGone());
     document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
             connection.reconnectNow("the window is being looked at again");

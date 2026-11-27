@@ -36,7 +36,9 @@ let rotations = 0;
 beforeAll(async () => {
     upstream = createServer((request, response) => {
         if (request.url === "/api/health") {
-            // Never answered: the origin's probe fails, and from then on it is impatient.
+            // The connection reset: a plain refusal, which is evidence at once — the origin is
+            // impatient from here on, and gives a request four seconds.
+            request.socket.destroy();
             return;
         }
         if (request.url === "/api/auth/login" || request.url === "/api/auth/refresh") {
@@ -44,8 +46,8 @@ beforeAll(async () => {
             if (rotation) {
                 presented.push(request.headers.cookie);
             }
-            // The first refresh answers well after the window's impatient two seconds.
-            const delay = rotation === 1 ? 3_500 : 0;
+            // The first refresh answers well after the window's impatient four seconds.
+            const delay = rotation === 1 ? 5_500 : 0;
             setTimeout(() => {
                 response.writeHead(200, {
                     "content-type": "application/json",
@@ -95,7 +97,7 @@ describe("a refresh that answers after the window stopped waiting", () => {
         const started = Date.now();
         const first = await ask("/api/auth/refresh", { method: "POST" });
         // The window was not kept waiting for the slow answer…
-        expect(Date.now() - started).toBeLessThan(3_400);
+        expect(Date.now() - started).toBeLessThan(5_400);
         await first.arrayBuffer();
 
         // …and the next refresh, sent at once, waits for it and carries the cookie it set.

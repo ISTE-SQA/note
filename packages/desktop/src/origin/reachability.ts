@@ -36,17 +36,18 @@ export const firstByteMs = 10_000;
  * Not zero, and not a hard "we are offline, do not try". Every request still goes to the network
  * first, because a reachable server must always be the one that decides.
  */
-const firstByteAfterFailureMs = 2_000;
+const firstByteAfterFailureMs = 4_000;
 
 /**
  * And the deadline for a request whose entire purpose is to find out.
  *
  * The shell asks `/api/health` on a timer so that being offline is noticed by somebody who is not
- * clicking on anything. A probe that waits ten seconds is not a probe — it is the delay it was meant
- * to measure — and this one is unauthenticated, tiny, and answered by the platform before it does any
- * work at all.
+ * clicking on anything. Unauthenticated, tiny, and answered by the platform before it does any work —
+ * so its time is the link's, and on a slow link that is seconds: it was two and a half, which called a
+ * multi-second round trip offline (2026-11-27). Nobody waits on the probe itself, and one miss alone
+ * no longer says offline (`failed`), so it can afford to be patient.
  */
-const probeMs = 2_500;
+const probeMs = 8_000;
 /**
  * And the same probe once it is the *only* thing being waited for.
  *
@@ -58,7 +59,7 @@ const probeMs = 2_500;
  * Under the shell's own patience for this request (`state/probe.ts`), which has to be the longer of
  * the two: a probe the window abandons is an answer nobody reads.
  */
-const probeWhenOfflineMs = 7_000;
+const probeWhenOfflineMs = 12_000;
 /** The probe's path: the one request a window with an invented token still forwards. */
 export const probePath = "/api/health";
 /** How often a whole answer given with the sync socket down may ask whether the server is back. */
@@ -123,12 +124,27 @@ export async function fromThePlatform(upstream: Response): Promise<boolean> {
  * What this proxy believes about the server, from what its requests found out: answered by every
  * attempt to reach it, and asked by every request how long to wait and how to label an answer.
  */
+/** How many missed deadlines in a row make the server count as gone. */
+const evidenceAfter = 2;
+
+/** Whether a failure is a deadline that passed, rather than the network or something else saying no. */
+function timedOut(why: unknown): boolean {
+    if (typeof why !== "object" || why === null) {
+        return false;
+    }
+    const { name, cause } = why as { name?: unknown; cause?: { code?: unknown } };
+    // undici's own connect deadline, under `fetch failed`: a TCP or TLS handshake slower than it.
+    return name === "AbortError" || name === "TimeoutError" || cause?.code === "UND_ERR_CONNECT_TIMEOUT";
+}
+
 export class Reachability {
     /** When the server last answered this proxy, and when it last could not be reached. */
     private reachedAt = 0;
     private failedAt = 0;
     /** The last failure that counts as evidence. See {@link Reachability.impatient}. */
     private gaveUpAt = 0;
+    /** Deadlines missed in a row with room to succeed, since the server last answered. */
+    private strikes = 0;
     /** When {@link keepTheCopyLevel} last asked. */
     private levelCheckedAt = 0;
 
@@ -161,6 +177,7 @@ export class Reachability {
             this.options.log.info("the server answered again; giving it the patient deadline once more");
         }
         this.reachedAt = Date.now();
+        this.strikes = 0;
         // The sync socket is the other half of being connected and it cannot learn this for itself:
         // it may be sitting on a thirty-second backoff, or holding one that has silently died. This
         // is the app's own proof, and it is free to pass on.
@@ -176,15 +193,26 @@ export class Reachability {
      */
     failed(url: URL, deadline: number, why?: unknown): void {
         const now = Date.now();
-        this.failedAt = now;
-        if (url.pathname === probePath || deadline >= firstByteMs) {
-            if (!this.impatient()) {
-                this.options.log.info(
-                    { path: url.pathname, deadline, err: why },
-                    "nothing came back within the deadline; giving the server less time from now on"
-                );
-            }
-            this.gaveUpAt = now;
+        // A request cut off at the impatient deadline has found out almost nothing (see above).
+        if (url.pathname !== probePath && deadline < firstByteMs) {
+            return;
+        }
+        if (!this.impatient()) {
+            this.options.log.info(
+                { path: url.pathname, deadline, err: why },
+                "nothing came back within the deadline; giving the server less time from now on"
+            );
+        }
+        // Waiting less after one miss is about a person's patience ("a 20s hang is still a lot"), and
+        // costs nothing: any answer ends it.
+        this.gaveUpAt = now;
+        // **Saying offline takes two deadlines in a row, or one plain refusal** (2026-11-27). A missed
+        // deadline on a slow link is a slow link; counting the first one marked every answer from the
+        // copy offline — a red dot — on a connection that was merely bad. A refused connection, a dead
+        // DNS name or an answer from something that is not the server is not slowness: at once.
+        this.strikes += timedOut(why) ? 1 : evidenceAfter;
+        if (this.strikes >= evidenceAfter) {
+            this.failedAt = now;
         }
     }
 

@@ -20,7 +20,7 @@ import { SocketRequests } from "./requests.js";
  */
 
 /** No hello within this window and the socket is closed. Keeps unauthenticated sockets cheap. */
-const handshakeTimeoutMs = 10_000;
+const handshakeTimeoutMs = 20_000;
 /** Server-side liveness probe. A socket that misses two consecutive pongs is dropped. */
 const heartbeatIntervalMs = 30_000;
 /**

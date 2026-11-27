@@ -26,8 +26,8 @@
  * Armed once and disarmed by **any** inbound frame, for the reason the client's version records: what
  * is being measured is silence, not the fate of one particular ping.
  */
-const heartbeatMs = 5_000;
-const pongTimeoutMs = 5_000;
+const heartbeatMs = 10_000;
+const pongTimeoutMs = 20_000;
 /**
  * And how long one attempt may take before it is abandoned.
  *
@@ -35,7 +35,7 @@ const pongTimeoutMs = 5_000;
  * the operating system allows, holding the one upstream slot, so the retry ladder stops after a single
  * rung and does so invisibly.
  */
-const openTimeoutMs = 10_000;
+const openTimeoutMs = 25_000;
 /**
  * The floor under {@link SyncGateway.serverAnswered}, so HTTP traffic cannot become a retry storm.
  *
@@ -60,7 +60,7 @@ const nudgeFloorMs = 2_000;
  * Half of {@link openTimeoutMs}: long past any handshake that is going somewhere, and still well ahead
  * of the deadline that would have ended a truly stuck one anyway.
  */
-const staleAttemptMs = 5_000;
+const staleAttemptMs = 15_000;
 /**
  * How late a deadline may fire before it is taken as this process having been busy, not the server silent.
  *

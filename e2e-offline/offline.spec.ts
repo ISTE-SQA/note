@@ -412,10 +412,17 @@ test("notices within seconds when the network goes quiet without closing", async
     const wentQuietAt = Date.now();
     harness.goSilent();
 
-    await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+    await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 75_000 });
     const noticed = Date.now() - wentQuietAt;
     // eslint-disable-next-line no-console
     console.log(`noticed a silent network after ${noticed}ms`);
+    /*
+     * **Lenient on purpose since 2026-11-27** ("even rather high latencies and low bandwidth should
+     * still count as online"): a probe has eight seconds and saying offline takes two missed in a row,
+     * and the core's socket allows twenty seconds of silence. A network that is merely slow stays
+     * online; one that has gone silent is noticed in well under a minute — still seconds rather than
+     * TCP's minutes, which is the claim. The machine knowing it has no network is instant (`offline`).
+     */
     /*
      * The ping is every five seconds with four to answer, and the indicator waits for a second
      * failure before it says offline rather than reconnecting, so the mechanism's own worst case is
@@ -426,7 +433,7 @@ test("notices within seconds when the network goes quiet without closing", async
      * with this spec alone and 24.6s in a full run, where the machine is also applying a copy of the
      * instance into a database. Failing on that is failing on how busy the box is.
      */
-    expect(noticed, "a silent network has to be noticed in seconds").toBeLessThan(30_000);
+    expect(noticed, "a silent network has to be noticed in seconds").toBeLessThan(60_000);
 
     // And put the network back, or every test after this one runs into the same black hole.
     await harness.goOnline();

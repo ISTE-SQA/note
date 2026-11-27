@@ -132,6 +132,9 @@ async function jumpTo(state: JumpState, containerId: string): Promise<void> {
     await revealIn(viewport, () => rowFor(state, containerId));
 }
 
+/** How long a reveal waits for the room's own first read before looking around the message anyway. */
+const ROOM_READ_WITHIN_MS = 45_000;
+
 /**
  * Showing a message somebody found somewhere else (ADR 0059, ADR 0028).
  *
@@ -156,8 +159,11 @@ async function jumpTo(state: JumpState, containerId: string): Promise<void> {
  */
 async function revealMessage(state: JumpState, containerId: string): Promise<boolean> {
     const { messages, loading } = state.win;
-    // The room's own read has to have happened; the message itself need not be in the window.
-    await settles(() => (loading.value ? undefined : true));
+    // The room's own read has to have happened; the message itself need not be in the window. Waited
+    // for, not raced: after the old six seconds `loadAround` ran beside a slow first read, which then
+    // finished and put the newest page over the window around the message, so the message was never
+    // drawn (2026-11-27). A read that fails ends `loading` too, so this bound is only a slow network's.
+    await settles(() => (loading.value ? undefined : true), ROOM_READ_WITHIN_MS);
     traceOpen("rc: room loaded", messages.value.length);
     let entry = messages.value.find((row) => row.container.id === containerId);
     if (!entry) {

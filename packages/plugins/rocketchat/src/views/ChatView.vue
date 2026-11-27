@@ -26,7 +26,7 @@ import { isContainerDrag, isFileDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { noClickThrough } from "@note/ui/lib/click-through";
 import { useDropHighlight } from "@note/ui/lib/drop-highlight";
-import { everyChild, traceOpen } from "@note/plugin-api";
+import { everyChild, maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { previewText } from "../lib/preview";
@@ -495,15 +495,38 @@ async function readRail(): Promise<void> {
                 }))
             );
         }
-        // A room that has gone — left, or closed upstream — must not stay selected with an empty
-        // conversation beside it.
-        if (selected.value && !groups.value.some((group) => group.rooms.some((room) => room.id === selected.value))) {
-            selected.value = undefined;
+        const shown = selected.value;
+        if (shown && !groups.value.some((group) => group.rooms.some((room) => room.id === shown))) {
+            void letGoIfGone(shown);
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         loading.value = false;
+    }
+}
+
+/**
+ * A selected room the rail did not list: let go of it **only if it has really gone** — left, or closed
+ * upstream — so that it does not stay selected with an empty conversation beside it.
+ *
+ * Absence from a listing is not that. A notification tap selects a room this machine's copy may not
+ * have yet (a new DM, a room just joined), and a rail read that was already on its way — the cold
+ * mount's, or one prompted by an unread count changing elsewhere — came back without it and took the
+ * selection away. The room then arrived and appeared in the rail, and nothing selected it again:
+ * "it does not display even when waiting; closing and opening fixes it" (2026-11-27). So the room is
+ * asked about directly, and a room that cannot be asked about right now stays.
+ */
+async function letGoIfGone(roomId: string): Promise<void> {
+    let room: Container | undefined;
+    try {
+        room = await maybeContainer(props.ctx.containers, roomId);
+    } catch (error) {
+        props.ctx.log.debug("could not tell whether the selected room is still there", { error: String(error) });
+        return;
+    }
+    if ((!room || room.deletedAt) && selected.value === roomId) {
+        selected.value = undefined;
     }
 }
 

@@ -897,6 +897,30 @@ watch(roomId, () => {
     void opened();
 });
 
+/**
+ * **A room whose first read failed reads itself again** when the connection comes back.
+ *
+ * The first read was the only one: a notification tapped as the phone woke, with the network still
+ * coming back and the copy not holding the room yet, failed once and the room stayed empty however long
+ * one waited, until it was closed and opened again (2026-11-27). Only a room that never loaded — one
+ * that did follows its changes as they arrive.
+ */
+function readAgainIfNeverRead(): void {
+    if (!room.value && failure.value && !loading.value) {
+        loading.value = true;
+        void opened();
+    }
+}
+props.ctx.onDispose(props.ctx.events.on("shell.reconnected", readAgainIfNeverRead));
+watch(
+    () => props.ctx.core.reachability.value,
+    (reach) => {
+        if (reach === "online") {
+            readAgainIfNeverRead();
+        }
+    }
+);
+
 onMounted(() => {
     void opened();
     const stop = props.ctx.containers.onChanged(onRoomChange);

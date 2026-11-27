@@ -554,6 +554,25 @@ onMounted(() => {
         ready.value = true;
         return;
     }
+    followFiles();
+});
+
+/**
+ * A message that **gains** a file after it was drawn: a picture link RocketChat read after the save,
+ * which the mirror attaches on the update. The row is reused, so reading `hasFile` once at mount left
+ * the picture out until the room was opened again (2026-11-27).
+ */
+watch(
+    () => props.hasFile,
+    (has, had) => {
+        if (has && !had && !unsubscribe) {
+            followFiles();
+        }
+    }
+);
+
+/** Lists the message's files now and again whenever something under it appears or goes. */
+function followFiles(): void {
     void loadFiles();
     // The mirror writes the message first and its file after the download, so a message drawn in
     // between listed no children and showed no attachment until it was drawn again.
@@ -566,7 +585,7 @@ onMounted(() => {
             void loadFiles();
         }
     });
-});
+}
 
 onBeforeUnmount(() => {
     unsubscribe?.();

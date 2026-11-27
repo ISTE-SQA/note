@@ -91,8 +91,11 @@ async function load(state: ListingState): Promise<void> {
     try {
         const listed = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
         // A draft that has been sent is a message on its way, not something this box can hold: the
-        // conversation draws it (ADR 0025).
-        const found = listed.filter((candidate) => !readSending(candidate));
+        // conversation draws it (ADR 0025). **Including one this window is still preparing**: its
+        // `sending` lives only in `outgoing.ts` until the service accepts the request, so the server's
+        // row still reads as a plain draft — and a room closed and opened again mid-send put the text
+        // being sent back into the box (2026-11-27).
+        const found = listed.filter((candidate) => !readSending(candidate) && !isOutgoing(props.roomId, candidate.id));
         await adoptOutgoing(
             state,
             listed.filter((candidate) => readSending(candidate))

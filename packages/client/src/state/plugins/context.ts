@@ -390,7 +390,11 @@ export function createPluginContext(
         // The plugin's own service, reached the only way a browser can reach one: through the
         // platform, which checks the permission first (ADR 0010). `pluginId` comes from the context
         // rather than from the caller, so a plugin cannot address somebody else's service.
-        rpc: (request) => {
+        // `async` so the refusal is a **rejection**, like every other way a call can fail. Thrown
+        // synchronously, it escaped every `rpc(…).catch(…)`: offline, the chat's best-effort typing
+        // indicator threw out of `send`, so Enter did nothing and the Send button took the whole view
+        // down with "This view could not be rendered" (2026-11-27).
+        rpc: async (request) => {
             refuseWhenUnreachable(pluginId, request.action);
             return api.callPlugin(pluginId, request);
         },

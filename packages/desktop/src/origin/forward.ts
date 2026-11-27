@@ -13,6 +13,7 @@ import { answerCopyFirst, answerFromCopy, answerHeldBytes } from "./from-copy.js
 import { copyFirstHeader } from "./headers.js";
 import { learnUser, navigable, rememberBearer, sessionAnswer } from "./held-session.js";
 import { keepAnswer, revalidating, storeFor } from "./keeping.js";
+import { awaitRotation, refreshOutlivesMs, rotatesSession } from "./late-refresh.js";
 import { deferIfSend } from "./queued-writes.js";
 import { firstByteMs, fromThePlatform, probePath } from "./reachability.js";
 import { withTiming } from "./request-timing.js";
@@ -315,7 +316,10 @@ async function askUpstream(
      */
     const giveUp = new AbortController();
     const deadline = ctx.reach.deadlineFor(url);
-    const waiting = setTimeout(() => giveUp.abort(), deadline);
+    // A refresh is given up on by the window at its deadline, and by nobody upstream until much later
+    // (`late-refresh.ts`): the server rotates whether or not anyone hears the answer.
+    const rotating = rotatesSession(request, url);
+    const waiting = setTimeout(() => giveUp.abort(), rotating ? refreshOutlivesMs : deadline);
     const asked = performance.now();
     try {
         /*
@@ -326,7 +330,7 @@ async function askUpstream(
          */
         const viaSocket = ctx.options.upstream && carriedBySocket(request.method ?? "GET", url.pathname);
         const held = viaSocket && hasBody ? await collect(request) : undefined;
-        upstream =
+        const asking = (async () =>
             (viaSocket
                 ? await ctx.options.upstream!(request.method ?? "GET", url, headers, held, giveUp.signal)
                 : undefined) ??
@@ -343,7 +347,8 @@ async function askUpstream(
                 ...(hasBody && !held && { duplex: "half" }),
                 redirect: "manual",
                 signal: giveUp.signal
-            }));
+            })))();
+        upstream = rotating ? await awaitRotation(ctx, asking, deadline, () => clearTimeout(waiting)) : await asking;
         ctx.reach.reached();
         upstreamMs = performance.now() - asked;
     } catch (error) {
@@ -354,7 +359,10 @@ async function askUpstream(
         await answerWithoutServer(ctx, request, url, response, path, store, error);
         return undefined;
     } finally {
-        clearTimeout(waiting);
+        // A refresh's own timer is cleared when the refresh is over, which may be well after this.
+        if (!rotating) {
+            clearTimeout(waiting);
+        }
     }
     return { upstream, upstreamMs };
 }
@@ -430,7 +438,9 @@ async function relayUpstream(
 ): Promise<void> {
     const out = relayedHeaders(upstream);
     const setCookie = upstream.headers.getSetCookie?.() ?? [];
-    if (setCookie.length > 0) {
+    // Not from a 5xx: that is the server failing, and a server that cleared the session cookie on a
+    // database error signed this machine out with it (2026-11-27, fixed there too).
+    if (setCookie.length > 0 && upstream.status < 500) {
         ctx.options.session.absorbCookies(setCookie);
     }
 

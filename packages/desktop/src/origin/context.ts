@@ -34,4 +34,9 @@ export interface OriginContext {
      * which is what {@link Updater} treats as "not signed in yet".
      */
     bearer: string | undefined;
+    /**
+     * A refresh the window went on without, still running upstream (`late-refresh.ts`). The next
+     * refresh waits for it, so it presents the cookie that one is answered with.
+     */
+    settlingRefresh?: Promise<void>;
 }

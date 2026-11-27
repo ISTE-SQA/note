@@ -20,6 +20,7 @@ import type { OriginContext } from "./origin/context.js";
 import { forward } from "./origin/forward.js";
 import { copyFirstHeader } from "./origin/headers.js";
 import { answerRefreshOffline } from "./origin/held-session.js";
+import { refreshOutlivesMs } from "./origin/late-refresh.js";
 import { Reachability } from "./origin/reachability.js";
 import { RequestTiming } from "./origin/request-timing.js";
 import { joinSocket } from "./origin/socket.js";
@@ -447,10 +448,16 @@ export class LocalOrigin {
         const previous = this.refreshing;
         let release!: () => void;
         this.refreshing = new Promise<void>((resolve) => (release = resolve));
-        // Bounded: a refresh that never finishes must not hold every later one for ever.
-        await Promise.race([previous, new Promise((resolve) => setTimeout(resolve, 20_000).unref())]);
+        // Bounded: a refresh that never finishes must not hold every later one for ever. Just over how
+        // long one may go on upstream after the window was answered without it (`late-refresh.ts`).
+        await Promise.race([
+            previous,
+            new Promise((resolve) => setTimeout(resolve, refreshOutlivesMs + 5_000).unref())
+        ]);
         try {
             await forward(this.ctx, request, response, url);
+            // The window has its answer; the next refresh still waits for the cookie this one is owed.
+            await this.ctx.settlingRefresh;
         } finally {
             release();
         }

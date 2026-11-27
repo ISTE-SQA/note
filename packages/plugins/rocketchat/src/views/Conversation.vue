@@ -31,7 +31,9 @@ import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { deliver, type Outgoing } from "../lib/outgoing";
 import { drawnFrom, FIRST_DRAWN, transcriptRows, type End, type Stored } from "../lib/window";
 import { Button } from "@note/ui/button";
-import { containerFromDrag, isContainerDrag, isFileDrag, type Mentionable } from "@note/editor-document";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
+import { dropInto } from "../lib/drag";
+import { isContainerDrag, isFileDrag, type Mentionable } from "@note/editor-document";
 import { maybeContainer, traceOpen } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -947,45 +949,27 @@ const { sheet, openMessageMenu, closeSheet } = useMessageMenu({
  */
 const composer = useTemplateRef<ComposerBox>("composer");
 const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
-function overDrop(event: DragEvent): void {
+const sidePanel = useTemplateRef<HTMLElement>("sidePanel");
+// The room and the thread panel inside it, each outlined while a drop would land in it — the same
+// outline every surface that takes a drop draws (`@note/ui/lib/drop-highlight`). This used to draw
+// nothing on purpose, "the cursor already carries" it; but the next pane over lit up for the same
+// drag, and a room that stays blank reads as one that will refuse (2026-11-27).
+const roomDrop = useDropHighlight(view);
+const threadDrop = useDropHighlight(sidePanel);
+function overDrop(event: DragEvent, where: "room" | "thread"): void {
     // The room's target is the whole view and the thread panel sits inside it, so the panel — which
     // is the inner element and therefore first — has already answered by the time this runs there.
     // Files from the desktop as well as containers from the sidebar: both used to be taken only by
-    // the editor at the bottom, and only once somebody had clicked it into one.
+    // the editor at the bottom, and only once somebody had clicked it into one. The effect is the
+    // badge saying which of the two things shift is about to do.
     const files = isFileDrag(event);
-    if (event.defaultPrevented || (!files && !isContainerDrag(event)) || props.ctx.permission.value === "view") {
-        return;
-    }
-    // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
-    // what draws the badge saying which of the two things shift is about to do. Nothing else is
-    // drawn: the pointer carries the badge, and the pane not offering to split is the rest of the
-    // answer — a dashed panel over half the window to say "you may let go here" is a lot of furniture
-    // for a fact the cursor already carries.
-    event.preventDefault();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
-    }
+    const accepts = (files || isContainerDrag(event)) && props.ctx.permission.value !== "view";
+    (where === "thread" ? threadDrop : roomDrop).take(event, accepts, !files && event.shiftKey ? "link" : "copy");
 }
 
 async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void> {
-    if (event.defaultPrevented) {
-        return;
-    }
     // The side panel listing threads has no reply box until one is opened; the room's message then.
-    const target = where === "thread" ? (threadComposer.value ?? composer.value) : composer.value;
-    if (isFileDrag(event)) {
-        // Read now: `dataTransfer` is unreadable once this handler has returned.
-        const files = [...(event.dataTransfer?.files ?? [])];
-        event.preventDefault();
-        await target?.acceptFiles(files);
-        return;
-    }
-    const dropped = containerFromDrag(event);
-    if (!dropped) {
-        return;
-    }
-    event.preventDefault();
-    await target?.accept(dropped.containerId, dropped.mode);
+    await dropInto(event, where === "thread" ? (threadComposer.value ?? composer.value) : composer.value);
 }
 
 /**
@@ -1020,7 +1004,8 @@ defineExpose({
         :style="composerCeiling"
         data-slot="chat-conversation"
         :data-chat-room="roomId"
-        @dragover="overDrop"
+        :data-note-dropping="roomDrop.dropping.value || undefined"
+        @dragover="overDrop($event, 'room')"
         @drop="onDrop($event, 'room')"
     >
         <header
@@ -1396,8 +1381,10 @@ defineExpose({
                 :style="panelCovers ? undefined : { flexBasis: `${threadPx}px` }"
                 :data-covers="panelCovers || undefined"
                 :aria-label="threadParent ? 'Thread' : 'Threads and discussions'"
+                ref="sidePanel"
                 data-testid="chat-side-panel"
-                @dragover="overDrop"
+                :data-note-dropping="threadDrop.dropping.value || undefined"
+                @dragover="overDrop($event, 'thread')"
                 @drop="onDrop($event, 'thread')"
             >
                 <header

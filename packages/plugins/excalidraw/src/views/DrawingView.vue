@@ -14,6 +14,7 @@ import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/ty
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, permissionAtLeast } from "@note/protocol";
 import { registerCanvas } from "../lib/canvases";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 
 /**
  * A drawing, in a pane (§7.4).
@@ -400,8 +401,14 @@ onBeforeUnmount(
  * own drop handling — that is how an image file dropped on the canvas becomes a picture, which is
  * wanted — and letting a container drag reach it as well would be two handlers with one event.
  */
+/** The canvas, outlined while a container dropped on it would be placed, as every drop surface is. */
+const canvasPane = useTemplateRef<HTMLElement>("canvasPane");
+const canvasDrop = useDropHighlight(canvasPane);
+
 function onDragOver(event: DragEvent): void {
-    if (!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) || !editable.value) {
+    const accepts = !!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) && editable.value;
+    canvasDrop.over(event, accepts);
+    if (!event.dataTransfer || !accepts) {
         return;
     }
     event.preventDefault();
@@ -478,7 +485,13 @@ const curtain =
 </script>
 
 <template>
-    <div class="relative size-full bg-background" @dragover.capture="onDragOver" @drop.capture="onDrop">
+    <div
+        ref="canvasPane"
+        class="relative size-full bg-background"
+        :data-note-dropping="canvasDrop.dropping.value || undefined"
+        @dragover.capture="onDragOver"
+        @drop.capture="onDrop"
+    >
         <div v-if="failure" :class="curtain" data-slot="drawing-curtain">
             <p>This drawing could not be opened.</p>
             <p class="max-w-[32rem] select-text text-center text-[0.8rem]">{{ failure }}</p>

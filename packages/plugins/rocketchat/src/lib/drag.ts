@@ -1,4 +1,5 @@
 import { CONTAINER_DRAG_TYPE, encodeContainerDrag } from "@note/protocol";
+import { containerFromDrag, isFileDrag } from "@note/editor-document";
 
 /**
  * Dragging a room or a message out of the chat (ADR 0012).
@@ -32,4 +33,35 @@ export function startChatDrag(event: DragEvent, containerId: string, label: stri
     // Dropped outside the application — into a text field, another program — a room should still
     // produce its name rather than nothing.
     event.dataTransfer.setData("text/plain", label);
+}
+
+/** What takes a drop on a surface of this plugin: the box the message is written in, or what holds it. */
+export interface DropTaker {
+    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    acceptFiles(files: File[]): Promise<void>;
+}
+
+/**
+ * A drop on a room's surface — the pane, the room, the thread panel, a draft — handed to the message
+ * being written there: files from the desktop at its end, a container from the sidebar as an embed
+ * (shift: a reference). Left alone when an inner handler took it, or when `files` is false and the
+ * surface takes only containers.
+ */
+export async function dropInto(event: DragEvent, taker: DropTaker | null | undefined, files = true): Promise<void> {
+    if (event.defaultPrevented) {
+        return;
+    }
+    if (files && isFileDrag(event)) {
+        // Read now: `dataTransfer` is unreadable once the handler has returned.
+        const dropped = [...(event.dataTransfer?.files ?? [])];
+        event.preventDefault();
+        await taker?.acceptFiles(dropped);
+        return;
+    }
+    const dropped = containerFromDrag(event);
+    if (!dropped) {
+        return;
+    }
+    event.preventDefault();
+    await taker?.accept(dropped.containerId, dropped.mode);
 }

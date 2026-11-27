@@ -19,7 +19,8 @@ import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDr
 import { Maximize, PanelBottom, Play, Sparkles, X } from "@lucide/vue";
 import type { ContainerContext } from "@note/plugin-api";
 import type { ContainerPicking } from "@note/ui/schema-form";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import NodePicker from "../components/NodePicker.vue";
 import NodeProperties from "../components/NodeProperties.vue";
 import RunHistory from "../components/RunHistory.vue";
@@ -496,8 +497,14 @@ function placementFor(): { at: { x: number; y: number }; anchor?: { x: number; y
  * rule — which is all this needs to decide it will take it. `link` is the effect because that is what
  * the node is: a reference to something that goes on living in the tree.
  */
+/** The canvas, outlined while a container dropped on it would become a node, as every drop surface is. */
+const canvasPane = useTemplateRef<HTMLElement>("canvasPane");
+const canvasDrop = useDropHighlight(canvasPane);
+
 function onCanvasDragOver(event: DragEvent): void {
-    if (quoted || !graph.loaded.value || !event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
+    const accepts = !quoted && graph.loaded.value && !!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE);
+    canvasDrop.over(event, accepts);
+    if (!event.dataTransfer || !accepts) {
         return;
     }
     event.preventDefault();
@@ -881,7 +888,13 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         @keydown="onKeydown"
     >
         <!-- The canvas, which is also a drop target: see `onCanvasDrop`. -->
-        <div class="relative min-h-0 min-w-0 flex-1" @dragover="onCanvasDragOver" @drop="onCanvasDrop">
+        <div
+            ref="canvasPane"
+            class="relative min-h-0 min-w-0 flex-1"
+            :data-note-dropping="canvasDrop.dropping.value || undefined"
+            @dragover="onCanvasDragOver"
+            @drop="onCanvasDrop"
+        >
             <!--
                 Mounted only once the graph has arrived.
                 

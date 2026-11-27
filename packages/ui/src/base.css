@@ -1017,3 +1017,16 @@
 :host([data-phone]) .note-key-hints:not(:has(> :not(.note-key-hint))) {
     display: none !important;
 }
+
+/*
+ * **"Let go here" looks the same everywhere** (2026-11-27). A surface that takes a drop — a file from
+ * the desktop, a container from the sidebar — is outlined in the brand colour just inside its edge
+ * while the drag is over it. Set by `useDropHighlight` (`@note/ui/lib/drop-highlight`), which also
+ * decides which of several nested surfaces the drop will reach; this is only how it looks. Here, so one
+ * rule reaches the shell and every plugin's shadow root.
+ */
+
+[data-note-dropping] {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+}

@@ -19,12 +19,13 @@ import RoomFace from "../components/RoomFace.vue";
 import { listLabel, readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
 import { drawnIndexOf, FLAT, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
-import { startChatDrag } from "../lib/drag";
+import { dropInto, startChatDrag } from "../lib/drag";
 import { markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { readPeople } from "../lib/people";
-import { containerFromDrag, isContainerDrag, isFileDrag } from "@note/editor-document";
+import { isContainerDrag, isFileDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { noClickThrough } from "@note/ui/lib/click-through";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import { everyChild, traceOpen } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -70,6 +71,7 @@ const railWidth = props.ctx.view.ref("railWidth", 260);
 const collapsed = props.ctx.view.ref<string[]>("collapsed", []);
 
 const paneEl = ref<HTMLElement>();
+const paneDrop = useDropHighlight(paneEl);
 const paneWidth = ref(0);
 
 /**
@@ -672,31 +674,18 @@ const conversation = useTemplateRef<ConversationBox>("conversation");
 
 function overDrop(event: DragEvent): void {
     const files = isFileDrag(event);
-    if (event.defaultPrevented || !showing.value || (!files && !isContainerDrag(event))) {
-        return;
-    }
-    event.preventDefault();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
-    }
+    // The whole pane, outlined while a drop over the room list would go into the open room; over the
+    // room itself, the room claims the drag and draws its own (`Conversation`).
+    paneDrop.take(
+        event,
+        !!showing.value && (files || isContainerDrag(event)),
+        !files && event.shiftKey ? "link" : "copy"
+    );
 }
 
+/** A drop over the room list goes into the open room's message (`dropInto`); files only while one is open. */
 async function onDrop(event: DragEvent): Promise<void> {
-    if (event.defaultPrevented) {
-        return;
-    }
-    if (showing.value && isFileDrag(event)) {
-        const files = [...(event.dataTransfer?.files ?? [])];
-        event.preventDefault();
-        await conversation.value?.acceptFiles(files);
-        return;
-    }
-    const dropped = containerFromDrag(event);
-    if (!dropped) {
-        return;
-    }
-    event.preventDefault();
-    await conversation.value?.accept(dropped.containerId, dropped.mode);
+    await dropInto(event, conversation.value, !!showing.value);
 }
 </script>
 
@@ -707,6 +696,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         :data-split="canSplit ? '' : undefined"
         :data-stacked="stacked ? '' : undefined"
         data-slot="chat-view"
+        :data-note-dropping="paneDrop.dropping.value || undefined"
         @dragover="overDrop"
         @drop="onDrop"
     >

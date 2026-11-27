@@ -856,8 +856,8 @@ function agendaDay(entry: CalendarEntry): string {
     <div
         ref="root"
         class="relative flex flex-col bg-background text-foreground"
-        :class="[isEmbed ? 'h-auto' : 'h-full min-h-0', droppingFiles && 'outline-2 -outline-offset-2 outline-brand']"
-        :data-dropping-files="droppingFiles || undefined"
+        :class="isEmbed ? 'h-auto' : 'h-full min-h-0'"
+        :data-note-dropping="droppingFiles || undefined"
         @dragover="onFileDragOver"
         @dragleave="onFileDragLeave"
         @drop="onFileDrop"

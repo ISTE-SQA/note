@@ -77,7 +77,8 @@ async function send(text: string): Promise<void> {
  * conversation follows, and it matters more here: a draft is exactly when somebody has something in
  * hand to ask about, and until now the only live target on the page was the box itself.
  */
-const { dropping, onDragOver, onDragLeave, onDrop } = useChatDropTarget((containerId) =>
+const page = useTemplateRef<HTMLElement>("page");
+const { dropping, onDragOver, onDrop } = useChatDropTarget(page, (containerId) =>
     composer.value?.insertReference(containerId)
 );
 
@@ -88,9 +89,9 @@ defineExpose({ focusComposer });
     <div
         class="relative flex h-full min-h-0 flex-col bg-background"
         data-testid="chat-draft"
-        :data-dropping="dropping || undefined"
+        ref="page"
+        :data-note-dropping="dropping || undefined"
         @dragover="onDragOver"
-        @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <ChatToolbar />

@@ -4,7 +4,8 @@ import { CONTAINER_DRAG_TYPE, decodeContainerDrag } from "@note/protocol";
 import { dropPointAt } from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
-import { ref, type Ref } from "vue";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
+import type { Ref } from "vue";
 
 /**
  * Dropping a container into something you are **saying**: the agent's composer, and by the same rule
@@ -95,22 +96,26 @@ export function chatDrop(): Extension {
  * moment the first message creates the conversation.
  */
 export function useChatDropTarget(
+    page: Readonly<Ref<HTMLElement | null | undefined>>,
     insert: (containerId: string) => void,
     disabled?: () => boolean
 ): {
     dropping: Ref<boolean>;
     onDragOver: (event: DragEvent) => void;
-    onDragLeave: () => void;
     onDrop: (event: DragEvent) => void;
 } {
-    const dropping = ref(false);
+    // The outline every surface that takes a drop draws (`@note/ui/lib/drop-highlight`), which also
+    // ends it when the drag leaves the page or the composer's own handler takes the drop and stops it.
+    const highlight = useDropHighlight(page);
 
     return {
-        dropping,
+        dropping: highlight.dropping,
         onDragOver(event: DragEvent): void {
             // A drag carrying no container — a start page, or the agent before its first message —
             // has nothing to reference, and claiming it would only deaden the pane's own handling.
-            if (disabled?.() || !carriesContainer(event) || !platform().ui.drag.active.value?.containerId) {
+            const accepts = !disabled?.() && carriesContainer(event) && !!platform().ui.drag.active.value?.containerId;
+            highlight.over(event, accepts);
+            if (!accepts) {
                 return;
             }
             event.preventDefault();
@@ -119,13 +124,8 @@ export function useChatDropTarget(
                 // `link` in both senses: the badge under the pointer, and what this leaves behind.
                 event.dataTransfer.dropEffect = "link";
             }
-            dropping.value = true;
-        },
-        onDragLeave(): void {
-            dropping.value = false;
         },
         onDrop(event: DragEvent): void {
-            dropping.value = false;
             if (disabled?.()) {
                 return;
             }

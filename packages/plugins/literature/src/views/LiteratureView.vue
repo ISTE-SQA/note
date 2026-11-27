@@ -415,7 +415,7 @@ async function applyBibtex(): Promise<void> {
     <div
         ref="rootEl"
         class="literature flex h-full min-h-0 flex-col bg-background text-foreground"
-        :class="dropping && 'rounded-md outline-1 -outline-offset-1 outline-brand'"
+        :data-note-dropping="dropping || undefined"
         :data-editing="editing || undefined"
         @dragover="onDragOver"
         @dragleave="onDragLeave"

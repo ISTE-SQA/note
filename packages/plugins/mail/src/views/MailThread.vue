@@ -2,6 +2,7 @@
 import MailActions from "../components/MailActions.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { revealIn } from "@note/ui/lib/reveal";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import MailDraft from "../components/MailDraft.vue";
 import MailDraftRow from "../components/MailDraftRow.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
@@ -112,6 +113,8 @@ async function readPreviews(): Promise<void> {
 }
 
 const paneEl = ref<HTMLElement>();
+/** Outlined while a drop would go into the reply, as every surface that takes one is (2026-11-27). */
+const threadDrop = useDropHighlight(paneEl);
 
 /**
  * What actually scrolls, which is not the element this component writes: the conversation is a
@@ -363,6 +366,7 @@ const replies = useTemplateRef<DraftBox[]>("replies");
 function overDrop(event: DragEvent): void {
     // The reply's own box is inside this element and takes the drop at the point it lands; this is
     // for the rest of the thread, and standing back for it keeps one drop one embed.
+    threadDrop.over(event, isContainerDrag(event) && drafts.value.length > 0);
     if (event.defaultPrevented || !isContainerDrag(event) || drafts.value.length === 0) {
         return;
     }
@@ -394,6 +398,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     <div
         ref="paneEl"
         class="mail-thread relative"
+        :data-note-dropping="threadDrop.dropping.value || undefined"
         :data-mode="ctx.mode"
         data-slot="mail-thread"
         @dragover="overDrop"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import AddressField, { type AddressSuggestion } from "./AddressField.vue";
 import { addressBook, searchBook, suggestionCount } from "../lib/address-book";
 import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
@@ -496,17 +497,19 @@ function body(): string {
  * Send in it — is still plainly part of "this mail", and a drag that ends there used to be refused
  * with no explanation. It goes to the end, which is where the next thing typed would go.
  */
+/** The draft, outlined while a drop would land in it, as every surface that takes one is (2026-11-27). */
+const draftPane = useTemplateRef<HTMLElement>("draftPane");
+const draftDrop = useDropHighlight(draftPane);
+
 function overDrop(event: DragEvent): void {
     // The editor is inside this element and takes its own drops, which is the better gesture over the
-    // text. Standing back for it is what keeps one drop one embed rather than two.
+    // text. `take` stands back for it, which is what keeps one drop one embed rather than two.
     const files = isFileDrag(event);
-    if (event.defaultPrevented || (!files && !isContainerDrag(event)) || !canEdit.value) {
-        return;
-    }
-    event.preventDefault();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = !files && event.shiftKey ? "link" : "copy";
-    }
+    draftDrop.take(
+        event,
+        (files || isContainerDrag(event)) && canEdit.value,
+        !files && event.shiftKey ? "link" : "copy"
+    );
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
@@ -805,8 +808,10 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
             'mail-compose relative bg-background px-5 pb-3',
             fill ? 'flex min-h-0 flex-1 flex-col pt-2' : 'flex-none pt-[0.6rem]'
         ]"
+        ref="draftPane"
         data-slot="mail-draft"
         :data-fill="fill || undefined"
+        :data-note-dropping="draftDrop.dropping.value || undefined"
         @dragover="overDrop"
         @drop="onDrop"
     >

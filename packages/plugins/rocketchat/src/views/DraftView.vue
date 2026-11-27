@@ -4,7 +4,9 @@ import CommandForm from "../components/CommandForm.vue";
 import { readCommands, type ChatCommand } from "../lib/commands";
 import { readDraft } from "../lib/draft";
 import { useFormRequests } from "../lib/forms";
-import { containerFromDrag, isContainerDrag } from "@note/editor-document";
+import { isContainerDrag, isFileDrag } from "@note/editor-document";
+import { dropInto, type DropTaker } from "../lib/drag";
+import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, ref, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
 
@@ -63,42 +65,30 @@ const { draftId: formDraftId, open: formOpen } = useFormRequests(roomId);
  * the obvious gesture, and a draft is the one thing on screen that a dropped container could
  * possibly be meant for. The box is the target because it is the only thing here.
  */
-interface ComposerBox {
-    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
-}
-const composer = useTemplateRef<ComposerBox>("composer");
+const composer = useTemplateRef<DropTaker>("composer");
+const pane = useTemplateRef<HTMLElement>("pane");
+// Outlined while a drop would land in the draft, as every surface that takes one is (2026-11-27).
+const paneDrop = useDropHighlight(pane);
 
 function overDrop(event: DragEvent): void {
     // The editor inside the composer takes a drop of its own, at the point it lands, and it is inside
-    // this element: without standing back for it the container went in twice, once from each.
-    if (event.defaultPrevented || !isContainerDrag(event)) {
-        return;
-    }
-    // `preventDefault` is what makes this a drop target at all; the effect draws the badge that says
-    // which of the two things shift is about to do, and is the whole of what is drawn.
-    event.preventDefault();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
-    }
+    // this element: `take` stands back for it, or the container would go in twice, once from each.
+    const files = isFileDrag(event);
+    paneDrop.take(event, files || isContainerDrag(event), !files && event.shiftKey ? "link" : "copy");
 }
 
+/** A file from the desktop or a container from the sidebar, into the draft (`dropInto`), as on the room. */
 async function onDrop(event: DragEvent): Promise<void> {
-    if (event.defaultPrevented) {
-        return;
-    }
-    const dropped = containerFromDrag(event);
-    if (!dropped) {
-        return;
-    }
-    event.preventDefault();
-    await composer.value?.accept(dropped.containerId, dropped.mode);
+    await dropInto(event, composer.value);
 }
 </script>
 
 <template>
     <div
         class="flex h-full flex-col gap-1 bg-background p-3 text-foreground"
+        ref="pane"
         data-slot="chat-draft"
+        :data-note-dropping="paneDrop.dropping.value || undefined"
         @dragover="overDrop"
         @drop="onDrop"
     >

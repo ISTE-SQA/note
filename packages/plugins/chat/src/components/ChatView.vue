@@ -92,7 +92,8 @@ function insertReference(containerId: string): void {
     composer.value?.insertReference(containerId);
 }
 
-const { dropping, onDragOver, onDragLeave, onDrop } = useChatDropTarget(insertReference, () => props.readonly === true);
+const page = useTemplateRef<HTMLElement>("page");
+const { dropping, onDragOver, onDrop } = useChatDropTarget(page, insertReference, () => props.readonly === true);
 
 onMounted(() => {
     void session.value.load().then(() => scrollToEnd());
@@ -187,9 +188,9 @@ defineExpose({ focusComposer });
     <div
         class="flex h-full min-h-0 flex-col"
         data-testid="chat-view"
-        :data-dropping="dropping || undefined"
+        ref="page"
+        :data-note-dropping="dropping || undefined"
         @dragover="onDragOver"
-        @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <div v-if="!empty" ref="viewport" class="min-h-0 flex-1">

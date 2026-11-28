@@ -2,6 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-11-28 — cluster6 on `v1.0.55`; desktop 1.0.40 and android 1.0.22 published.** Apply was
+5 added, 12 changed, nothing destroyed; all twelve workloads carry the v1.0.55 digests, the five
+bootstrap Jobs completed, every rolled pod has 0 restarts, and the data services were untouched.
+13/13 content-hashed plugin entries and 13/13 stylesheets answer 200, which is the check a redeploy
+exists to pass. Shell build `ed5d420c` → `9841eb53`, contract 3 against an app that provides 5. No
+migration between the two revisions, so `migrate` was a no-op. Rollback target is `v1.0.54`, the
+other tag the registry still keeps.
+
+- **The tag was cut from a commit this checkout had never seen**, which is new — `v1.0.54`'s
+  revision was in local history and `v1.0.55`'s (`ba8d27b1`) was not. `main` here was 9 behind and
+  3 ahead: the three gateway/infra commits below had never been pushed, and upstream had nine
+  including `37bf1e5f` and `2ab374e3`, both **desktop main-process** fixes. Those reach nobody
+  without an installer (ADR 0101), so a build from the local tree would have shipped 1.0.40 without
+  the fixes it exists to carry. The first build round was killed for that reason and both artefacts
+  were rebuilt after rebasing onto `origin/main` — one `docs/STATUS.md` conflict, resolved by
+  keeping both entries newest-first.
+- **`LLM_BASE_URL` needed nothing**: the plan showed no diff for it and the live Deployment already
+  names the real gateway, so the apply recorded as pending on 2026-11-25 had been applied. Zero
+  `ENOTFOUND` and zero errors in the server log since the rollout.
+- **Minting a release token now requires a `name`.** `POST /api/tokens` with only `scopes` and
+  `expiresInDays` is a 400 naming `/name`. The reply is `{secret, token:{id,…}}` — the secret is
+  `.secret`, and `.token` is the record, so a script reading `.token` gets the metadata object and
+  no credential.
+- **What broke the first build round was Docker Desktop updating minutes earlier**, not the tree:
+  `cli-plugins` was stamped 05:55, buildkit died mid-pull with `rpc error … EOF`, and the Android
+  build fell through to the legacy builder (`unknown flag: --output`). An engine restart fixed both.
+  Worth knowing because the symptom names buildx — "Install the buildx component" — while
+  `docker buildx version` answered fine throughout.
+- **`cmd > log 2>&1; echo "EXIT=$?"` reports the echo, not the command.** Both failed builds were
+  announced as exit 0 on that basis, the same shape as the `| tail` mistake of 2026-11-22. The exit
+  has to be captured inside the redirect — `{ cmd; echo "EXIT=$?"; } > log 2>&1` — and read out of
+  the log.
+- **Verified by bytes, not by exit code**: `latest.yml` carries sha512
+  `WCVdwqjrfC/A5ipd…oCwNYQ==` for a 140,648,230-byte installer and the APK's is
+  `+Ruq1O4YzvXYVmJ9…z3ya0A==` over 98,650,716 bytes, both matching the local files, and both
+  download through the public address rather than the API's port. The APK is a signed release; the
+  installer is unsigned, as every one before it. The `releases:write` token was revoked afterwards —
+  0 live tokens.
+
 **2026-11-27 — nine reported bugs, eight commits on `main`, nothing deployed or released.**
 `93850efcc`…`fa5600af9`. Which half each needs:
 
@@ -36,7 +75,7 @@ month.**
   only the configured name.
 - **Why it was invisible.** `LLM_MODELS` is set, so `GET /api/agent/models` answers `200` with
   `provider: litellm` from configuration **without calling the gateway at all**. The selector looked
-  healthy and litellm *was* healthy; only a real turn touched the address.
+  healthy and litellm _was_ healthy; only a real turn touched the address.
 - **Why it got lost, established afterwards and not what the first pass said.** The address was
   **right until 2026-10-20**, and the fix of that date is what made it wrong. It lived in the
   gitignored `terraform.tfvars`, on `:4000`, where git cannot see it. Two independent proofs: the
@@ -45,7 +84,7 @@ month.**
   TEST-NET-1 — sanitised, where the IPv6 was not); and `terraform-nkc.tfstate` still records
   `http://dgx.sqa…:4000` as a deployed env value, which can only have come from a tfvars or a `-var`
   at apply time, because committed configuration has never held that host (`git log -S "dgx.sqa"
-  --all` is empty).
+--all` is empty).
 - **So the sequence was: the institute moved the gateway to 443, and `:4000` began refusing
   connections** — a real, external breakage with the same `fetch failed` symptom. The 2026-10-20
   session diagnosed that correctly and then changed the wrong file: it edited the **default** in
@@ -59,7 +98,7 @@ month.**
   the real address are therefore indistinguishable on sight, so "fix the host in the default" is a
   change that cannot be made correctly and cannot be seen to be wrong. Which is why the fix is a
   variable with **no default at all** rather than a better one.
-- **And nothing could catch it**, because both probe scripts *also* defaulted to
+- **And nothing could catch it**, because both probe scripts _also_ defaulted to
   `https://llm.example.org` and read only the key out of the tfvars. Every probe in that entry passed
   with the real address typed as `$1`, testing an address no deployment used.
 - **Fixed in four places.** `llm_base_url` is set in `terraform.tfvars` (and in

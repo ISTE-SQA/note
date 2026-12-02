@@ -1,8 +1,6 @@
-# The gate of CLAUDE.md §6 on GitHub, for the repository's home at github.com/iste-sqa/note.
-#
-# **Deactivated for now.** It runs only when started by hand (Actions → check → Run workflow), so
-# nothing runs on a push until the repository has moved and the first manual run is green. To turn it
-# on, uncomment `push` and `pull_request` below.
+# The gate of CLAUDE.md §6 on GitHub (github.com/iste-sqa/note): on every push to `main`, on every
+# pull request, and by hand (Actions → check → Run workflow). Building and publishing the images on a
+# release tag is `release.yml`.
 #
 # Two jobs. `static` is what `scripts/check-in-docker.sh` runs plus the rest of `check` that needs no
 # services: build, lint, format, duplicates, unused code, the dependency cooldown. `test` is `npm test`
@@ -14,9 +12,9 @@ name: check
 
 on:
   workflow_dispatch:
-  # push:
-  #   branches: [main]
-  # pull_request:
+  push:
+    branches: [main]
+  pull_request:
 
 concurrency:
   group: check-${{ github.ref }}
@@ -60,5 +58,5 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run db:migrate
-      # Fewer workers than cores: the whole workspace in one vitest run is the OOM ADR 0129 describes.
+      # Fewer workers than cores: the whole workspace with a worker per core runs out of memory.
       - run: npx vitest run --maxWorkers=2

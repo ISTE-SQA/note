@@ -72,7 +72,7 @@ const firstParty = [
  * `probe`'s has said "must never be installed on a real instance" since it was written.
  *
  * It said it to nobody. This list was one list, `probe` was in it, and the deployment's
- * `note-plugins-sync-*` Job runs this file — so every instance the OpenTofu configuration has ever
+ * `note-plugins-sync-*` Job runs this file — so every instance the deployment had ever
  * brought up installed the hostile fixture as its fourteenth plugin, offered its container type in
  * the creation menu, and let it make its blocked cross-origin request on every mount. The CSP and
  * the shadow root held, which is why nothing ever looked wrong.

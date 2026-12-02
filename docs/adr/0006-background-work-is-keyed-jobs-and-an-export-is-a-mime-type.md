@@ -73,8 +73,7 @@ origin is swapped for it, path, query and token unchanged. The page only needs o
 shell and the API; loopback is a secure context to Chromium, and nothing outside the pod reaches it.
 **`/api/internal` is refused** after the path is normalised as the platform reads it (dot segments,
 percent-decoding, repeated slashes), since the pod's address is allow-listed and the page runs plugin
-code. OpenTofu always sets it to `http://note-client.<namespace>.svc.cluster.local`
-(`infra/tofu/workloads.tf`); unset, the job URL is loaded as is, which is right for a checkout.
+code. A deployment sets it to `http://note-client.<namespace>.svc.cluster.local`; unset, the job URL is loaded as is, which is right for a checkout.
 
 Rejected: `ignoreHTTPSErrors` (turns off the one check a private CA exists for, in the process carrying
 a live token), trusting the CA in the image (per-instance images; Playwright's Chromium ignored added

@@ -2,14 +2,9 @@ package-lock.json
 node_modules
 # Tooling state, not source: agent worktrees and caches live here.
 .claude
-# OpenTofu's downloaded providers, which arrive with their own unformatted READMEs the moment
-# anyone runs `tofu init` and would otherwise fail `npm run format:check` for them.
-infra/tofu/.terraform
-# And its state, which `tofu apply` rewrites in its own JSON style. Gitignored, generated, and not
-# ours to format — but prettier reads it, so an apply would otherwise turn `npm run check` red on a
-# file no commit can contain.
-infra/tofu/terraform.tfstate
-infra/tofu/terraform.tfstate.backup
+# What an old OpenTofu checkout left behind (providers with unformatted READMEs, state in its own
+# JSON style): gitignored, and not ours to format.
+infra/tofu
 packages/**/dist
 # Build output only, as in `.gitignore`: `packages/**/lib` also matched every `src/lib`, and oxfmt
 # reads this file too, so the client's and every plugin's `src/lib` was never format-checked.

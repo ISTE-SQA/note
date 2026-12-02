@@ -8,8 +8,8 @@
 
 ## Context
 
-Object storage is the largest thing a deployment provisions: `infra/tofu/variables.tf` asks for 50Gi
-of it against 20Gi for Postgres, and the comment on it says why — "every blob a user uploads lands
+Object storage is the largest thing a deployment provisions: the OpenTofu configuration of the time asked
+for 50Gi of it against 20Gi for Postgres, and the comment on it says why — "every blob a user uploads lands
 here". Nothing has ever compressed any of it. Neither has the desktop app's local copy, which is
 bounded by a limit the user chooses, so a byte saved there is a file that fits rather than one that
 evicts something somebody wanted.
@@ -126,8 +126,8 @@ which is the wrong column for a compacted row. Both are covered by tests that fa
 decompression is removed.
 
 **The honest expected value is modest.** On a corpus of photographs, video and Office documents this
-saves single digits; on one with SVG, CSV, logs and text it saves half of that slice. The backup in
-`infra/tofu/backup.tf` mirrors the bucket, so whatever is saved is saved twice.
+saves single digits; on one with SVG, CSV, logs and text it saves half of that slice. The backup
+([0122](0122-a-restore-is-a-merge-not-a-rollback.md)) mirrors the bucket, so whatever is saved is saved twice.
 
 **Writing compressed objects is off until an operator says otherwise, and that is the most important
 line in this record.** A server from before this existed reads `storage_key` and serves the bytes; it

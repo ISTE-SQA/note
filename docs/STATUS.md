@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-02: GitHub Actions instead of GitLab CI, and `infra/tofu` is gone.** For the move to
+`github.com/iste-sqa/note`:
+
+- `check.yml` now runs on every push to `main` and every pull request. Its `static` job was green on a
+  fresh clone; its `test` job (`npm test` against compose Postgres and RustFS, two workers) has never
+  run, so the first push is its first run.
+- `release.yml` builds the twelve images on a `v*` tag and publishes them to
+  `ghcr.io/iste-sqa/note/<image>:<tag>` through `scripts/release-images.sh`, which checks every image
+  before pushing any (ADR 0129). Never run on GitHub yet. The packages start private.
+- `infra/tofu` and `.gitlab-ci.yml` are deleted; nothing of GitLab remains but history. The deployment
+  is a Helm chart in its own repository (`github.com/iste-sqa/note-helm`), defaulting to
+  `ghcr.io/iste-sqa/note` and to `v1.0.55`, the first tag to cut on GitHub (`image.tag` overrides it).
+  The tags up to `v1.0.54` were GitLab's and are not on GHCR. `scripts/constrained-ca.sh` moved out of `infra/tofu/scripts`. `/infra/tofu/` stays
+  ignored, so a checkout that applied it keeps its state and keys out of commits.
+- **The Android signing key moved to `infra/signing/`** (`android-signing.jks`,
+  `android-signing.properties`). `npm run android:build` refuses to build while the key is still in
+  `infra/tofu/`, rather than building the debug variant.
+
 **2026-11-27 — nine reported bugs, eight commits on `main`, nothing deployed or released.**
 `93850efcc`…`fa5600af9`. Which half each needs:
 

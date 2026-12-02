@@ -70,7 +70,7 @@ export class BlobStorage {
      * startup, it fails on the first upload, as a 500 from deep inside the SDK
      * (`NoSuchBucket: The specified bucket does not exist`) with nothing pointing at provisioning.
      * Every export, attachment and avatar is broken and the logs say nothing until somebody tries
-     * one. So this one throws, and `infra/tofu/jobs.tf` runs it as a Job before the server rolls out.
+     * one. So this one throws, and the deployment runs it as a Job before the server rolls out.
      */
     async createBucket(): Promise<"created" | "present"> {
         // Asked first, because `CreateBucket` does not answer the question everywhere. S3 refuses a

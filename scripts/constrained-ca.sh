@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Creates the instance's own certificate authority, **name-constrained to the instance**, and stores
 # it as the TLS Secret a cert-manager CA Issuer signs the Gateway's certificate from
-# (`tls_ca_secret_name`).
+# (the deployment names that Secret).
 #
-#   infra/tofu/scripts/constrained-ca.sh --context cluster6 --namespace note --secret note-ca \
+#   scripts/constrained-ca.sh --context cluster6 --namespace note --secret note-ca \
 #       --out ~/note-ca 192.0.2.12 [note.example.edu …]
 #
 # ## Why a CA of its own, and why this and not cert-manager

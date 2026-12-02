@@ -1,7 +1,7 @@
 # Development dependencies for Note. The application itself runs on the host via `npm run dev`;
 # this file provides only the stateful services — there is no production compose, and deliberately
-# so: a deployment is `infra/tofu`, which is where the bootstrap ordering, the plugin sync and the
-# per-backend service tokens live. Test-integration servers (GreenMail, RocketChat, MediaWiki) are
+# so: a deployment is the Helm chart in its own repository, which is where the bootstrap ordering, the
+# plugin sync and the per-backend service tokens live. Test-integration servers (GreenMail, RocketChat, MediaWiki) are
 # in docker-compose.test.yaml.
 name: note-dev
 
@@ -42,8 +42,7 @@ services:
       # Deterministic collation so tsvector/GIN behaviour matches production. `und` is the root
       # locale; `und-x-icu` is the *name* PostgreSQL gives the collation built from it, and passing
       # that back in is a collation name where a locale belongs. Alpine's ICU accepts it anyway,
-      # which is why this went unnoticed until a Debian-based image refused it — see
-      # `postgres_icu_locale` in infra/tofu/variables.tf. Both produce the same collation, so an
+      # which is why this went unnoticed until a Debian-based image refused it. Both produce the same collation, so an
       # existing dev volume needs no re-initialising.
       POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und --encoding=UTF8"
     ports:
@@ -56,7 +55,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # Redis ran with no authentication at all until 2026-09-07, here and in `infra/tofu`, which is
+  # Redis ran with no authentication at all until 2026-09-07, here and in the deployment, which is
   # M8 of that day's security audit. It is bound to 127.0.0.1, so this is the smaller half of that
   # finding — but a password costs nothing and keeps development the same shape as a deployment,
   # which is the point of this file.

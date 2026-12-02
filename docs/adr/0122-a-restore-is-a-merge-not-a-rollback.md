@@ -36,7 +36,7 @@ of two histories is real — the "no conflict-resolution UI, ever" rule one leve
 
 1. **Postgres is backed up continuously** (base backups plus archived WAL, point-in-time recoverable) through
    the **CloudNativePG Barman Cloud plugin**, and **rustfs periodically**, to a destination the deployment
-   names (`infra/tofu/backup.tf`). The default destination is a second bucket in the instance's own rustfs,
+   names. The default destination is a second bucket in the instance's own rustfs,
    which protects against software faults and nothing under them — same node, same StorageClass. That is
    stated, not implied.
 2. **Never `--delete` when copying blobs**: `rclone copy`, not `rclone sync`. A mirror that propagates
@@ -51,7 +51,7 @@ of two histories is real — the "no conflict-resolution UI, ever" rule one leve
    makes it rehearsable beside the live one. **Set `database` and `owner`** in the recovery manifest: their
    default is `app`, which yields a healthy cluster with an **empty** `app` database and an `-app` secret that
    connects to it — a migrate Job would build the schema there and bring the instance up blank.
-6. **The plugin configuration** (`backup.tf`, `infra/tofu/README.md`):
+6. **The plugin configuration**, which the deployment carries:
    - an `ObjectStore` (`barmancloud.cnpg.io/v1`) holds the destination, **and the retention policy** — left
      on the Cluster, retention silently applies to nothing;
    - the Cluster names it in `plugins` with `isWALArchiver: true` (exactly one plugin owns `archive_command`);

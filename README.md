@@ -61,7 +61,7 @@ stack keeps running until Ctrl-C.
 | `packages/server`            | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
 | `packages/client`            | The Vue 3 shell                                                          |
 | `packages/plugins/*`         | First-party plugins, each built and served like a third-party one        |
-| `infra/`                     | Development compose stack, Dockerfiles, OpenTofu                         |
+| `infra/`                     | Development compose stack, Dockerfiles                                   |
 | `docs/adr/`                  | Architecture decision records                                            |
 
 ## Plugins
@@ -110,8 +110,11 @@ a title, a text projection and the embed graph without a browser, and why copy-p
 | `npm run db:migrate`    | Apply pending migrations                             |
 | `npm run db:reset`      | Empty content and test accounts, keep real ones      |
 
-There is deliberately no hosted CI for tests: `.gitlab-ci.yml` only builds the release images from
-tags, and `npm run check` covers the tests locally.
+GitHub Actions runs `npm run check` without the Playwright suites on every push to `main` and every
+pull request (`.github/workflows/check.yml`). A release tag (`v1.2.3`) builds the twelve deployable
+images and publishes them to `ghcr.io/iste-sqa/note/<image>` (`.github/workflows/release.yml`, ADR
+0129); the deployment is a Helm chart in its own repository, `github.com/iste-sqa/note-helm`, whose
+default image tag is the release it was made for.
 
 ## License
 

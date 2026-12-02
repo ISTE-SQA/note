@@ -112,7 +112,7 @@ function orderedForSearch(folders: MailFolder[]): string[] {
  * **Refused in production**, the way the server refuses its development `AUTH_SECRET` outside
  * development: both switches exist so a laptop can run the stack, and either one left on in a
  * deployment hands the account's password to whoever sits on the path. Plugin services are deployed
- * with `NODE_ENV=production` (`infra/tofu/plugin-services.tf`), so that is the marker. The service
+ * with `NODE_ENV=production`, so that is the marker. The service
  * asks once at startup so a misconfigured pod never comes up, and every connection asks again so a
  * provider used outside the service cannot skip it.
  */

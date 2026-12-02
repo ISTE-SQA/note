@@ -21,11 +21,11 @@ deployment that waited for one would be down for as long as the bucket is large.
 
 - [ ] The release you are deploying contains ADR 0005 (`packages/server/dist/cli/compact-blobs.js`
       exists in the image — the check below proves it).
-- [ ] You know the namespace. It is `note` unless `var.namespace` was changed.
+- [ ] You know the namespace. It is `note` unless the deployment chose another.
 - [ ] `kubectl` is pointed at the right cluster: `kubectl config current-context`.
 - [ ] There is a database backup you would be willing to restore. This does not write to Postgres in
       any way that loses data, but you are about to rewrite every object in the bucket and that is
-      the moment to know where the backup is (`infra/tofu/backup.tf`).
+      the moment to know where the backup is (ADR 0122).
 
 ## Path A — with the platform taken down
 
@@ -35,8 +35,8 @@ and the last, so there is no window in which any version could serve one it cann
 **1. Deploy the new image, with compaction still off.**
 
 ```
-git tag -a v1.2.3 -m "blob compression" && git push --tags   # the pipeline builds the images
-cd infra/tofu && tofu apply -var image_tag=v1.2.3
+git tag -a v1.2.3 -m "blob compression" && git push --tags   # the release workflow builds the images
+# deploy v1.2.3 with the Helm chart
 kubectl -n note rollout status deploy/note-server --timeout=10m
 ```
 
@@ -110,16 +110,11 @@ roughly 165 MiB/s of one core plus the round trip to the store.
 **6. Turn the flag on**, so that files uploaded from now on are compressed as they arrive rather than
 waiting for the background sweep:
 
-```
-cd infra/tofu && tofu apply -var image_tag=v1.2.3 -var blob_compaction_enabled=true
-```
-
-`var.blob_compaction_enabled` is a `bool` in `infra/tofu/variables.tf` and becomes
-`BLOB_COMPACTION_ENABLED` in `env.tf`, so this is the whole of it — put it in `terraform.tfvars` so
-the next apply does not quietly turn it off again.
+Set `BLOB_COMPACTION_ENABLED=true` in the server's environment and deploy v1.2.3 again. Put it in
+the deployment's values, not on a command line, so the next deploy does not quietly turn it off.
 
 **7. Bring it back up.** Step 6 rolls the Deployment, which restores the replica count on its own. If
-you scaled by hand rather than applying:
+you scaled by hand rather than deploying:
 
 ```
 kubectl -n note scale deploy/note-server --replicas=1     # or var.server_replicas
@@ -239,7 +234,7 @@ honest one, and the ADR says so.
 
 ---
 
-**Not yet executed against a cluster.** This procedure is written from `infra/tofu` and from the CLI's
+**Not yet executed against a cluster.** This procedure was written from the OpenTofu configuration of the time and from the CLI's
 own behaviour, and the CLI half of it — the dry run, the full pass, the undo, and the digest check
 afterwards — was run end to end against the development instance's 377 blobs. The `kubectl` steps have
 not been run: the only cluster on this machine is off-limits to sessions. Treat the Job manifest in

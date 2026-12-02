@@ -20,8 +20,8 @@ it is told, an account can upload anything under the digest of a file it has nev
 person to upload that file is deduplicated onto the attacker's bytes. **Content addressing without
 verification is a content-substitution primitive.**
 
-Object storage is also the largest thing a deployment provisions (`infra/tofu/variables.tf`: 50Gi
-against 20Gi for Postgres), and nothing stored in it was compressed.
+Object storage is also the largest thing a deployment provisions (the OpenTofu configuration of the time
+asked for 50Gi against 20Gi for Postgres), and nothing stored in it was compressed.
 
 ## Options
 
@@ -115,7 +115,7 @@ touch object storage.
   throughput, and the CSP has no external origin in it.
 - A read of a compacted blob costs a decompression, well under a millisecond for what compresses. The
   expected saving is modest on photos and Office files, large on SVG, text and logs; the bucket backup
-  (`infra/tofu/backup.tf`) saves it twice.
+  ([0122](0122-a-restore-is-a-merge-not-a-rollback.md)) saves it twice.
 - The types that need `Range` (media) are almost exactly the denylisted ones; PDF is left, and pdf.js
   accepts either answer.
 - A blob's facts reach a copy through its containers: attaching or dereferencing a file bumps the

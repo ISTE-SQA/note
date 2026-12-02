@@ -31,9 +31,9 @@ keyboard. That means:
   Body: why, not what, when it is not obvious.
 - Commit granularity: one milestone task per commit where possible. Scaffolding may be one large commit.
 - Every commit ends with the `Co-Authored-By` trailer for the model that wrote it.
-- Never `git push` unless the user asked. The remote is `git.example.org/niklas.krieger/note`
-  and pushing needs a token — the instance has no SSH key here — so a push is something the user sets up,
-  not something a session can assume it has.
+- Never `git push` unless the user asked. The repository's home is `github.com/iste-sqa/note`, and
+  pushing needs a token the session does not have, so a push is something the user sets up, not
+  something a session can assume it has.
 - `package-lock.json` **is** committed (unlike mdeo-cloud), because the docker images build from it.
 
 ## 2. Repo layout
@@ -44,7 +44,7 @@ packages/container-model pure container/tree logic shared by both sides — no I
 packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
 packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
 packages/plugins/*      first-party plugins, each independently buildable and servable
-infra/                  docker compose, Dockerfiles, OpenTofu
+infra/                  docker compose, Dockerfiles (the deployment is a Helm chart in its own repository)
 docs/adr/               architecture decision records, numbered, kept current (edited, with a History line)
 scripts/                repo-level dev tooling
 ```
@@ -455,20 +455,18 @@ tree-shook the evidence away.
 
 ### Releasing the platform (ADR 0129)
 
-Deploying an instance no longer builds anything. `.gitlab-ci.yml` builds the twelve images with
-kaniko **on a release tag** (`v1.2.3`) and pushes them to the GitLab project's registry;
-`infra/tofu` deploys `image_tag` and resolves it to a digest. So a change reaches a cluster by being
-tagged, and `git tag -a v1.2.3 && git push --tags` is the release — never a `git push` on its own,
-and never an apply from a working tree.
+Deploying an instance builds nothing. `.github/workflows/release.yml` builds the twelve images **on a
+release tag** (`v1.2.3`, or a GitHub release that creates one) and publishes them to GitHub's container
+registry as `ghcr.io/iste-sqa/note/<image>:<tag>`; the deployment, a Helm chart in its own repository
+(`github.com/iste-sqa/note-helm`), deploys a tag (`image.tag`, by default the chart's `appVersion`). So a change reaches a cluster by being tagged, and `git tag -a v1.2.3 && git push --tags`
+is the release, never a `git push` on its own.
 
-Two consequences worth carrying around. **The registry keeps two tags per image**, by date, so a
-third release sweeps the oldest: the rollback target is the other live tag and nothing further back.
-And **the pipeline does not run the tests** — `npm run check` before the tag is the gate, because
-there is no second one.
-
-`infra/tofu/scripts/publish-images.sh` is the way to try an untagged change on a cluster: it builds
-with the local Docker daemon and pushes under a tag derived from the working tree. Against a shared
-project its tags count towards the two that are kept.
+The workflow runs `scripts/release-images.sh`, which builds every image, checks that each one is
+usable, and pushes only once all of them are. Run by hand without `--push` it is the same build and the
+same checks on the local Docker daemon, and naming images builds only those
+(`scripts/release-images.sh v0.0.0-try server plugin-table`). Every release stays in the registry;
+nothing sweeps old tags. The release workflow does not run the tests: `check.yml` runs them on the push
+to `main` that the tagged commit came from.
 
 ### Testing the offline half (`npm run test:offline`)
 
@@ -506,13 +504,11 @@ that changes how the shell **asks** for data, because that is the half it exists
 
 ## 6. When you finish a chunk of work
 
-**Nothing tests this repository but you.** `.gitlab-ci.yml` exists and runs on release tags only, and
-it builds the twelve images and proves they start — it runs no test at all, deliberately (ADR 0129:
-`npm test` over the whole workspace is OOM-killed on the machines this is worked on). So `npm run check`
-is the gate — build, lint, format, unit tests, end-to-end tests — and it is the only one. Run it before
-every commit. `.github/workflows/check.yml` is the same gate without the Playwright suites, for the
-repository's home at `github.com/iste-sqa/note`; it is **deactivated** (it runs only when started by
-hand) until the move, and turning it on is the user's call, not a session's.
+**`npm run check` is the gate** (build, lint, format, unit tests, end-to-end tests). Run it before
+every commit. `.github/workflows/check.yml` runs the same gate without the Playwright suites on every
+push to `main` and every pull request, so the end-to-end, desktop and offline suites are still only
+run here. `npm test` over the whole workspace is OOM-killed on the machines this is worked on, which is
+why §5's container gate leaves it out; on GitHub's runners it runs with two workers.
 
 1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.
 2. Commit.

@@ -1,0 +1,25 @@
+apiVersion: v2
+name: note
+description: >-
+  Note — the collaborative workspace platform: API server, shell, plugin origin, export renderer and
+  plugin backends, with CloudNativePG, Redis and RustFS beside them.
+type: application
+# Released with Note: a tag `v1.2.3` publishes the images and this chart as version 1.2.3 with
+# appVersion v1.2.3 (.github/workflows/release.yml), whatever these two lines say. Bump them in the
+# release commit too, so a checkout deploys the release it is at.
+version: 1.0.55
+# The Note release the chart deploys by default. Images are tagged exactly as the git tag reads,
+# leading `v` included; `image.tag` overrides it.
+appVersion: "v1.0.55"
+home: https://github.com/iste-sqa/note
+sources:
+  - https://github.com/iste-sqa/note
+keywords:
+  - note
+  - collaboration
+annotations:
+  # Operators this chart creates resources for but never installs. See README.md.
+  note/requires: >-
+    CloudNativePG (postgres.enabled), Barman Cloud plugin + cert-manager (backup.enabled with
+    postgres.enabled), Gateway API CRDs and an implementation (gateway.enabled), cert-manager
+    (tls.clusterIssuer or tls.caSecretName)

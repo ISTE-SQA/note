@@ -25,3 +25,5 @@ playwright-report
 .jscpd-report
 # Written by jscpd --update-baseline in its own style; formatting it would only churn.
 .jscpd-baseline.json
+# Helm templates are Go templates that render to YAML, not YAML; prettier cannot parse them.
+charts/note/templates

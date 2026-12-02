@@ -12,10 +12,15 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   `ghcr.io/iste-sqa/note/<image>:<tag>` through `scripts/release-images.sh`, which checks every image
   before pushing any (ADR 0129). Never run on GitHub yet. The packages start private.
 - `infra/tofu` and `.gitlab-ci.yml` are deleted; nothing of GitLab remains but history. The deployment
-  is a Helm chart in its own repository (`github.com/iste-sqa/note-helm`), defaulting to
-  `ghcr.io/iste-sqa/note` and to `v1.0.55`, the first tag to cut on GitHub (`image.tag` overrides it).
-  The tags up to `v1.0.54` were GitLab's and are not on GHCR. `scripts/constrained-ca.sh` moved out of `infra/tofu/scripts`. `/infra/tofu/` stays
-  ignored, so a checkout that applied it keeps its state and keys out of commits.
+  is the Helm chart in `charts/note`, ported from it and published with every release
+  (`oci://ghcr.io/iste-sqa/note/charts/note`). It defaults to `ghcr.io/iste-sqa/note` and to `v1.0.55`,
+  the first tag to cut on GitHub (`image.tag` overrides it); the tags up to `v1.0.54` were GitLab's and
+  are not on GHCR. **It has been linted, rendered and validated, never installed**: migrating cluster6
+  from tofu (its README) is untested and must be rehearsed on a scratch cluster first.
+  `scripts/constrained-ca.sh` moved out of `infra/tofu/scripts`. `/infra/tofu/` stays ignored, so a
+  checkout that applied it keeps its state and keys out of commits.
+- The `dupes:check` baseline was stale since `666c426d2` (removing comment lines re-fingerprinted 11 of
+  the 192 look-alikes; same count), so `check.yml`'s static job would have failed; rebaselined.
 - **The Android signing key moved to `infra/signing/`** (`android-signing.jks`,
   `android-signing.properties`). `npm run android:build` refuses to build while the key is still in
   `infra/tofu/`, rather than building the debug variant.

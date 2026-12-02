@@ -1,0 +1,34 @@
+# CI only: the alternative branches — an external database, an existing app Secret, backups to an
+# external store, a Gateway somebody else owns, a ClusterIssuer, an IP as the host, no renderer and
+# only the projection backends. Placeholder values throughout.
+image:
+  tag: v2.0.0
+secrets:
+  existingSecret: note-app-external
+postgres:
+  enabled: false
+externalDatabase:
+  existingSecret: note-db
+  existingSecretKey: url
+config:
+  publicHost: 192.0.2.20
+render:
+  enabled: false
+pluginServices:
+  mail: { enabled: false }
+  rocketchat: { enabled: false }
+  mediawiki: { enabled: false }
+  literature: { enabled: false }
+backup:
+  enabled: true
+  endpointURL: https://s3.example.org
+  bucket: example-backups
+  existingSecret: note-backup-external
+gateway:
+  create: false
+  name: shared
+  namespace: infra
+  className: cilium
+tls:
+  secretName: note-tls
+  clusterIssuer: example-issuer

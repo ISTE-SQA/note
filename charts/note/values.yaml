@@ -1,0 +1,362 @@
+# Values for the Note chart. One release per namespace: resource names are fixed (note-server,
+# note-svc-mail, …) because the plugin images bake `http://note-svc-<name>:<port>` into their
+# manifests at build time, and because a cluster migrated from the OpenTofu configuration keeps them.
+
+# ---------------------------------------------------------------------------------------------
+# Images
+# ---------------------------------------------------------------------------------------------
+
+# Every Note image is `<registry>/<repository>/<image>:<tag>`, where <image> is server, client,
+# plugin-origin, render or plugin-<name>. This is where Note's release workflow publishes them.
+image:
+  registry: ghcr.io
+  repository: iste-sqa/note
+  # The release to deploy, exactly as the git tag reads (`v1.2.3`). Empty means the chart's
+  # appVersion. Upgrading Note is `--set image.tag=v1.2.3`.
+  tag: ""
+  # A tag is never re-pushed, so IfNotPresent is safe. If one ever is, a node that already pulled it
+  # keeps serving the old copy: pin a digest below, or use Always.
+  pullPolicy: IfNotPresent
+
+# Per-image overrides, keyed by image name: `server`, `client`, `plugin-origin`, `render`,
+# `plugin-mail`, … Each may set `registry`, `repository` (full path without the registry),
+# `tag`, `digest` (`sha256:…`, appended to the reference) and `pullPolicy`. Example:
+#   images:
+#     server: { digest: "sha256:0123…" }
+#     plugin-mail: { tag: v1.0.56 }
+images: {}
+
+# Pull secrets for every Note pod. GHCR packages start private: either make them public, or give
+# the cluster a token with `read:packages` — as an existing Secret named here, or created below.
+# Entries are names (strings) or `{ name: … }`.
+imagePullSecrets: []
+
+# Create a `kubernetes.io/dockerconfigjson` Secret from these and add it to imagePullSecrets.
+# The key is the registry host alone — containerd matches it as a string, so a scheme or a path in
+# it is an `ImagePullBackOff` with 401 on an image whose address is right.
+registryCredentials:
+  create: false
+  name: note-registry-pull
+  registry: ghcr.io
+  username: ""
+  password: ""
+
+# ---------------------------------------------------------------------------------------------
+# The application
+# ---------------------------------------------------------------------------------------------
+
+config:
+  # Hostname the shell and the API share. One origin, because the client's CSP is
+  # `connect-src 'self'`. An IPv4 address is accepted: listeners and routes then carry no hostname
+  # (Gateway API refuses an IP there) and a cert-manager certificate names it as an IP SAN.
+  publicHost: note.localhost
+  # PUBLIC_ORIGIN. Empty derives it from publicHost and whether tls.secretName is set.
+  # Serve TLS on any host that is not localhost: the shell needs a secure context to start at all.
+  publicOrigin: ""
+  # The pod network. TRUSTED_PROXIES (who may set X-Forwarded-For) and RENDER_SERVICE_ALLOWED_IPS
+  # (who may call /api/internal) are both set to it. k3s/k3d: 10.42.0.0/16; kubespray:
+  # 10.233.64.0/18.
+  podCIDR: 10.42.0.0/16
+  # LOG_LEVEL for the server, the renderer and the plugin backends. `warn` suits a busy instance.
+  logLevel: info
+  # MAX_UPLOAD_BYTES. Nothing in front of the server limits a body (except NGINX Gateway Fabric,
+  # which gets a policy matching this), so this is the limit. 256 MiB is the server's own default.
+  maxUploadBytes: 268435456
+  # TRASH_RETENTION_DAYS, 1–3650. There is no "never": a trash that never empties grows forever.
+  trashRetentionDays: 7
+  # BLOB_COMPACTION_ENABLED. Off until every replica runs a release that reads compacted rows — a
+  # rolling deploy runs old and new side by side (docs/runbooks/enable-blob-compression.md in Note).
+  blobCompactionEnabled: false
+
+# The LLM gateway the agent talks to. External; nothing here runs it.
+llm:
+  # `litellm` for any real deployment. The server's own default is `mock`, which silently answers
+  # every chat from a canned model even with a URL and key configured.
+  provider: litellm
+  baseUrl: https://llm.example.org
+  # Must be a model that calls tools: everything the agent does is a tool call.
+  model: qwen-38-27B
+  # LLM_MODELS, comma-separated, for the selector. Empty: the server's default.
+  models: ""
+  # Stored in note-app as LLM_API_KEY. Empty leaves the key out.
+  apiKey: ""
+
+# Firebase service account JSON for phone pushes (FCM_SERVICE_ACCOUNT). Pass the file:
+#   --set-file fcm.serviceAccount=fcm-service-account.json
+# Empty: devices still register and Settings says pushes are unavailable — a working instance.
+# Must be the service-account JSON (with private_key), not google-services.json.
+fcm:
+  serviceAccount: ""
+
+# The first administrator. An installation is invitation-only; without this there is no way in.
+# Empty email skips the seed job. Empty password: the job generates one and prints it once in its
+# log (`kubectl logs job/note-seed-admin-…`). At least 12 characters if set. With
+# secrets.existingSecret, the email only switches the job on; it reads SEED_ADMIN_* from that Secret.
+seedAdmin:
+  email: ""
+  password: ""
+
+# ---------------------------------------------------------------------------------------------
+# Secrets (note-app)
+#
+# Generated on first install and kept: every later render reads the existing Secret (`lookup`) and
+# reuses what is there. A value set here wins. `helm template` and client-side --dry-run cannot read
+# the cluster, so they show fresh random values; that is expected.
+# The Secret carries `helm.sh/resource-policy: keep`: AUTH_SECRET derives the key that seals stored
+# credentials, so losing it with an uninstall would make the kept database's credentials unreadable.
+# ---------------------------------------------------------------------------------------------
+secrets:
+  # Use this Secret instead of creating note-app. It must hold AUTH_SECRET, S3_ACCESS_KEY_ID,
+  # S3_SECRET_ACCESS_KEY, RENDER_SERVICE_TOKEN, REDIS_PASSWORD and REDIS_URL
+  # (`redis://:<password>@note-redis.<namespace>.svc.cluster.local:6379`); optionally SECRETS_KEY,
+  # LLM_API_KEY, FCM_SERVICE_ACCOUNT, SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD. The values above for
+  # llm.apiKey, fcm and seedAdmin are then ignored.
+  existingSecret: ""
+  # AUTH_SECRET: signs access tokens. Generated (64 characters) when empty; at least 32 if set.
+  # Rotating it logs everybody out and, unless secretsKey is set, makes sealed credentials unreadable.
+  authSecret: ""
+  # SECRETS_KEY: 32 bytes, base64 (`openssl rand -base64 32`). Empty — and never generated — means
+  # the server derives it from AUTH_SECRET. Setting it on an existing instance makes credentials
+  # sealed under the derived key unreadable, so decide this before the first install.
+  secretsKey: ""
+  # The object store's credentials, and rustfs's root pair. Generated when empty. The development
+  # values `noteaccess`/`notesecret` are refused.
+  s3AccessKeyId: ""
+  s3SecretAccessKey: ""
+  # Change to any other string to regenerate the generated S3 pair (or the Redis password). The
+  # checksum on every pod that holds them changes too, so both sides restart in the same upgrade.
+  # A Redis rotation is a short pause for queues and live fan-out, not a rolling update.
+  s3CredentialRotation: "1"
+  redisCredentialRotation: "1"
+
+# ---------------------------------------------------------------------------------------------
+# Workloads
+# ---------------------------------------------------------------------------------------------
+
+server:
+  # More than one is supported (the WS gateway fans out through Redis), but each replica is a Loro
+  # peer too; raise it deliberately.
+  replicas: 1
+  # A whole core requested: one event loop carries every request, socket and document, and the
+  # request is what the scheduler guarantees under contention.
+  resources:
+    requests: { cpu: 1000m, memory: 512Mi, ephemeral-storage: 256Mi }
+    limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 2Gi }
+  # An init container holds a new server pod until every migration in its image is recorded in the
+  # database, so the migrate Job always runs before the server rolls.
+  waitForMigrations: true
+  # The WS gateway shuts down gracefully; 30s would drop sessions that were about to close cleanly.
+  terminationGracePeriodSeconds: 60
+  # Extra environment (list of EnvVar), e.g. WORKERS_ENABLED, PLUGIN_SERVICE_TOKEN_TTL_DAYS.
+  extraEnv: []
+
+client:
+  replicas: 2
+  resources:
+    requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 512Mi }
+
+# Serves every plugin bundle in-cluster. Deliberately never routed: the browser gets plugin assets
+# only through the platform's proxy (/api/plugins/:id/assets/*).
+pluginOrigin:
+  replicas: 1
+  resources:
+    requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 512Mi }
+
+# The export renderer. Carries a Chromium and is the largest image by far; off if nothing exports.
+# Chromium's own sandbox does not work under this pod's restrictions (and Playwright disables it
+# anyway), so RENDER_NO_SANDBOX is always set.
+render:
+  enabled: true
+  resources:
+    requests: { cpu: 200m, memory: 512Mi, ephemeral-storage: 256Mi }
+    limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 2Gi }
+  extraEnv: []
+
+# The plugin backends. Ports and environment prefixes are fixed by the images. The four mirrors
+# (mail, rocketchat, mediawiki, literature) do nothing until someone configures an account; the four
+# projection services (table, excalidraw, calendar, hylimo) are what make a container's text visible
+# to the agent and the search index — turn one off and its type is seen as its title alone.
+pluginServices:
+  calendar:
+    enabled: true
+    timezone: Europe/Berlin
+    locale: de-DE
+  excalidraw:
+    enabled: true
+  hylimo:
+    enabled: true
+  literature:
+    enabled: true
+    # LITERATURE_CONTACT: the mail address sent to Crossref and friends; keeps it out of their
+    # rate-limited pool.
+    contact: ""
+  mail:
+    enabled: true
+  mediawiki:
+    enabled: true
+    # MEDIAWIKI_ALLOWED_HOSTS, comma-separated, a leading `.` for subdomains. Empty allows ANY host,
+    # and anyone who may create a wiki mirror chooses the address.
+    allowedHosts: ""
+  rocketchat:
+    enabled: true
+    # ROCKETCHAT_ALLOWED_HOSTS; same syntax, same caveat.
+    allowedHosts: ""
+  table:
+    enabled: true
+
+pluginServiceDefaults:
+  resources:
+    requests: { cpu: 25m, memory: 128Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: "1", memory: 768Mi, ephemeral-storage: 512Mi }
+  extraEnv: []
+
+# Applied to every pod the chart creates (CNPG's pods are the operator's).
+nodeSelector: {}
+tolerations: []
+
+# Added to every resource's metadata.
+commonLabels: {}
+
+# ---------------------------------------------------------------------------------------------
+# Bootstrap Jobs: ensure-bucket, migrate, plugins-sync, service-tokens, seed-admin.
+#
+# Ordinary Jobs, not hooks, named `note-<step>-<tag>-<hash of the pod spec>`, so a new release or a
+# changed spec is a new Job and an unchanged one is left alone. Ordering comes from init containers
+# that wait for what each step needs (see README.md), which works on a fresh install, an upgrade
+# and a rollback alike. Every step is idempotent; service tokens are only minted for missing keys.
+# ---------------------------------------------------------------------------------------------
+bootstrap:
+  ttlSecondsAfterFinished: 3600
+  # Resources for the small wait-for init containers.
+  waitResources:
+    requests: { cpu: 10m, memory: 64Mi, ephemeral-storage: 16Mi }
+    limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 128Mi }
+
+# ---------------------------------------------------------------------------------------------
+# Data services
+# ---------------------------------------------------------------------------------------------
+
+# StorageClass for every PVC. Empty: the cluster's default. Encryption at rest of the database and
+# blob volumes is the StorageClass's job.
+storageClassName: ""
+
+# PostgreSQL through CloudNativePG (`Cluster` note-pg). Needs the operator; not installed here.
+postgres:
+  enabled: true
+  # Three, for maintenance more than availability: with one instance the operator's
+  # PodDisruptionBudget can never be satisfied, and a node drain stops at the primary.
+  instances: 3
+  storageSize: 20Gi
+  # PostgreSQL 17 with ICU. Pin an exact patch: a different ICU after a restore silently breaks text
+  # indexes.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11
+  # ICU so that full-text search orders and matches as in development. `und`, not `und-x-icu`
+  # (the latter is a collation name and fails initdb on the operand's ICU).
+  localeProvider: icu
+  icuLocale: und
+  maxConnections: "200"
+  # `helm.sh/resource-policy: keep`: an uninstall leaves the Cluster, and with it the data volumes,
+  # alone. Deleting the Cluster deletes its PVCs.
+  keep: true
+
+# Used when postgres.enabled is false: a Secret holding a PostgreSQL connection URL.
+externalDatabase:
+  existingSecret: ""
+  existingSecretKey: uri
+
+# Redis: WS fan-out bus and BullMQ queues. Append-only file on, because queued jobs are durable work.
+redis:
+  image: redis:8-alpine
+  storageSize: 8Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi }
+
+# RustFS: S3-compatible object storage; every uploaded blob lands here.
+rustfs:
+  image: rustfs/rustfs:latest
+  storageSize: 50Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 1Gi }
+
+s3:
+  bucket: note
+
+# ---------------------------------------------------------------------------------------------
+# Backups: Postgres continuously through the Barman Cloud plugin (ObjectStore + ScheduledBackup),
+# blobs by a daily `rclone copy` (never `sync`: a delete must not reach the backup).
+#
+# The default destination is the instance's own rustfs, in a second bucket. That covers mistakes
+# inside the software and nothing that goes wrong under it — same node, same StorageClass. Point it
+# elsewhere for a deployment that matters. Turning backups off also removes the WAL archiver from
+# the Cluster, which is the only safe way: Postgres archiving into nothing fills its volume.
+# ---------------------------------------------------------------------------------------------
+backup:
+  enabled: true
+  # Empty: the instance's own rustfs, and the bucket is created by a Job.
+  endpointURL: ""
+  bucket: note-backups
+  # Credentials for endpointURL. Empty reuses the instance's S3 credentials, right only for its own
+  # rustfs. Or name a Secret with ACCESS_KEY_ID and SECRET_ACCESS_KEY.
+  accessKeyId: ""
+  secretAccessKey: ""
+  existingSecret: ""
+  # SIX fields, seconds first (robfig cron). A five-field expression is accepted and runs at a
+  # different time than it reads. Default 02:30 daily.
+  schedule: "0 30 2 * * *"
+  # Five fields: this one is an ordinary CronJob. Default 03:30 daily.
+  rustfsSchedule: "30 3 * * *"
+  # Kept base backups and their WAL, as one knob so no base backup outlives its WAL.
+  retention: 30d
+  rcloneImage: rclone/rclone:1.75.2
+  rcloneResources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 256Mi }
+    limits: { memory: 512Mi, ephemeral-storage: 1Gi }
+
+# ---------------------------------------------------------------------------------------------
+# Publishing: Gateway API (not Ingress). `/api/internal` refused, `/api` to the server with no
+# request timeout (the sync socket), everything else to the shell.
+# ---------------------------------------------------------------------------------------------
+gateway:
+  # Off: no Gateway and no HTTPRoutes; publish note-server:8080 (/api) and note-client:80 (/)
+  # on one origin yourself.
+  enabled: true
+  # Off: attach the routes to a Gateway somebody else owns (name/namespace below). It must allow
+  # routes from this namespace and have a listener for publicHost.
+  create: true
+  name: note
+  # Namespace of that Gateway. Empty: the release namespace (the only option when created here).
+  namespace: ""
+  # traefik (k3s/k3d, once its Gateway provider is on), nginx (NGINX Gateway Fabric), cilium,
+  # envoy-gateway, …
+  className: traefik
+  # 80/443 everywhere except k3s/k3d's bundled Traefik, which needs 8000/8443 (its entryPoints);
+  # otherwise the Gateway is never Accepted and the host does not answer.
+  httpPort: 80
+  httpsPort: 443
+  # MetalLB address and pool for the Gateway's Service (infrastructure.annotations).
+  loadBalancerIP: ""
+  addressPool: ""
+  # Refuse a loadBalancerIP that another Service already holds (status, MetalLB annotations,
+  # loadBalancerIP, externalIPs). Reads every Service in the cluster with `lookup`, so it needs
+  # list permission on Services cluster-wide; turn off if the installer lacks it.
+  checkLoadBalancerIP: true
+  # NGINX Gateway Fabric only (className nginx): data-plane replicas, kept on different nodes. Two
+  # survives a node drain; it cannot exceed the schedulable nodes.
+  dataPlaneReplicas: 2
+  # Refuse /api/internal at the gateway. The renderer reaches it in-cluster, never through here.
+  blockInternalRoutes: true
+
+tls:
+  # Existing TLS Secret for publicHost in the Gateway's namespace. Empty: plain HTTP. Set: an HTTPS
+  # listener, and a redirect from HTTP on a Gateway created here.
+  secretName: ""
+  # cert-manager ClusterIssuer to issue secretName from. Empty: the Secret is somebody else's.
+  clusterIssuer: ""
+  # Or: a CA Secret (tls.crt/tls.key) in the Gateway's namespace, issued through a namespaced
+  # Issuer. Prefer a name-constrained CA of the instance's own when people are asked to trust it.
+  # Not both.
+  caSecretName: ""

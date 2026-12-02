@@ -60,5 +60,5 @@ Equal, or they are not each other's halves.
 
 - 2026-09-18: Cluster6 served at its real name under the HARICA certificate, configured in `infra/tofu`'s
   `terraform.tfvars` with `tls_ca_secret_name` empty.
-- 2026-12-02: `infra/tofu` left the repository for a Helm chart in its own; `constrained-ca.sh` moved to
+- 2026-12-02: `infra/tofu` gave way to the Helm chart in `charts/note`; `constrained-ca.sh` moved to
   `scripts/`.

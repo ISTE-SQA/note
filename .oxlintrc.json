@@ -68,6 +68,7 @@
                 "packages/desktop/scripts/**/*.mjs",
                 "infra/docker/bootstrap/**/*.mjs",
                 "infra/docker/check-runtime-deps.mjs",
+                "charts/note/files/*.mjs",
                 "e2e/global-setup.ts"
             ],
             "rules": {

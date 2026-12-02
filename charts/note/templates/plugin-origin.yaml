@@ -1,0 +1,66 @@
+{{- /* Every plugin bundle, served in-cluster only. No route reaches it: plugin assets reach the browser through the platform's proxy, because connect-src 'self' is what stops a plugin phoning home. */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: note-plugin-origin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "plugin-origin") | nindent 4 }}
+spec:
+  replicas: {{ .Values.pluginOrigin.replicas }}
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "plugin-origin" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "plugin-origin") | nindent 8 }}
+      annotations:
+        note/revision: {{ include "note.revision" . | quote }}
+    spec:
+      {{- include "note.imagePullSecrets" . | nindent 6 }}
+      {{- include "note.scheduling" . | nindent 6 }}
+      containers:
+        - name: nginx
+          {{- include "note.imageFields" (list . "plugin-origin") | nindent 10 }}
+          # nginx-unprivileged: uid 101; its pid file and temp paths are all under /tmp.
+          {{- include "note.containerSecurityContext" 101 | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.pluginOrigin.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-plugin-origin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "plugin-origin") | nindent 4 }}
+spec:
+  selector:
+    {{- include "note.selectorLabels" "plugin-origin" | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

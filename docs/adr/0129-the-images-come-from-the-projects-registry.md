@@ -31,9 +31,10 @@ The project's host has a container registry and a pipeline that can build.
 
 **CI builds, the deployment deploys a tag, and nothing else produces an image.**
 `.github/workflows/release.yml` builds every deployable on a release tag (`v1.2.3`) and publishes it to
-GitHub's container registry as `ghcr.io/iste-sqa/note/<image>:<tag>` and `:latest`. The deployment, a Helm
-chart in its own repository (`github.com/iste-sqa/note-helm`), deploys a tag: `image.tag`, by default the
-chart's `appVersion`, so the chart defaults to the registry and release the images were published for.
+GitHub's container registry as `ghcr.io/iste-sqa/note/<image>:<tag>` and `:latest`, and then the Helm chart
+in `charts/note` beside them (`oci://ghcr.io/iste-sqa/note/charts/note`), versioned as the tag. The chart
+deploys a tag, `image.tag`, by default its `appVersion`, so the published chart defaults to the registry and
+the release its images were published for.
 
 - **One script does the work**, `scripts/release-images.sh`: it builds the four platform images and one per
   plugin with a backend (every `packages/plugins/*/service`, so the list is not kept twice), runs a check in
@@ -67,4 +68,4 @@ chart's `appVersion`, so the chart defaults to the registry and release the imag
   per image; `infra/tofu` deployed `image_tag`, pinned to digests resolved at plan time.
 - 2026-12-02: The repository moved to GitHub. GitHub Actions builds the images and publishes them to GHCR,
   checked before any is pushed, and every release is kept; `.gitlab-ci.yml`, the registry cleanup and
-  `infra/tofu` are gone. The deployment is a Helm chart in its own repository.
+  `infra/tofu` are gone. The deployment is the Helm chart in `charts/note`, published with each release.

@@ -1,0 +1,100 @@
+{{- /*
+The plugin backends: an image each, holding only what cannot live anywhere else (open IMAP
+connections, poll timers). No database or object-store credential: there is nothing for one to open.
+Service names and ports are fixed — the plugin manifests name http://note-svc-<name>:<port>.
+*/ -}}
+{{- range $name, $spec := (include "note.enabledPluginBackends" . | fromJson) }}
+{{- $v := index $.Values.pluginServices $name | default dict }}
+{{- $port := int $spec.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: note-svc-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list $ (printf "svc-%s" $name)) | nindent 4 }}
+spec:
+  replicas: 1
+  # A poller with open connections upstream, not a request handler: two at once during a rolling
+  # update would be two pollers writing the same mirror.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" (printf "svc-%s" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list $ (printf "svc-%s" $name)) | nindent 8 }}
+      annotations:
+        note/revision: {{ include "note.revision" $ | quote }}
+    spec:
+      {{- include "note.imagePullSecrets" $ | nindent 6 }}
+      {{- include "note.scheduling" $ | nindent 6 }}
+      containers:
+        - name: service
+          {{- include "note.imageFields" (list $ (printf "plugin-%s" $name)) | nindent 10 }}
+          # No command: the image's CMD runs, so a rollback to an older image runs what it shipped.
+          # The least-trusted workloads here (they dial arbitrary IMAP and HTTP servers).
+          {{- include "note.containerSecurityContext" 1000 | nindent 10 }}
+          ports:
+            - name: rpc
+              containerPort: {{ $port }}
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: LOG_LEVEL
+              value: {{ $.Values.config.logLevel | quote }}
+            - name: NOTE_URL
+              value: {{ include "note.serverURL" $ | quote }}
+            - name: {{ $spec.env }}_SERVICE_PORT
+              value: {{ $port | toString | quote }}
+            {{- include "note.pluginServiceEnv" (list $ $name) | nindent 12 }}
+            # Only this backend's own key. Until the service-tokens Job has written it, the pod waits
+            # in CreateContainerConfigError rather than crash-looping without a token.
+            - name: NOTE_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: note-plugin-service-tokens
+                  key: {{ $name }}
+            {{- with (concat ($.Values.pluginServiceDefaults.extraEnv | default list) ($v.extraEnv | default list)) }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ $port }}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ $port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml ($v.resources | default $.Values.pluginServiceDefaults.resources) | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-svc-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list $ (printf "svc-%s" $name)) | nindent 4 }}
+spec:
+  selector:
+    {{- include "note.selectorLabels" (printf "svc-%s" $name) | nindent 4 }}
+  ports:
+    - name: rpc
+      port: {{ $port }}
+      targetPort: {{ $port }}
+{{- end }}

@@ -1,6 +1,6 @@
 # The gate of CLAUDE.md §6 on GitHub (github.com/iste-sqa/note): on every push to `main`, on every
-# pull request, and by hand (Actions → check → Run workflow). Building and publishing the images on a
-# release tag is `release.yml`.
+# pull request, and by hand (Actions → check → Run workflow). Building and publishing the images and
+# the Helm chart on a release tag is `release.yml`.
 #
 # Two jobs. `static` is what `scripts/check-in-docker.sh` runs plus the rest of `check` that needs no
 # services: build, lint, format, duplicates, unused code, the dependency cooldown. `test` is `npm test`
@@ -60,3 +60,22 @@ jobs:
       - run: npm run db:migrate
       # Fewer workers than cores: the whole workspace with a worker per core runs out of memory.
       - run: npx vitest run --maxWorkers=2
+
+  # The Helm chart (charts/note): lint, render, the contract with the images and the Dockerfile
+  # (scripts/check-chart.sh), then kubeconform over what was rendered. Custom resources are checked
+  # against the CRDs catalog where it has them.
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - run: OUT=rendered scripts/check-chart.sh
+      - run: |
+          docker run --rm -v "$PWD/rendered:/rendered:ro" ghcr.io/yannh/kubeconform:v0.6.7 \
+            -strict -summary -ignore-missing-schemas -kubernetes-version 1.31.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /rendered

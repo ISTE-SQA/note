@@ -62,6 +62,7 @@ stack keeps running until Ctrl-C.
 | `packages/client`            | The Vue 3 shell                                                          |
 | `packages/plugins/*`         | First-party plugins, each built and served like a third-party one        |
 | `infra/`                     | Development compose stack, Dockerfiles                                   |
+| `charts/note`                | The Helm chart that deploys a release                                    |
 | `docs/adr/`                  | Architecture decision records                                            |
 
 ## Plugins
@@ -113,8 +114,8 @@ a title, a text projection and the embed graph without a browser, and why copy-p
 GitHub Actions runs `npm run check` without the Playwright suites on every push to `main` and every
 pull request (`.github/workflows/check.yml`). A release tag (`v1.2.3`) builds the twelve deployable
 images and publishes them to `ghcr.io/iste-sqa/note/<image>` (`.github/workflows/release.yml`, ADR
-0129); the deployment is a Helm chart in its own repository, `github.com/iste-sqa/note-helm`, whose
-default image tag is the release it was made for.
+0129), and the Helm chart in [`charts/note`](charts/note) beside them as
+`oci://ghcr.io/iste-sqa/note/charts/note`, which deploys the images of its release by default.
 
 ## License
 

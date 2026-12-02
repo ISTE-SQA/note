@@ -44,7 +44,8 @@ packages/container-model pure container/tree logic shared by both sides — no I
 packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
 packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
 packages/plugins/*      first-party plugins, each independently buildable and servable
-infra/                  docker compose, Dockerfiles (the deployment is a Helm chart in its own repository)
+infra/                  docker compose, Dockerfiles
+charts/note/            the Helm chart that deploys a release (published with it, ADR 0129)
 docs/adr/               architecture decision records, numbered, kept current (edited, with a History line)
 scripts/                repo-level dev tooling
 ```
@@ -457,9 +458,13 @@ tree-shook the evidence away.
 
 Deploying an instance builds nothing. `.github/workflows/release.yml` builds the twelve images **on a
 release tag** (`v1.2.3`, or a GitHub release that creates one) and publishes them to GitHub's container
-registry as `ghcr.io/iste-sqa/note/<image>:<tag>`; the deployment, a Helm chart in its own repository
-(`github.com/iste-sqa/note-helm`), deploys a tag (`image.tag`, by default the chart's `appVersion`). So a change reaches a cluster by being tagged, and `git tag -a v1.2.3 && git push --tags`
-is the release, never a `git push` on its own.
+registry as `ghcr.io/iste-sqa/note/<image>:<tag>`, then publishes the Helm chart in `charts/note` beside
+them as `oci://ghcr.io/iste-sqa/note/charts/note`, versioned as the tag, so the published chart deploys
+exactly those images (`image.tag` overrides it). So a change reaches a cluster by being tagged, and
+`git tag -a v1.2.3 && git push --tags` is the release, never a `git push` on its own. Bump `version`
+and `appVersion` in `charts/note/Chart.yaml` in the release commit, so a checkout deploys the release
+it is at. `scripts/check-chart.sh` (in `check.yml`) checks the chart against the images and the
+Dockerfile's `note-svc-*` names.
 
 The workflow runs `scripts/release-images.sh`, which builds every image, checks that each one is
 usable, and pushes only once all of them are. Run by hand without `--push` it is the same build and the

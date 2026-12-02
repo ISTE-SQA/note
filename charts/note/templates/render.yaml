@@ -1,0 +1,84 @@
+{{- if .Values.render.enabled }}
+{{- /* The export renderer: a BullMQ worker with a Chromium. It takes work off Redis and calls back
+       into the API over /api/internal/render/*, guarded by a shared secret and the pod network. */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: note-render
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "render") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "render" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "render") | nindent 8 }}
+      annotations:
+        note/revision: {{ include "note.revision" . | quote }}
+        note/secrets: {{ include "note.appSecretChecksum" . }}
+    spec:
+      {{- include "note.imagePullSecrets" . | nindent 6 }}
+      {{- include "note.scheduling" . | nindent 6 }}
+      containers:
+        - name: render
+          {{- include "note.imageFields" (list . "render") | nindent 10 }}
+          # USER pwuser is uid 1001. Chromium writes only its profile under /tmp and /dev/shm.
+          {{- include "note.containerSecurityContext" 1001 | nindent 10 }}
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: LOG_LEVEL
+              value: {{ .Values.config.logLevel | quote }}
+            - name: API_ORIGIN
+              value: {{ include "note.serverURL" . | quote }}
+            # The export page loads from a loopback origin joining this and API_ORIGIN, never from
+            # the public origin, which a pod may not resolve or trust.
+            - name: RENDER_SHELL_ORIGIN
+              value: "http://note-client.{{ .Release.Namespace }}.svc.cluster.local"
+            # Not 127.0.0.1, the default, which refuses every probe.
+            - name: RENDER_HEALTH_HOST
+              value: 0.0.0.0
+            - name: RENDER_HEALTH_PORT
+              value: "8090"
+            # Chromium's sandbox does not start under this securityContext (measured), and
+            # Playwright passes --no-sandbox itself; this only adds --disable-dev-shm-usage. Turning
+            # the sandbox on is a code change in render-service as well as a seccomp profile.
+            - name: RENDER_NO_SANDBOX
+              value: "true"
+            {{- include "note.secretEnv" (list . (list "RENDER_SERVICE_TOKEN" "REDIS_URL")) | nindent 12 }}
+            {{- with .Values.render.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8090
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8090
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.render.resources | nindent 12 }}
+          volumeMounts:
+            # Chromium crashes on large pages with the 64 MB default /dev/shm.
+            - name: dshm
+              mountPath: /dev/shm
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+{{- end }}

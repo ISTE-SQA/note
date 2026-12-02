@@ -1,0 +1,85 @@
+{{- /*
+Two service accounts, each allowed exactly what one Job needs, by name.
+note-bootstrap: the service-tokens Job. Holds every plugin credential while it runs, so it may touch
+one Secret and read the one Job it waits for.
+note-bootstrap-wait: the plugins-sync Job, which waits for the plugin origin's rollout.
+*/ -}}
+{{- if gt (len (include "note.enabledPluginBackends" . | fromJson)) 0 }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: note-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: note-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["note-plugin-service-tokens"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: [{{ include "note.job.pluginsSync.name" . | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: note-bootstrap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: note-bootstrap
+subjects:
+  - kind: ServiceAccount
+    name: note-bootstrap
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: note-bootstrap-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: note-bootstrap-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["note-plugin-origin"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: note-bootstrap-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: note-bootstrap-wait
+subjects:
+  - kind: ServiceAccount
+    name: note-bootstrap-wait
+    namespace: {{ .Release.Namespace }}

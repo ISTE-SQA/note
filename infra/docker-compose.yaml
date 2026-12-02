@@ -1,7 +1,7 @@
 # Development dependencies for Note. The application itself runs on the host via `npm run dev`;
 # this file provides only the stateful services — there is no production compose, and deliberately
-# so: a deployment is the Helm chart in its own repository, which is where the bootstrap ordering, the
-# plugin sync and the per-backend service tokens live. Test-integration servers (GreenMail, RocketChat, MediaWiki) are
+# so: a deployment is the Helm chart in charts/note, which is where the bootstrap ordering, the plugin
+# sync and the per-backend service tokens live. Test-integration servers (GreenMail, RocketChat, MediaWiki) are
 # in docker-compose.test.yaml.
 name: note-dev
 

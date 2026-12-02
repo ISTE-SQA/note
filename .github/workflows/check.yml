@@ -1,0 +1,64 @@
+# The gate of CLAUDE.md §6 on GitHub, for the repository's home at github.com/iste-sqa/note.
+#
+# **Deactivated for now.** It runs only when started by hand (Actions → check → Run workflow), so
+# nothing runs on a push until the repository has moved and the first manual run is green. To turn it
+# on, uncomment `push` and `pull_request` below.
+#
+# Two jobs. `static` is what `scripts/check-in-docker.sh` runs plus the rest of `check` that needs no
+# services: build, lint, format, duplicates, unused code, the dependency cooldown. `test` is `npm test`
+# against the compose stack's PostgreSQL and object store, which is where the integration suites have
+# to run (CLAUDE.md §5, "`--test` cannot go green"). The suite runs without Redis on purpose
+# (`vitest.config.ts`). The Playwright suites (`test:e2e`, `test:desktop`, `test:offline`) need
+# browsers and a running stack and are not here yet.
+name: check
+
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Neither the Electron binary nor Playwright's browsers are used by these jobs.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2 # bundles npm 11.19.1; `engines` and `deps:audit` need >= 11.10.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint:check
+      - run: npm run format:check
+      - run: npm run dupes:check
+      - run: npm run unused:check
+      - run: npm run deps:audit
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+      - run: cp .env.example .env
+      - run: docker compose -f infra/docker-compose.yaml up -d --wait postgres rustfs
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run db:migrate
+      # Fewer workers than cores: the whole workspace in one vitest run is the OOM ADR 0129 describes.
+      - run: npx vitest run --maxWorkers=2

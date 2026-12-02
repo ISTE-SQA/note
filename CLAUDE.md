@@ -510,7 +510,9 @@ that changes how the shell **asks** for data, because that is the half it exists
 it builds the twelve images and proves they start — it runs no test at all, deliberately (ADR 0129:
 `npm test` over the whole workspace is OOM-killed on the machines this is worked on). So `npm run check`
 is the gate — build, lint, format, unit tests, end-to-end tests — and it is the only one. Run it before
-every commit. Do not add a `.github/workflows` directory.
+every commit. `.github/workflows/check.yml` is the same gate without the Playwright suites, for the
+repository's home at `github.com/iste-sqa/note`; it is **deactivated** (it runs only when started by
+hand) until the move, and turning it on is the user's call, not a session's.
 
 1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.
 2. Commit.

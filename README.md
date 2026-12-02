@@ -31,6 +31,23 @@ sessions with the change.
 There is no public signup: further accounts are created by an administrator issuing an invitation,
 which is redeemed at `/invite/<token>`.
 
+### A minimal instance with sample data
+
+```sh
+npm install && npm run demo
+```
+
+That needs Docker and Node and nothing else: no mail server, RocketChat, MediaWiki or language model.
+The assistant answers from a built-in mock (`LLM_PROVIDER=mock`), and the plugins that mirror an
+external system stay empty until one is connected. `scripts/demo.mjs` writes `.env` with a generated
+admin password if there is none and runs the steps above. It then installs the first-party plugins
+(`plugins:sync`) and issues tokens for the plugin services that need no external system: the text
+projections of tables, events, drawings and diagrams, and the literature lookup. Last, it fills the
+admin account with about 160 sample containers (`seed:demo`): two tables and three disabled workflows
+(`Samples`), three drawings and two documents (`Drawing samples`), a calendar with fourteen months of
+events (`Work calendar`) and six literature sources (`Library`). Every step is safe to repeat, and the
+stack keeps running until Ctrl-C.
+
 ## Layout
 
 | Path                         | What it is                                                               |

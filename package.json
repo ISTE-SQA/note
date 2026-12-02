@@ -49,6 +49,8 @@
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
         "seed:sharing": "npm run -w @note/server seed:sharing --",
+        "demo": "node scripts/demo.mjs",
+        "seed:demo": "node scripts/seed-samples.mjs && node scripts/seed-drawings.mjs && node scripts/seed-calendar.mjs && node scripts/seed-literature.mjs",
         "plugins:sync": "npm run -w @note/server plugins:sync",
         "compact:blobs": "npm run -w @note/server compact-blobs --",
         "plugin:token": "npm run -w @note/server plugin:token --",

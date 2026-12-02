@@ -171,6 +171,8 @@ docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, 
 npm run db:migrate           # apply Drizzle migrations
 npm run seed:admin           # create the first admin account (interactive/env-driven)
 npm run seed:sharing         # a second person who shares with you, and vice versa (ADR 0112)
+npm run demo                 # all of the above from a fresh clone, then plugins:sync and seed:demo
+npm run seed:demo            # sample tables, workflows, drawings, calendar, library (README, "A minimal instance")
 npm run dev                  # the whole stack; the client is built and served, not hot-reloaded
 npm run dev -- --plugins=document,mail   # only those plugins rebuild; ~11 GB less (see below)
 npm run dev -- --no-plugins  # no plugin rebuilds at all

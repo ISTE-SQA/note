@@ -390,6 +390,24 @@ by hand and watch the run replay onto the boxes.
 
 // --- the run ----------------------------------------------------------------------------------------
 
+/**
+ * The table of this title in the page or in one of the page's sections, created in the page if it is
+ * in neither. The page's headings become `document.section` containers (ADR 0011), and a section takes
+ * over the tables embedded below its heading, so a second run finds the first run's tables one level
+ * further down than it put them — and `ensure` alone, looking only in the page, made them again.
+ */
+async function ensureTable(title, pageId) {
+    const { items } = await api(`/api/containers/${pageId}/children?limit=200`);
+    for (const section of items.filter((child) => child.type === "document.section")) {
+        const below = await api(`/api/containers/${section.id}/children?limit=200`);
+        const existing = below.items.find((child) => child.title === title && child.type === "table");
+        if (existing) {
+            return { container: existing, created: false };
+        }
+    }
+    return ensure("table", title, pageId);
+}
+
 async function main() {
     await signIn();
     const roots = await api("/api/containers/roots");
@@ -409,7 +427,7 @@ async function main() {
         ["Sprint board", sprintBoard],
         ["Pipes and newlines", pipesAndNewlines]
     ]) {
-        const { container } = await ensure("table", title, page.id);
+        const { container } = await ensureTable(title, page.id);
         const wrote = await editDocument(container.id, (doc) => fillTable(doc, grid));
         tables.push(container.id);
         console.log(`${wrote ? "wrote" : "unchanged"}  table      ${title}`);

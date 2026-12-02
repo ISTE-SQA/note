@@ -127,7 +127,7 @@ function reportTimeZone(): void {
 
 /**
  * Adopts a session the shell's own sign-in did not produce — the **render token** the export page is
- * loaded with (D13, ADR 0006), which is the one route in the application that authenticates without
+ * loaded with (ADR 0006), which is the one route in the application that authenticates without
  * anybody signing in.
  *
  * It exists because `api.setSession` is only half of adopting a session: it stores the token, and the

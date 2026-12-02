@@ -31,8 +31,7 @@ import {
 } from "vue";
 
 /**
- * The start page: what a pane shows when it has nothing open, and what the new-tab button opens
- * (Note.md §6.3).
+ * The start page: what a pane shows when it has nothing open, and what the new-tab button opens.
  *
  * It replaced two things at once — the "pick a container in the sidebar" shrug, and the separate
  * `/search` view with its own route, its own URL state and its own back button. Both were a page you
@@ -51,8 +50,8 @@ const props = defineProps<{
     /**
      * The pane this page is in. Kept for the tab strip's sake; a hit opens in the focused pane.
      *
-     * Absent on the **new-workspace page**, which is this same page with no workspace behind it at all
-     * (§6.1) — there is no pane there yet, and opening something is what makes one.
+     * Absent on the **new-workspace page**, which is this same page with no workspace behind it at all —
+     * there is no pane there yet, and opening something is what makes one.
      */
     paneId?: string;
     /** The start tab, when there is one. An empty pane shows this page without a tab of its own. */

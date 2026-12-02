@@ -29,7 +29,7 @@
  *   canvas worth seeing: a trigger filtered by container type, and the expression language doing the
  *   work a whole node kind would otherwise cost. Also disabled.
  * - **About these samples** — the page the two tables live *on*, and which names the other two. A
- *   table's `creatableIn` is a document, not a directory, so this is the containment rule (§2.3)
+ *   table's `creatableIn` is a document, not a directory, so this is the containment rule
  *   arranging the seed rather than the other way round.
  *
  * Re-running it is safe and conservative. Containers are matched by title inside the seeded

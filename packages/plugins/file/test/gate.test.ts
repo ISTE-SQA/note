@@ -2,7 +2,7 @@ import { drawsUnvouched, videoPreload } from "../src/lib/gate";
 import { describe, expect, it } from "vitest";
 
 /**
- * The safety gate (§3.4): which files are drawn although nobody vouched for them, and how little of a
+ * The safety gate: which files are drawn although nobody vouched for them, and how little of a
  * video is read before its play button is pressed.
  */
 

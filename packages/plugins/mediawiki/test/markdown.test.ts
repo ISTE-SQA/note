@@ -3,7 +3,7 @@ import { parseWikitext } from "../service/wikitext.js";
 import { describe, expect, it } from "vitest";
 
 /**
- * The translation is the mirror's real work (§7.8), so these are about what a page *becomes*: what
+ * The translation is the mirror's real work, so these are about what a page *becomes*: what
  * the platform will derive sections from, index, hand to the agent, and paste into somebody's
  * document. A round trip through here is the only thing standing between wikitext and all of that.
  */

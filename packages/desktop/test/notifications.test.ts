@@ -116,7 +116,7 @@ describe("saying something through the operating system", () => {
     });
 
     /**
-     * The dedup key of §9, at the other end. The server coalesces a second emission onto the same
+     * A notification's dedup key, at the other end. The server coalesces a second emission onto the same
      * row — same id, bumped count, unread again — and the shell forwards it. Two toasts for one row
      * would be the platform disagreeing with the list behind it.
      */

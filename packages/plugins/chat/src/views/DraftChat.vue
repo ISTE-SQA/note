@@ -10,7 +10,7 @@ import type { ViewStateApi } from "@note/plugin-api";
 import { computed, nextTick, onMounted, useTemplateRef, watch } from "vue";
 
 /**
- * A conversation that has not started yet (Note.md §8.1): the agent's tab, before its first message.
+ * A conversation that has not started yet: the agent's tab, before its first message.
  *
  * The same blurb and the same composer as a chat with no messages in it, over no container at all.
  * The container is made by the first message — `startDraftChat` — which is why this is a component of

@@ -13,10 +13,10 @@ import {
 /**
  * Reading an invitation: iCalendar text, and — when there is none — a date written in a sentence.
  *
- * This is the half of §7.6's "an invite/date detected in a mail creates a calendar entry" that knows
- * what an invitation looks like. It lives in the calendar plugin rather than in mail because mail
- * does not know what an event is, and because the next caller (a document, a chat message) will want
- * exactly the same reading of exactly the same formats.
+ * This is the half of the mail → calendar pairing (an invitation or a date detected in a mail creates a
+ * calendar entry) that knows what an invitation looks like. It lives in the calendar plugin rather than
+ * in mail because mail does not know what an event is, and because the next caller (a document, a chat
+ * message) will want exactly the same reading of exactly the same formats.
  *
  * **Time zones are read** (2026-08-26, ADR 0029). `DTSTART;TZID=Europe/Berlin:20260820T140000` used
  * to be taken as 14:00 *local*, which is wrong by an hour or two whenever the invitation and the
@@ -522,7 +522,7 @@ function readClock(text: string): { clock: Clock; index: number; length: number 
 // --- writing one ----------------------------------------------------------------------------------
 
 /**
- * The invitation half of §7.9: this event as iCalendar, `METHOD:REQUEST` (RFC 5546).
+ * Sending an invitation: this event as iCalendar, `METHOD:REQUEST` (RFC 5546).
  *
  * It is written here, in the plugin that knows what an appointment is, and handed to whichever
  * channel is delivering it (RFC 6047 calls the mail form iMIP). That split is the whole design: the
@@ -547,7 +547,7 @@ export function writeIcs(input: {
      * What this iCalendar is *doing* (RFC 5546). `REQUEST` unless said otherwise, which is what an
      * invitation is; `REPLY` for an answer to somebody else's, `CANCEL` for calling one off, and
      * `PUBLISH` for an appointment that is being *shown* to somebody rather than asked of them — which
-     * is what an export is (§5.2). The distinction is not cosmetic: a `REQUEST` makes the sender the
+     * is what an export is. The distinction is not cosmetic: a `REQUEST` makes the sender the
      * organiser of a meeting the reader is now invited to and expected to answer, so attaching one to
      * a message that merely mentions an appointment would invite its readers to a meeting nobody
      * called.

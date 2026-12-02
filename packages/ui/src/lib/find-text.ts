@@ -21,7 +21,7 @@
  * A **library, not a mechanism**: the seam is `ContainerTypeImpl.markHits`, and a type whose matches
  * are not text — a page of a PDF, a cell in a grid — will not want this. It is here rather than in a
  * plugin because three of them would otherwise write the same walker, and a plugin may never import
- * another (§2.5).
+ * another.
  */
 
 /**

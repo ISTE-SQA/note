@@ -1,5 +1,5 @@
 /**
- * The settings dialog's form generator (Note.md §2.3, §6.4).
+ * The settings dialog's form generator.
  *
  * A plugin's manifest may carry `settings.schema`, a JSON Schema, and the platform renders it as that
  * plugin's section of the settings dialog. This module turns such a schema into a flat list of fields

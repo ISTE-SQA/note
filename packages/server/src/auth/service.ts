@@ -446,7 +446,7 @@ export class AuthService {
         return issued.result;
     }
 
-    // --- administration (D15) ----------------------------------------------------------------------
+    // --- administration ----------------------------------------------------------------------------------
 
     /**
      * Every account, for the administrator who has to be able to answer "who is on this instance".

@@ -11,7 +11,7 @@ const sectionName = "sourceMappingURL";
  * `loro-crdt`'s published `loro_wasm_bg.wasm` ends with a custom section naming
  * `https://unpkg.com/loro-crdt-map@<version>/browser/loro_wasm_bg.wasm.map`. Nothing in the
  * application reads it — the browser's developer tools do, by themselves, the moment the module is
- * compiled — and that fetch is cross-origin, so `connect-src 'self'` (D4, `csp.ts`) refuses it and
+ * compiled — and that fetch is cross-origin, so `connect-src 'self'` (`csp.ts`) refuses it and
  * says so. Every document that opens a Loro peer therefore printed a policy violation naming a CDN,
  * which reads exactly like the shell phoning home: the one thing that directive exists to prevent,
  * and a sentence nobody should have to re-diagnose. A document full of embeds printed one per host.

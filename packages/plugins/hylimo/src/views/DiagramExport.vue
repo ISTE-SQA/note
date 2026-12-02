@@ -3,7 +3,7 @@ import DiagramView from "./DiagramView.vue";
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
- * The exportable projection of a diagram (§5, D13) — and it is the ordinary view, told it is being
+ * The exportable projection of a diagram — and it is the ordinary view, told it is being
  * exported.
  *
  * Every other plugin here has an export component that is a *second*, static rendering of the same

@@ -1,7 +1,7 @@
 import { parseMarkdown } from "./dialect.js";
 
 /**
- * Turning inline formatting on and off over a range of markdown (§7.1).
+ * Turning inline formatting on and off over a range of markdown.
  *
  * It is here, in the pure package, and not in the editor, because the interesting part is not the
  * toolbar — it is what "make this bold" means when the selection does not line up with what is

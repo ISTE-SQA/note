@@ -1,5 +1,5 @@
 /**
- * BibTeX in and out (`Note.md` §7.10).
+ * BibTeX in and out.
  *
  * A literature source is stored as fields (`model.ts`), not as a blob of BibTeX, because the fields
  * are what a citation, a search and the agent read. BibTeX is therefore an **interchange format** at
@@ -192,7 +192,7 @@ function skipBlock(source: string, from: number, closer: "}" | ")"): number {
  * The accents and braces that survive a copy from a publisher's site.
  *
  * Deliberately a short table rather than a LaTeX interpreter: these six cover German and the Nordic
- * languages, which is what the corpus is (§7.6), and anything else is left as it was written so that
+ * languages, which is what the corpus is, and anything else is left as it was written so that
  * a round trip does not quietly destroy it.
  */
 const escapes: [RegExp, string][] = [

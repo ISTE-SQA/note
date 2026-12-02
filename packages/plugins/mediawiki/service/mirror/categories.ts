@@ -136,7 +136,7 @@ export class WikiCategories {
      * **A category is an index, not a place.** A page belongs to every category it names and a
      * container has one parent, so a folder that *held* its members would have to take them off the
      * site and away from the other categories they are also in. What goes in the folder is `link`
-     * containers (§2.3) — a place in the tree and nothing else, resolving title, icon and content
+     * containers — a place in the tree and nothing else, resolving title, icon and content
      * from the target — so a page is mirrored once, under its site, and appears in each of its
      * categories. Subcategories are links to the sibling folder, which is also how the wiki's
      * category *graph*, diamonds and cycles and all, survives being put in a tree.

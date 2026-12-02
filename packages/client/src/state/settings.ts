@@ -1,7 +1,7 @@
 import { ref, type Ref } from "vue";
 
 /**
- * Which settings section is open, and whether the dialog is (Note.md §6.4).
+ * Which settings section is open, and whether the dialog is.
  *
  * It is module state rather than props on the shell because the dialog has more than one door: the
  * header button today, the command palette and a plugin asking to show its own section in Milestone

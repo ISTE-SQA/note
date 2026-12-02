@@ -81,7 +81,7 @@ function immutableAsset(url: URL): boolean {
  * it — which is exactly the staleness the copy already accepts everywhere else, on a machine that is
  * holding the bytes on its own disk either way.
  *
- * The blob's **row** is not this: `safety` is a decision a person makes later (§3.4), so it is a read
+ * The blob's **row** is not this: `safety` is a decision a person makes later, so it is a read
  * like any other and is asked of the server while there is one.
  */
 function immutableBlob(url: URL): boolean {

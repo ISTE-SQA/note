@@ -2,8 +2,8 @@ import type { Block, DocumentAst, Inline } from "./ast.js";
 import { toAst } from "./ast.js";
 
 /**
- * The §5 text projection: what the agent reads, what the search index tokenises, what a title is
- * derived from. It runs on the server with no browser in the loop (D2), which is the whole reason
+ * The text projection: what the agent reads, what the search index tokenises, what a title is
+ * derived from. It runs on the server with no browser in the loop, which is the whole reason
  * this package is pure.
  *
  * An embed contributes nothing. The server knows the target's title and resolves it separately when
@@ -13,7 +13,7 @@ import { toAst } from "./ast.js";
 
 const TITLE_LIMIT = 120;
 
-/** The §5 plain-text projection of a markdown source, blocks separated by a blank line. See the module comment. */
+/** The plain-text projection of a markdown source, blocks separated by a blank line. See the module comment. */
 export function toPlainText(source: string): string {
     return blocksToText(toAst(source).blocks);
 }

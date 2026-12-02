@@ -1,7 +1,7 @@
 import type { SourceFields } from "./model.js";
 
 /**
- * Where a source can be followed to, as the read view draws it (§7.10).
+ * Where a source can be followed to, as the read view draws it.
  *
  * A record names its paper several ways at once — a DOI, an arXiv id, an ISBN, a PubMed id, a page —
  * and each of them is an identifier *with a resolver in front of it*. The form shows them as the text

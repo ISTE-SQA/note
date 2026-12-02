@@ -8,8 +8,8 @@ import { toAst, type Block } from "@note/editor-model";
 import { computed, h, nextTick, ref, watch, type VNode } from "vue";
 
 /**
- * A mirrored page, drawn by **the platform's own markdown renderer** (§7.8: "rendered like a document
- * (slightly different layout) so copy-paste into documents works").
+ * A mirrored page, drawn by **the platform's own markdown renderer**: rendered like a document, with a
+ * slightly different layout, so that copy-paste into documents works.
  *
  * There used to be a renderer of this plugin's own here — a component per wikitext block, a stylesheet
  * per element — and every one of those was a second opinion about what a heading, a list or a code

@@ -17,7 +17,7 @@ import { readSettings } from "./source.js";
 import type { PluginRpcEnvelope } from "@note/protocol";
 
 /**
- * The MediaWiki plugin's backend service (D9, §7.8).
+ * The MediaWiki plugin's backend service.
  *
  * The third one, and the shortest, because the road was paid for twice already: accounts, secrets,
  * content writes and the RPC proxy all came with ADR 0010. What is left is the wiki's own API, the
@@ -182,7 +182,7 @@ const rpc = serveRpc({
          * "Check now", from the site or from a page in it.
          *
          * The listing pass, on demand: what pages exist and which of the mirrored ones have moved.
-         * There is no counterpart that writes — §7.8's mirror is one-way, and the absence of a
+         * There is no counterpart that writes — the wiki mirror is one-way, and the absence of a
          * handler is how that is kept, rather than a check inside one.
          */
         refresh: async (envelope: PluginRpcEnvelope) => {

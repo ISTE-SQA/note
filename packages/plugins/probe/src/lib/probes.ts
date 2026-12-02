@@ -1,9 +1,9 @@
 /**
  * **This file belongs to a test fixture.** The probe plugin exists so the end-to-end suite can prove
- * the isolation claims in Note.md §2.4; it is only ever installed in development.
+ * the plugin isolation claims; it is only ever installed in development.
  *
  * Both probes deliberately reach for an external origin. Under the platform's CSP (`connect-src
- * 'self'`, D4) they must fail, and the result strings below are the contract the e2e suite asserts
+ * 'self'`) they must fail, and the result strings below are the contract the e2e suite asserts
  * on: exactly `blocked` when the request does not get out, and `reachable: <status>` when it does —
  * which is a failing test, not a bug in this plugin.
  */

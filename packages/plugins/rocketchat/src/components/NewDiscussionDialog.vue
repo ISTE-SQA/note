@@ -10,7 +10,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { ref, watch } from "vue";
 
 /**
- * Starting a discussion under a room (§7.7).
+ * Starting a discussion under a room.
  *
  * A discussion is RocketChat's answer to the tangent that would otherwise take a channel over: it is
  * a **room of its own** that keeps a pointer back to where it came from, which is what makes it

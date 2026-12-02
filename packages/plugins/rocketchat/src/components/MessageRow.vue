@@ -367,7 +367,7 @@ const colours = computed(() => avatarColours(props.info.username, props.info.aut
 const person = computed(() => props.people?.get(props.info.username));
 
 /**
- * The face and the name are ways in to the person (§7.7) — and what they open is a **card beside the
+ * The face and the name are ways in to the person — and what they open is a **card beside the
  * click**, not a tab. Reading a conversation and wondering who somebody is are the same moment, and a
  * client that answers the second by taking away the first has answered the wrong question. The card
  * offers the tab, for when that is what was wanted.
@@ -415,7 +415,7 @@ function mine(usernames: string[]): boolean {
 
 /**
  * Toggling a reaction goes through the plugin's service like everything else that writes to
- * RocketChat (D4): the browser cannot reach that server, and the platform checks the permission on
+ * RocketChat: the browser cannot reach that server, and the platform checks the permission on
  * the way past.
  */
 async function react(emoji: string, on: boolean): Promise<void> {

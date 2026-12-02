@@ -12,7 +12,7 @@ import type { CapabilityRegistry, LinkHandler, SharedContent, ShareResult } from
 import { watch } from "vue";
 
 /**
- * The plugin registry, client side (Note.md §2.3, PLAN Milestone 2.4).
+ * The plugin registry, client side.
  *
  * It fetches `/api/plugins/runtime`, imports each plugin's proxied ESM entry, activates it once and
  * indexes what it provides. Two things about the indexing are deliberate:
@@ -184,7 +184,7 @@ export async function importInto(containerId: string, type: string, file: File):
 }
 
 /**
- * The capability registry as the *shell* sees it (§2.5).
+ * The capability registry as the *shell* sees it.
  *
  * Plugins get their own registry, scoped to their id and to the container they are rendering, but the
  * shell itself sometimes needs a capability too: dropping a file onto the sidebar has to become a file

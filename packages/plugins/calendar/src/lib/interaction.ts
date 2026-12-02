@@ -92,7 +92,7 @@ export function drawnBox(root: HTMLElement | undefined): Box | null {
 /**
  * The same question about an entry that already exists: where is this event drawn, right now?
  *
- * What the card a click opens is anchored to (§7.9). `data-entry` is the container id, which both
+ * What the card a click opens is anchored to. `data-entry` is the container id, which both
  * grids and the agenda already carry for `reveal`, so nothing new has to be marked — and a repeating
  * series is several chips under one id, which is why this is the union rather than the first hit: the
  * card belongs beside the run, and `sideForBox` then decides whether "beside" means below.

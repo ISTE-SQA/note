@@ -19,14 +19,14 @@ import type { Layout } from "@note/protocol";
 import { computed, reactive, type ComputedRef } from "vue";
 
 /**
- * View groups and the pane layout inside the active one (Note.md §6.1, §6.3), as a module-scope
+ * View groups and the pane layout inside the active one, as a module-scope
  * singleton in the same style as `state/containers.ts`: plain refs, no store framework.
  *
  * The division of labour is the thing to keep in mind when changing this file. Every structural
  * decision lives in `lib/layout-tree.ts`, which is pure and tested; this module owns exactly three
  * concerns the tree functions must never learn about:
  *
- * - **Which group is active**, and what happens to a group that has just lost its last tab (§6.1).
+ * - **Which group is active**, and what happens to a group that has just lost its last tab.
  * - **Persistence.** A mutation is applied locally and *then* written back, coalesced on a debounce.
  *   A splitter drag emits a layout per frame; none of them may become a write, and the last one must
  *   survive the tab being closed — hence `flushLayout` (layout/persistence.ts) and the listeners on the way out.
@@ -148,7 +148,7 @@ export async function openBlankTab(
 
 /**
  * The same, in a **new column of its own** at the right-hand edge of the layout — the agent's own
- * pane (§8.1). Whether there is room for one is the caller's decision, because only the caller knows
+ * pane. Whether there is room for one is the caller's decision, because only the caller knows
  * how wide the thing it is opening has to be; `share` is how much of the window it takes.
  */
 export async function openBlankTabAside(
@@ -172,7 +172,7 @@ export async function openBlankTabAside(
     return tabId;
 }
 
-/** Points a tab at a container, or empties it again. The agent's tab, in both directions (§8.1). */
+/** Points a tab at a container, or empties it again. The agent's tab, in both directions. */
 export function setTabContainer(tabId: string, containerId: string | null): void {
     mutate(activeId.value, (layout) => tree.setTabContainer(layout, tabId, containerId));
 }
@@ -204,7 +204,7 @@ export function tabOfKind(
 /**
  * Every container the active group has open, in layout order and without repeats.
  *
- * "What am I looking at", which is what the agent is shown before every turn (§8.1) and what any
+ * "What am I looking at", which is what the agent is shown before every turn and what any
  * plugin asking the same question gets through `ctx.ui.openContainers`. Computed on demand rather
  * than held: tabs open and close between one question and the next, and the answer is only ever
  * wanted at the moment it is asked.
@@ -262,7 +262,7 @@ export const onScreenContainerIds: ComputedRef<ReadonlySet<string>> = computed((
     return ids;
 });
 
-/** Closes one tab of the active workspace; closing its last tab closes the workspace (§6.1). */
+/** Closes one tab of the active workspace; closing its last tab closes the workspace. */
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
 }
@@ -271,7 +271,7 @@ export function closeTab(paneId: string, tabId: string): void {
  * The tab strip's menu: every tab in `paneId` but one, or every tab in it when there is none to keep.
  *
  * A pane rather than the whole workspace, because the menu is opened on a tab and a tab belongs to a
- * strip. Closing every tab of the *only* pane empties the workspace, which closes it — the §6.1 rule
+ * strip. Closing every tab of the *only* pane empties the workspace, which closes it — the rule
  * `mutate` owns, and the same thing that happens when the last tab is closed one at a time.
  */
 export function closeOtherTabs(paneId: string, keepTabId: string): void {
@@ -286,7 +286,7 @@ export function closeAllTabs(paneId: string): void {
 /**
  * Every tab in the workspace, in every pane, as one change — the phone's "Close all tabs", where the
  * panes are not drawn and the tab list is one list. Emptying the workspace closes it, as closing its
- * last tab one at a time does (§6.1).
+ * last tab one at a time does.
  */
 export function closeEveryTab(): void {
     mutate(activeId.value, (current) =>
@@ -375,14 +375,14 @@ export function closeActiveTab(): void {
 /**
  * Applies one tree operation to a group and schedules the write-back.
  *
- * The §6.1 rule lives here rather than in any single operation, because *any* of them can be the one
- * that empties a group — closing the last tab, dragging it into another group's pane later, or a
- * container being deleted underneath it.
+ * The rule that an emptied workspace closes lives here rather than in any single operation, because
+ * *any* of them can be the one that empties a group — closing the last tab, dragging it into another
+ * group's pane later, or a container being deleted underneath it.
  *
  * **Always**, including the last one open. There are no empty workspaces: a workspace is a set of
  * things you have open, so one with nothing in it is not a workspace with no tabs, it is nothing. What
  * used to stand in that state's place — a tile that had to exist so the shell had somewhere to be — is
- * now the rail's `+`, which is selectable and shows the start page (§6.1).
+ * now the rail's `+`, which is selectable and shows the start page.
  */
 function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout): void {
     const group = groupId ? groupsById.get(groupId) : undefined;

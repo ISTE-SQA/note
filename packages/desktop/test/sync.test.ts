@@ -339,7 +339,7 @@ describe("editing with no server", () => {
     });
 
     /**
-     * PLAN's open work item 8, closed: the edit is durable the moment it reaches this process, so the
+     * An offline edit survives its window: the edit is durable the moment it reaches this process, so the
      * window that made it can go away without taking it with it.
      */
     it("keeps what was typed, with nothing listening and no window left", async () => {

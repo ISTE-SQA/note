@@ -3,7 +3,7 @@
 /* global self, caches, clients, fetch, Response, URL */
 
 /**
- * Note's service worker (Note.md D7, PLAN Milestone 2.6).
+ * Note's service worker.
  *
  * It exists for one reason: plugin bundles are large — Hylimo, Excalidraw and Monaco are the real
  * targets — and must not come off the wire twice. The asset proxy already marks content-hashed

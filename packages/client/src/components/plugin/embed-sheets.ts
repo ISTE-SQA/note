@@ -73,7 +73,7 @@ embedSheet.replaceSync(`
     .note-embedded > [data-slot="container-host"] { flex: 1 1 auto; min-block-size: 0; }
 
     /*
-     * A reference: the container as a badge inside a sentence (§7.1). Sized in \`em\` throughout so it
+     * A reference: the container as a badge inside a sentence. Sized in \`em\` throughout so it
      * rides the text it sits in rather than a fixed size chosen against one font — and \`inline-flex\`
      * on the host too, because the badge is a word in a line, not a block that happens to be short.
      */

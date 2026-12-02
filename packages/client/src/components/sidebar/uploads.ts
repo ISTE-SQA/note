@@ -20,15 +20,15 @@ import { ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * Dropping files from the desktop onto the tree (Note.md §6.2: "drop of external files uploads into
- * the target").
+ * Dropping files from the desktop onto the tree: they are uploaded into the container they are dropped
+ * on.
  *
  * The sidebar does not know what any of the containers it makes are, and deliberately so:
  *
  * - **A file a type says it can be made from** (the manifest's `imports`) becomes that type — a `.md`
  *   a document, a `.hyl` a diagram, an `.excalidraw` a drawing. The shell creates the container,
  *   titled after the file without its extension, and hands the file to the type's `importFile`.
- * - **Everything else is a file**, through the `file.create` capability (§2.5), asked for by name.
+ * - **Everything else is a file**, through the `file.create` capability, asked for by name.
  *   An installation without the file plugin says so rather than the tree assuming one.
  * - **A folder is a directory**, and what is in it goes in it. Dragging a folder used to upload the
  *   folder itself as though it were a file, and the upload failed, because a folder has no bytes.

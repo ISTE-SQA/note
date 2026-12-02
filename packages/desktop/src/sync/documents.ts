@@ -9,8 +9,8 @@ import type { Logger } from "../logger.js";
  * The renderer is a peer, this is a peer, and the server is a peer — three in a chain, which is a
  * thing CRDTs are for. The reason for the one in the middle is durability: an edit is safe the moment
  * it reaches this process, whether or not any window still holds the document, which is the whole of
- * what PLAN's open work item 8 was about ("an offline edit is lost if the last holder releases the
- * document before the socket returns").
+ * the problem it solves: an offline edit was lost if the last holder released the document before the
+ * socket returned.
  *
  * Storage is a snapshot per document **plus a short log of what has happened since it** — the same
  * shape the server's `CrdtService` uses, and here for the same reason. A snapshot per keystroke would

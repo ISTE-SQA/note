@@ -2,9 +2,9 @@ import type { PluginManifestInput } from "@note/protocol";
 import { leadTimes } from "./src/lib/upcoming.js";
 
 /**
- * The calendar (`Note.md` §7.9): a calendar container, and its entries as children.
+ * The calendar: a calendar container, and its entries as children.
  *
- * **Local only.** Nothing here talks to Exchange, CalDAV or Google — §7.9 says so, and it is what
+ * **Local only.** Nothing here talks to Exchange, CalDAV or Google — by design, and it is what
  * makes this the one integration in Milestone 9 with no backend service: a calendar the user owns is
  * rows in this platform's own database, and the only thing that ever writes them is this plugin,
  * the agent, or somebody else's plugin through the capability below.
@@ -50,9 +50,9 @@ export const createEventArgs = {
         },
         source: { type: "string", description: "The container this event came from — a mail, a document." },
         /**
-         * The guest list (§7.9). Writing one is *not* sending to it: an invitation leaves only when a
-         * person presses the button on the event, which is what keeps §8's rule — the agent may draft
-         * a message and must never send one — true of invitations as well.
+         * The guest list. Writing one is *not* sending to it: an invitation leaves only when a
+         * person presses the button on the event, which is what keeps the rule that the agent may draft
+         * a message and must never send one true of invitations as well.
          */
         invitees: {
             type: "array",
@@ -76,7 +76,7 @@ export const createEventArgs = {
  * Reading an invitation is a *calendar* thing to know, so it is offered as a capability rather than
  * left for each caller to reimplement: mail has an `.ics` attachment and a body full of dates, and
  * the next caller (a chat message, a document) will have exactly the same two. Neither of them may
- * import this plugin (`CLAUDE.md` §4, §2.5), and neither should carry a second iCalendar parser.
+ * import this plugin (`CLAUDE.md` §4), and neither should carry a second iCalendar parser.
  */
 export const readInvitationArgs = {
     type: "object",

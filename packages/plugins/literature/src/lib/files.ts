@@ -1,10 +1,10 @@
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
- * Putting files under a source — the PDF, the supplementary material, the scan of a page (§7.10).
+ * Putting files under a source — the PDF, the supplementary material, the scan of a page.
  *
  * This plugin stores no bytes itself and knows nothing about PDFs. It asks the platform for the
- * `file.create` capability by name (§2.5) — the same one the sidebar uses when files are dropped on
+ * `file.create` capability by name — the same one the sidebar uses when files are dropped on
  * a row — and the file plugin does the whole job: create the container, upload the bytes, point one
  * at the other, and undo the container if the upload fails. An installation without the file plugin
  * gets a message rather than a broken drop zone.

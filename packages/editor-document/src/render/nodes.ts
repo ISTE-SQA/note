@@ -9,7 +9,7 @@ import { Fragment, h, type VNode } from "vue";
 
 /**
  * Markdown AST → Vue nodes, for everywhere a document is shown but not edited: `embed` mode, the
- * exportable projection the render service turns into a PDF (§D13), and the agent's chat output.
+ * exportable projection the render service turns into a PDF, and the agent's chat output.
  *
  * It renders from the same AST the editor decorates and the same one `astToHtml` walks, so the three
  * cannot drift into showing different documents. What it deliberately does *not* do is sanitise —

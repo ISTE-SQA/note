@@ -10,7 +10,7 @@ import {
 import { sanitiseMessageFragment } from "./message-html.js";
 
 /**
- * What happens to an embedded container when the text it is in **leaves this product** (§7.6, §7.7).
+ * What happens to an embedded container when the text it is in **leaves this product**.
  *
  * A message is markdown, and an embed is not text at all: `!embed[<uuid>]` means "render this
  * container here", which nothing outside Note can do. So the container is **exported** and attached.

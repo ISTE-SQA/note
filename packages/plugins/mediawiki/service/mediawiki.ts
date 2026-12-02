@@ -15,7 +15,7 @@ import {
 } from "./source.js";
 
 /**
- * The MediaWiki action API, in the read-only slice §7.8 needs.
+ * The MediaWiki action API, in the read-only slice the mirror needs.
  *
  * Two calls do the whole job. `generator=allpages` with `prop=revisions|info` returns pages' current
  * revision ids and no text, 500 at a time — that is both the listing a new site starts as and the

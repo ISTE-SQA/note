@@ -4,7 +4,7 @@ import { z } from "zod";
  * How much a single operation is trusted to do without being asked about (ADR 0035).
  *
  * An **operation** is one thing the product can do to a container: a platform tool the agent holds,
- * a capability a plugin publishes (§2.5), or an action on a container's context menu. All three are
+ * a capability a plugin publishes, or an action on a container's context menu. All three are
  * described the same way so that the agent, the shell's menus and — eventually — a workflow node
  * (ADR 0037) read one classification rather than three.
  *

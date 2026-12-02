@@ -10,7 +10,7 @@ import type { Contact, ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, ref, watch } from "vue";
 
 /**
- * Who is coming, and **how each of them will hear about it** (§7.9).
+ * Who is coming, and **how each of them will hear about it**.
  *
  * The second half is the part worth arguing about. An invitation is not one thing: a colleague on the
  * chat server gets a message, somebody with only an address gets a mail with an `.ics` in it, and

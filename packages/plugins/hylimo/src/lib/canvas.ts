@@ -8,7 +8,7 @@ import { ModelViewer, overrideViewerOptions } from "sprotty";
 /**
  * Sprotty, in a shadow root.
  *
- * Every plugin instance in Note is mounted into its own shadow root (Note.md §2.4.1), and sprotty was
+ * Every plugin instance in Note is mounted into its own shadow root, and sprotty was
  * written for a page. It half knows about shadow DOM — `ViewerOptions.shadowRoot` names a *host*
  * element whose `shadowRoot` the model viewer looks the canvas up in — and the half it knows is one
  * level deep. Four lookups reach for `document`, and each one fails silently and differently:

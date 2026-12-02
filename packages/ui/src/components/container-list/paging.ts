@@ -63,7 +63,7 @@ type PagedChildrenOptions = {
     /**
      * The containers behind a page's links, for drawing them as what they point at.
      *
-     * A `link` is a second name for something that lives elsewhere (§2.3), and the sidebar has
+     * A `link` is a second name for something that lives elsewhere, and the sidebar has
      * always drawn one as its target — `subject = target ?? container` — with a small chain badge
      * to say that is what it is. A listing that drew the link itself instead would fill a wiki
      * category, which is made of nothing but links, with four identical rows saying "link".

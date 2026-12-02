@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
  * Excalidraw's fonts, copied into the plugin's own assets.
  *
  * The library loads them at runtime from `window.EXCALIDRAW_ASSET_PATH`, and its fallback is a public
- * CDN — which `connect-src 'self'` (D4) blocks and rightly so. So the font files ship with the plugin
+ * CDN — which `connect-src 'self'` blocks and rightly so. So the font files ship with the plugin
  * and `src/react/mount.tsx` points the library at them, resolved against `import.meta.url` so the
  * answer is the platform's asset proxy whatever origin the plugin is served from.
  *

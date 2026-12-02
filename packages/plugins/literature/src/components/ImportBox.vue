@@ -11,7 +11,7 @@ import { cn } from "@note/ui/lib/utils";
 import { computed, ref } from "vue";
 
 /**
- * "Paste anything" — the box §7.10's JabRef comparison is really about.
+ * "Paste anything" — this plugin's answer to JabRef's "new entry from ID".
  *
  * Filling twelve fields by hand is not how a bibliography gets made; pasting a DOI is. So this takes
  * a DOI, an arXiv id, an ISBN, a URL or a whole BibTeX entry, works out which it is, and fills the
@@ -20,7 +20,7 @@ import { computed, ref } from "vue";
  * **BibTeX never leaves the browser.** Somebody who pastes an entry has already done the lookup, and
  * a round trip to a service to be told what we can read here would be latency for nothing. Everything
  * else goes to this plugin's backend service through `ctx.rpc`, because `doi.org` is a foreign origin
- * and plugin code in the browser may not reach one (D4). The platform checks the caller's permission
+ * and plugin code in the browser may not reach one. The platform checks the caller's permission
  * on this container before the service hears about it (ADR 0010).
  *
  * A paste with **several** entries in it — a `.bib` file — fills this one and creates the rest beside
@@ -120,7 +120,7 @@ async function bibtexFor(input: string): Promise<LookupAnswer & { bibtex: string
  * failure. So this runs on its own, says what it is doing, and reports either way — a paywalled PDF
  * is an ordinary outcome and leaves a perfectly good citation behind.
  *
- * The service does the fetching, because `arxiv.org` is a foreign origin (D4).
+ * The service does the fetching, because `arxiv.org` is a foreign origin.
  */
 async function fetchPdf(answer: LookupAnswer, into: string): Promise<void> {
     if (!answer.pdfUrl) {

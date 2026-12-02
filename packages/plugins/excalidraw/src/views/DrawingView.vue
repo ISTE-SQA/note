@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 
 /**
- * A drawing, in a pane (§7.4).
+ * A drawing, in a pane.
  *
  * This component owns three lifetimes and almost no behaviour. It opens the CRDT document, mounts the
  * React island once the first snapshot has arrived, and ties the two together with `bindScene` and

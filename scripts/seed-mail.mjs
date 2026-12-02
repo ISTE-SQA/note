@@ -208,7 +208,7 @@ const remoteImages = `
 `;
 
 /**
- * A real invitation, for the mail → calendar pairing (§7.6, §7.9).
+ * A real invitation, for the mail → calendar pairing.
  *
  * Written the way Outlook and Thunderbird write one: a `text/calendar` part with `METHOD:REQUEST`, a
  * folded `DESCRIPTION`, and a `LOCATION` with an escaped comma in it. The dates are anchored to the

@@ -46,10 +46,10 @@ import { addDropped, carriesExternalFiles, chooseFilesInto, fileDropTarget, read
 import { clearMarks, markedCount } from "./selection";
 
 /**
- * The hierarchical sidebar (Note.md §6.2).
+ * The hierarchical sidebar.
  *
- * What it shows is the *inside* of the user's private root, not the root itself: §3.2 makes the top
- * level a directory container, and this component is that container's view. So the empty space below
+ * What it shows is the *inside* of the user's private root, not the root itself: the top level is a
+ * directory container, and this component is that container's view. So the empty space below
  * the rows is not empty — it is the rest of that directory, and it takes a drop and a right-click the
  * same way a row does.
  *
@@ -301,8 +301,8 @@ function onDragOver(event: DragEvent): void {
 }
 
 /**
- * What dropping something on the top level would do — the same two-outcome rule the rows apply
- * (§2.3): a move when this directory will hold it, a link when it will not and the type allows one.
+ * What dropping something on the top level would do — the same two-outcome rule the rows apply:
+ * a move when this directory will hold it, a link when it will not and the type allows one.
  */
 function outcomeFor(dragged: string, linkOnly: boolean): { link: boolean } | undefined {
     const source = containersById.get(dragged);
@@ -359,7 +359,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 
 <template>
     <!--
-        Three stacked trees (§6.2), in the order a person reads them: what they pinned, what is theirs,
+        Three stacked trees, in the order a person reads them: what they pinned, what is theirs,
         and what other people let them into. Each collapses to its header; the two at the ends carry a
         height somebody dragged and the files tree takes the rest. It is VS Code's arrangement, which
         is what a file tree in a panel is expected to be.

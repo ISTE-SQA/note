@@ -31,7 +31,7 @@ import {
 import { computed, ref, watch, type Component } from "vue";
 
 /**
- * The settings dialog (Note.md §6.4): a modal with its sections listed on the left.
+ * The settings dialog: a modal with its sections listed on the left.
  *
  * Sections are components chosen by a key rather than routes. Settings are a modal over whatever the
  * user was doing — a route would put them in the history and make the back button close a dialog,

@@ -68,7 +68,7 @@ function pick(id: string): void {
     showScreen("page");
 }
 
-/** `+` is a place (§6.1): the start page with no workspace behind it, shown on the page. */
+/** `+` is a place: the start page with no workspace behind it, shown on the page. */
 function newWorkspace(): void {
     newWorkspacePage();
     showScreen("page");

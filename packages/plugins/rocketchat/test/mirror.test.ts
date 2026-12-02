@@ -930,7 +930,7 @@ describe("mirroring a chat server", () => {
     });
 
     /**
-     * The people folder (§7.7, §7.9): everybody this account has *seen*, as containers, with what they
+     * The people folder: everybody this account has *seen*, as containers, with what they
      * are doing on them. It is what a status dot is drawn from, what a click on a name opens, and
      * where the platform's contacts come from for this plugin.
      */
@@ -1045,7 +1045,7 @@ describe("mirroring a chat server", () => {
      * And it knows whose messages are its own, which is the other half of having no username: the
      * composer's ↑ correction and the "you" beside a name are both drawn from it, and both were dead
      * for a token account. The answer comes from the session — `whoami` — and is mirrored onto the
-     * server container, because the browser cannot ask a server on another host (D4).
+     * server container, because the browser cannot ask a server on another host.
      */
     it("mirrors who the account is, for a login that never had a username typed into it", async () => {
         const platform = fakePlatform();
@@ -1323,7 +1323,7 @@ describe("mirroring a chat server", () => {
     /**
      * The bound on what adding an account costs. A company's RocketChat is a hundred rooms with years
      * in them, and a mirror that took a window of each on connect would spend minutes fetching
-     * conversations nobody has asked to see (§7.7).
+     * conversations nobody has asked to see.
      */
     it("mirrors the rooms and none of their messages until one is opened", async () => {
         const platform = fakePlatform();
@@ -1737,7 +1737,7 @@ describe("mirroring one message on demand", () => {
 });
 
 /**
- * Fetching a room in full: §7.7's "never a sync-all path", and the one door out of it (ADR 0023).
+ * Fetching a room in full: the one exception to a mirror never having a sync-all path (ADR 0023).
  *
  * What is tested here is not that it fetches everything — it plainly does — but that it is the same
  * paging as a reader's scroll, that it stops for the three reasons it must, and that stopping leaves
@@ -2149,7 +2149,7 @@ describe("fetching a whole room", () => {
 
     it("writes the unread count an event carried, for a room nobody has opened", async () => {
         // The one fact realtime writes without asking upstream, and the one kind of room that has
-        // nothing else to learn: §7.7's rule is that an unopened room is not fetched, however the
+        // nothing else to learn: an unopened room is not fetched, however the
         // news arrives.
         const platform = fakePlatform();
         const server = serverIn(platform);

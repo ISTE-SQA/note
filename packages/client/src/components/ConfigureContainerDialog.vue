@@ -13,7 +13,7 @@ import { createConfigured, reconfigure } from "@/state/containers";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
 /**
- * The dialog behind `requiresConfiguration` (§2.3): a mail account, a chat server — anything that
+ * The dialog behind `requiresConfiguration`: a mail account, a chat server — anything that
  * cannot exist until somebody has said which one it is.
  *
  * The form is `SchemaFields.vue`, the same component that draws a plugin's settings and a workflow

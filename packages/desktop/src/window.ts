@@ -162,7 +162,7 @@ function constructWindow(options: WindowOptions): BrowserWindow {
         show: false,
         webPreferences: {
             preload: options.preload,
-            // The renderer runs plugin code (D4). Isolation there is the CSP and the shadow roots;
+            // The renderer runs plugin code. Isolation there is the CSP and the shadow roots;
             // this is the layer underneath it, and none of it is negotiable: no Node in the page, a
             // separate world for the preload's bridge, and the OS sandbox on.
             nodeIntegration: false,

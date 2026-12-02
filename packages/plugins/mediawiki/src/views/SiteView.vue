@@ -6,7 +6,7 @@ import type { Container } from "@note/protocol";
 import { computed, ref, shallowRef, watch } from "vue";
 
 /**
- * A wiki site, opened: its **main page** (§7.8).
+ * A wiki site, opened: its **main page**.
  *
  * A site used to be `structural` — a click expanded the row and there was nothing to open — which made
  * a wiki the one place in the product where the first thing you see is a list of two hundred titles.

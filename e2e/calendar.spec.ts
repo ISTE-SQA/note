@@ -12,7 +12,7 @@ import {
 } from "./fixtures.js";
 
 /**
- * Reading one appointment without leaving the week (§7.9).
+ * Reading one appointment without leaving the week.
  *
  * A click on an event opens a **card** over the calendar, holding the event's own view — the same
  * view the tab shows, mounted through `ui.embed` — and the tab is what the one button in it is for.
@@ -273,7 +273,7 @@ test.describe("an event opens as a card", () => {
     });
 
     /**
-     * A meeting that was called off, drawn **outside a grid** (§7.9).
+     * A meeting that was called off, drawn **outside a grid**.
      *
      * The grids grey it and strike it through; a chip five characters wide can say no more than that.
      * An embed in a page has room for the word, and needs it — a strike through one line of a

@@ -3,7 +3,7 @@ import { idSchema } from "./ids.js";
 import { riskSchema } from "./risk.js";
 
 /**
- * Workflows (Note.md §8.2, ADR 0037): a typed graph over the same operations the agent has.
+ * Workflows (ADR 0037): a typed graph over the same operations the agent has.
  *
  * This file is the wire, and it is deliberately the *whole* wire — the graph as it is stored, the
  * runs as they are listed, and the triggers as they are subscribed. Three readers depend on every
@@ -286,7 +286,7 @@ export const workflowContainerTypeSchema = z.object({
      */
     offered: z.boolean().default(true),
     /**
-     * The two halves of the containment rule (Note.md §2.3), shipped so the canvas can apply it.
+     * The two halves of the containment rule, shipped so the canvas can apply it.
      *
      * This is what makes ADR 0037's static check possible: a `create_container` step whose parent is
      * a container node on the canvas has a *known* parent type, and a known parent type plus a known

@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The table container type (`Note.md` §7.1).
+ * The table container type.
  *
  * `crdt.schema` tells the platform what the document's bytes mean without loading this bundle:
  * `table@1` is the shape in `src/model.ts` — a movable list of columns, one of rows, and a map of

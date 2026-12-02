@@ -9,7 +9,7 @@ import { flattenTree, type FlatRow } from "./flatten";
 import SidebarRows from "./SidebarRows.vue";
 
 /**
- * The favourites, as a tree of their own (§6.4).
+ * The favourites, as a tree of their own.
  *
  * They used to be flat rows, on the argument that "a favourite is a shortcut to a container, not a
  * second place where it lives" — and a row with a chevron would be claiming otherwise. That argument

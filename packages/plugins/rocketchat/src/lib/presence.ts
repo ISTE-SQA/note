@@ -1,7 +1,7 @@
 import type { PluginContext } from "@note/plugin-api";
 
 /**
- * Telling RocketChat whether the person is here (§7.7).
+ * Telling RocketChat whether the person is here.
  *
  * The service holds one socket per chat account, and RocketChat reads a signed-in socket as "online"
  * — so without this, every account mirrored into Note was shown as online to its colleagues around the

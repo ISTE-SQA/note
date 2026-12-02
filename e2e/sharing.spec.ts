@@ -154,7 +154,7 @@ test.describe("what somebody shared with me", () => {
         const section = page.getByTestId("shared-section");
         await expect(section.getByRole("treeitem", { name: folderTitle, exact: true })).toBeVisible();
 
-        // Onto the empty space at the bottom of the files tree, which *is* the top level (§6.2) —
+        // Onto the empty space at the bottom of the files tree, which *is* the top level —
         // the middle of that element is very likely a row, and dropping on a row means that row.
         const tree = page.getByTestId("container-tree");
         // The tree has loaded this account's own root before anything is dropped on it: until then
@@ -181,7 +181,7 @@ test.describe("what somebody shared with me", () => {
     });
 
     /**
-     * §3.3, which is the one rule in this feature that is a disclosure rather than a permission: an
+     * The one rule in this feature that is a disclosure rather than a permission: an
      * embed pointing at something the reader may not see shows a placeholder and **never leaks the
      * title**. A shared page quoting a private one is the ordinary way to arrive there — the writer
      * shared the folder the page is in and not the thing it quotes — and the reader must be told what
@@ -369,7 +369,7 @@ test.describe("the sidebar's sections", () => {
          * list like the tree: the row was not below the fold, it was absent. Two assertions here were
          * really assertions about how many fixtures had happened to be made before them.
          *
-         * A row with nothing in it draws no chevron (§6.2), and this test is about the chevron, so the
+         * A row with nothing in it draws no chevron, and this test is about the chevron, so the
          * folder gets one child and no more.
          */
         const parentTitle = `${prefix} pinned parent`;
@@ -402,7 +402,7 @@ test.describe("the sidebar's sections", () => {
         await revealRow(page, parentTitle);
         await header(tree, parentTitle).getByRole("button").first().click();
         // Onto the **bottom quarter** of the row already pinned, which is where "put it after this
-        // one" lives (§6.4): a favourite's order is a per-person setting, so the boundary between two
+        // one" lives: a favourite's order is a per-person setting, so the boundary between two
         // of them is the one place in the sidebar where a drop moves nothing in any tree. The middle
         // of the row would be an ordinary move into the folder, which is where this already is.
         await revealRow(page, inside);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "./ids.js";
 
 /**
- * Search (Note.md §3.6, D6). One index over every container type, queried with Postgres full text and
+ * Search. One index over every container type, queried with Postgres full text and
  * filtered by the same ACL guard as everything else — a hit the user may not read is not a hit.
  *
  * The query language is whatever `websearch_to_tsquery` accepts: quoted phrases, `or`, and a leading
@@ -96,7 +96,7 @@ export type SearchResponse = z.infer<typeof searchResponseSchema>;
  *
  * The index above answers "what is in this instance". For a mirror — a mail account, a chat server, a
  * wiki — that is a strict subset of what the person means by "search my mail": the mirror keeps the
- * most recent `n` per folder on purpose (§7.7's "never a sync-all path"), and the mail from March is
+ * most recent `n` per folder on purpose (there is never a sync-all path), and the mail from March is
  * upstream and findable there and nowhere here.
  *
  * So there is a second door, and it is deliberately a *different* one rather than more of the first.

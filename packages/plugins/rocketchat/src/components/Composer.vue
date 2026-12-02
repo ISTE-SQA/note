@@ -35,7 +35,7 @@ import { typingIndicator } from "./composer/typing";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * Writing a message (§7.7).
+ * Writing a message.
  *
  * **The composer is the document editor over a real document.** It was already the editor — but in
  * `v-model` mode over a string in view state, which meant it drew no embed, offered no way to insert
@@ -64,11 +64,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * - the syntax is converted (`outbound.ts`), so `**bold**` arrives as bold and not as asterisks;
  * - a **reference** — which is what shift-dropping a container produces (ADR 0012) — is its title,
  *   except a reference to a **file**, which is that file, uploaded like an embed;
- * - an **embed** is rendered to a picture by the platform (D13) and attached to the message. That
+ * - an **embed** is rendered to a picture by the platform and attached to the message. That
  *   picture is what the recipient gets; the copy in here still shows the container it came from.
  *
  * **Sending is a platform action.** The button calls this plugin's service through the platform,
- * which checks that this user may write here first. There is no path to it from the agent: §8's limit
+ * which checks that this user may write here first. There is no path to it from the agent: the limit
  * is that the agent may draft and may never send, and it is kept by there being no send tool at all —
  * what the agent *can* do is create one of these drafts, which then turns up in this box.
  */

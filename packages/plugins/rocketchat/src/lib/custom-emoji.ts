@@ -7,7 +7,7 @@ import { computed, inject, provide, type ComputedRef, type InjectionKey, type Re
  *
  * RocketChat writes one exactly like a standard emoji, `:partyparrot:`, in a message's text and as a
  * reaction's key, and draws it from `/emoji-custom/partyparrot.gif` on its own host. The browser here
- * may not ask another host for a picture (`img-src 'self'`, D4), so the mirror keeps each one as a blob
+ * may not ask another host for a picture (`img-src 'self'`), so the mirror keeps each one as a blob
  * on the **server container** (`service/mirror/server-facts.ts`, `syncCustomEmoji`), the way it keeps faces, and
  * lists them in the server's config. Everything below reads that list: it arrives with the server
  * container every view already holds, it is in the desktop's and the phone's copy with it, and so a

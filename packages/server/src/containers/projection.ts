@@ -26,8 +26,8 @@ import {
 } from "./projection/sections.js";
 
 /**
- * What the server derives from a container's CRDT document without a browser in the loop (Note.md D2):
- * the denormalised title, the `container_reference` mirror (§3.3) and the §5 text projection.
+ * What the server derives from a container's CRDT document without a browser in the loop:
+ * the denormalised title, the `container_reference` mirror and the text projection.
  *
  * It runs for containers whose CRDT layout is `document@1` and no others, because deriving anything
  * requires knowing that layout — one Loro text container named `content` holding markdown source
@@ -149,7 +149,7 @@ export class DocumentProjection {
     }
 
     /**
-     * The §5 text projection, answered from the server's own copy of the CRDT. Goes through the one
+     * The text projection, answered from the server's own copy of the CRDT. Goes through the one
      * ACL guard like every other read (CLAUDE.md §4.2) and adds no check of its own.
      */
     async text(actor: Actor, containerId: string): Promise<string> {
@@ -305,7 +305,7 @@ export class DocumentProjection {
     }
 
     /**
-     * Brings `container_reference` into line with the embeds in the source (§3.3). Reconciled rather
+     * Brings `container_reference` into line with the embeds in the source. Reconciled rather
      * than replaced: the rows carry ids and a `createdAt`, and deleting and reinserting an unchanged
      * edge would make every backlink look newly created on every keystroke burst.
      *

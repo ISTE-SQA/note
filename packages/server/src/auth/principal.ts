@@ -11,7 +11,7 @@ export interface AuthPrincipal {
     role: UserRole;
     familyId: string;
     /**
-     * Set only when the credential was a render token (D13, ADR 0006): the one container this session
+     * Set only when the credential was a render token (ADR 0006): the one container this session
      * may address. It **narrows** the principal and never widens it — the user is the same user, the
      * ACL guard runs the same way, and everything outside the named container is refused before the
      * guard is reached. Absent on every ordinary session, which is what makes those unrestricted.
@@ -26,7 +26,7 @@ export interface AuthPrincipal {
 }
 
 /**
- * A plugin service (D9), authenticated by its scoped service token rather than a user's credentials.
+ * A plugin service, authenticated by its scoped service token rather than a user's credentials.
  * It is deliberately not an `AuthPrincipal`: a service is not a person, has no grants, and must never
  * be able to reach the code paths that resolve a user's ACL. What it may touch is decided by
  * `AclService.resolveService` and nowhere else.
@@ -45,7 +45,7 @@ export interface ServiceActor {
 }
 
 /**
- * Who a container operation is being performed for: a user id, or a plugin service (D9). The two
+ * Who a container operation is being performed for: a user id, or a plugin service. The two
  * kinds share one parameter so that the branch between them exists in exactly one place —
  * `AclService.requireActor` — rather than once per route or once per container method. A bare string
  * is a user because that is what every caller of the container service already passes and what the

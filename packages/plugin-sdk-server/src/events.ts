@@ -11,7 +11,7 @@ import { PluginApiError } from "./errors.js";
 import { silentLogger, type Logger } from "./logger.js";
 
 /**
- * The push half of a plugin service (D9): one authenticated WebSocket to the platform's `/api/ws`,
+ * The push half of a plugin service: one authenticated WebSocket to the platform's `/api/ws`,
  * carrying the events the plugin's manifest declared, already filtered to the container types its
  * token owns. A service is stateless and may be restarted at any moment, so this class holds no
  * cursor and makes no delivery promise — a reconnect is a gap, and the plugin reconciles through the

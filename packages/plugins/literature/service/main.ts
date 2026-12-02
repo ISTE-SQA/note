@@ -5,12 +5,12 @@ import { TEXT_BIBTEX, containerExportRequestSchema, exportAction, type PluginRpc
 import { consoleLogger, PluginServiceClient, serveRpc, toTextAction } from "@note/plugin-sdk-server";
 
 /**
- * The literature plugin's backend service (D9, §7.10).
+ * The literature plugin's backend service.
  *
  * **The service that is only an RPC endpoint.** Mail, chat and the wiki all hold a connection to
  * something and mirror it into the tree, so each of them opens the platform's event socket and
  * follows containers. This one owns no state and watches nothing: it exists because a browser plugin
- * cannot fetch `doi.org` (D4's `connect-src 'self'`), and its whole job is to answer "what is this
+ * cannot fetch `doi.org` (the CSP's `connect-src 'self'`), and its whole job is to answer "what is this
  * identifier?" while the user waits. No event stream, no poll loop, nothing to reconcile.
  *
  * It does write, though — `attachPdf` puts a file container under a source — so it holds a platform
@@ -76,7 +76,7 @@ const rpc = serveRpc({
             if (!source.commentId) {
                 return { text: record };
             }
-            // The comment is a `document` owned by another plugin (§2.5). The platform is the only
+            // The comment is a `document` owned by another plugin. The platform is the only
             // way to ask for it, and the ticket is what keeps the whole read inside one bounded walk.
             const comment = await client
                 .getContainerText(source.commentId, payload.ticket)

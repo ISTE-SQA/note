@@ -2,8 +2,9 @@
 
 This file is loaded automatically. Read it before doing anything else in this repo.
 
-Specification: `../Note.md`. Build order: `../PLAN.md`. Both live next to this checkout, outside the repository.
-Architecture decision records: [`docs/adr/`](docs/adr/).
+Architecture decision records: [`docs/adr/`](docs/adr/). They are where the design lives. The original
+specification (`Note.md`) and build plan (`PLAN.md`) were retired once everything in them was built and
+are gone. Older ADRs and `docs/STATUS.md` still cite them (`§7.7`, `D9`, `PLAN.md`), as history.
 
 ---
 
@@ -14,13 +15,13 @@ keyboard. That means:
 
 - **You own the git history.** Commit yourself, without being asked, whenever a coherent unit of work is
   done — do not wait for permission and do not leave the tree dirty at the end of a session.
-- **Keep working.** When a task finishes and the user is absent, continue with the next item in `PLAN.md`
+- **Keep working.** When a task finishes and the user is absent, continue with what `docs/STATUS.md` lists as not done
   rather than stopping to ask. Only stop for genuinely blocking, irreversible, or scope-changing decisions.
-- **Do not ask questions you can answer.** `Note.md` §1 (decisions D1–D16) settles the architecture.
+- **Do not ask questions you can answer.** The ADRs settle the architecture.
   If something is unspecified and non-blocking, pick the obvious option, implement it, and record it —
-  in `Note.md` if it is a spec-level decision, in an ADR if it is architectural, in the commit message otherwise.
+  in an ADR if it is architectural, in the commit message otherwise.
 - **Leave the repo runnable.** Never commit a state where `npm run typecheck` or `npm run lint:check` fails.
-- **Report honestly.** If something is stubbed, broken, or skipped, say so in the summary and in `PLAN.md`.
+- **Report honestly.** If something is stubbed, broken, or skipped, say so in the summary and in `docs/STATUS.md`.
 
 ## 1. Git conventions
 
@@ -48,7 +49,7 @@ docs/adr/               architecture decision records, numbered, kept current (e
 scripts/                repo-level dev tooling
 ```
 
-New shared code goes in a package the moment it is needed twice. See `PLAN.md` ground rule 3.
+New shared code goes in a package the moment it is needed twice.
 
 ## 3. Code conventions (inherited from mdeo-cloud)
 
@@ -136,7 +137,7 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   excluded from the formatter and the linter, never hand-edited.
   If a primitive needs project-specific behaviour, wrap it in a component of ours outside `ui/`.
 
-## 4. Non-negotiables from the spec
+## 4. Non-negotiables
 
 These are the ones that are easy to violate by accident:
 
@@ -157,7 +158,7 @@ These are the ones that are easy to violate by accident:
    per container type, and is the file to update when a plugin gains an action. The operations live in
    `packages/server/src/agent/operations/` (there is no `tools.ts` any more) and a manifest that ships
    an unclassified capability or action fails `packages/server/test/manifests.test.ts`.
-6. Every container type implements the full contract in `Note.md` §5 — including `toText()` — before it
+6. Every container type implements the full container contract — including `toText()` — before it
    counts as done. Since ADR 0036 that means **server-side**: `GET /api/containers/:id/text` is the one
    door every reader goes through, and a type whose layout the platform does not own answers it from
    its plugin's service over `container.toText`. A browser-only `toText` is not a text projection.
@@ -511,6 +512,5 @@ every commit. Do not add a `.github/workflows` directory.
 
 1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.
 2. Commit.
-3. Update `PLAN.md` — tick off what is done, note deviations.
-4. Update `Note.md` if a decision changed.
-5. Write down anything the next session must know in `docs/STATUS.md`.
+3. Update the ADR, or write one, if a decision changed.
+4. Write down anything the next session must know in `docs/STATUS.md`.

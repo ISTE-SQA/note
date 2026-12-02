@@ -1,5 +1,5 @@
 /**
- * The drop targets of one sidebar row (Note.md §6.2): what a drag held over the row, or over the line an
+ * The drop targets of one sidebar row: what a drag held over the row, or over the line an
  * open level shows instead of children, would do — move, link, pin as a favourite, upload files — and
  * doing it on the drop.
  *
@@ -78,8 +78,8 @@ function isValidDrop(row: DropTarget, position: DropPosition, dragged: string, l
  * Whether dropping here would place something in the **favourites list** rather than in a tree.
  *
  * Between two favourites is the one boundary in the sidebar that is not a place in a containment
- * tree: it is an order somebody chose, per person, over shortcuts to containers that live elsewhere
- * (§6.4). So the gesture that everywhere else reorders siblings here adds a favourite — or moves one
+ * tree: it is an order somebody chose, per person, over shortcuts to containers that live elsewhere.
+ * So the gesture that everywhere else reorders siblings here adds a favourite — or moves one
  * that is already in the list — and it is offered for anything that can be dragged, because anything
  * can be a favourite.
  *
@@ -93,7 +93,7 @@ function favouriteOrdering(row: DropTarget, position: DropPosition, dragged: str
 /**
  * What a drop here would actually do, or nothing if it would do nothing.
  *
- * Two outcomes, and which one it is comes from the containment rules (§2.3) rather than from the
+ * Two outcomes, and which one it is comes from the containment rules rather than from the
  * gesture: a container the destination will hold is **moved** into it, and one it will not — a chat
  * outside its folder, a table outside a document — leaves a **link** instead, if its type allows one.
  * Deciding it here rather than at the drop means the row can say which of the two it is offering
@@ -442,7 +442,7 @@ async function onChildrenDrop(row: DropTarget, event: DragEvent): Promise<void> 
  */
 export function useRowDrop(row: DropRow): RowDrop {
     /**
-     * A drag from outside the browser — files from the desktop (§6.2). It is recognised by the `Files`
+     * A drag from outside the browser — files from the desktop. It is recognised by the `Files`
      * flavour rather than by the absence of a payload, because a drag that started in another tab
      * of the same app looks like an external drag from here too, and only one of the two carries bytes.
      *

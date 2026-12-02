@@ -27,7 +27,7 @@ const disposable: ContainerTypeImpl = {
         };
     },
 
-    /** §5 asks every type for a text projection, fixture or not. */
+    /** Every type has a text projection, fixture or not. */
     async toText(ctx): Promise<string> {
         return `Disposable fixture: ${ctx.container.value.title.trim() || "Untitled"}`;
     }

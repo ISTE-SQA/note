@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The set of rows a person marks by hand in the sidebar — Ctrl-click to add one, Shift-click for a
- * run (§6.2).
+ * run.
  *
  * It has state across gestures and that is the whole of what can go wrong with it: which row the next
  * Shift-click measures from, whether a second Shift-click grows the same run or leaves the first one

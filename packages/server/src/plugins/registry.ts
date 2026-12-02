@@ -23,10 +23,10 @@ import { manifestOf } from "./manifest.js";
 import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
 
 /**
- * The plugin registry (Note.md §2.3). Installing a plugin means fetching `<url>/plugin.json`,
+ * The plugin registry. Installing a plugin means fetching `<url>/plugin.json`,
  * validating it, and remembering it — nothing is executed and nothing is downloaded eagerly. From
  * then on the browser sees the plugin only through this platform's origin, which is what keeps
- * `connect-src 'self'` (D4) true.
+ * `connect-src 'self'` true.
  *
  * The manifest arrives over the network from a machine the platform does not control, so it is
  * treated as hostile input at every step: capped, deadlined, schema-validated, and never used to
@@ -433,7 +433,7 @@ export class PluginRegistry {
         await this.announce(row, "removed");
     }
 
-    // --- service tokens (D9) -------------------------------------------------------------------------
+    // --- service tokens ------------------------------------------------------------------------------
 
     /**
      * Issues the plugin service's credential. Only the hash is stored, so re-issuing is the only way
@@ -502,9 +502,9 @@ export class PluginRegistry {
     /**
      * Forwards an action to the plugin's own service and returns what it answered.
      *
-     * This is the direction D9 left out. A plugin's frontend cannot reach its service — `connect-src
-     * 'self'` (D4) — and the service's socket only carries events the other way, so "send this mail"
-     * had nowhere to go. The platform makes the call, having already established who is asking and
+     * This is the direction the plugin-service design left out. A plugin's frontend cannot reach its
+     * service — `connect-src 'self'` — and the service's socket only carries events the other way, so
+     * "send this mail" had nowhere to go. The platform makes the call, having already established who is asking and
      * what they may do.
      *
      * The service authenticates it by the one credential the two ends share: its own service token,
@@ -550,7 +550,7 @@ export class PluginRegistry {
             /*
              * A 404 from `serveRpc` is `unknown_action` and means something specific: this service has
              * no handler by that name. For a capability that is a fact about *where* it is
-             * implemented — §2.5 lets one live in a browser, and the server has no page — so the
+             * implemented — a capability may live in a browser, and the server has no page — so the
              * caller should stop rather than try again. "Refused that action" reads as a fault and
              * invites a retry; the agent's own documentation has claimed since ADR 0035 that this
              * sentence exists, and until 2026-08-24 it did not: a run asked `table.fromCells` for a

@@ -3,7 +3,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
- * The mail half of `mail → calendar` (`Note.md` §7.6, §2.5): noticing that a message is an
+ * The mail half of `mail → calendar`: noticing that a message is an
  * invitation, and offering to put it in a calendar.
  *
  * **Only a real invitation counts** (2026-09-21). This used to hand the body to the calendar as well,
@@ -132,7 +132,7 @@ export async function detectEvent(
  * survives only as the fallback for somebody who may read an account and not configure it.
  *
  * There used to be no default at all, and the reasoning was sound while it held: a plugin's settings
- * are instance-wide (§2.3), so one calendar would have to serve every account in the deployment, and
+ * are instance-wide, so one calendar would have to serve every account in the deployment, and
  * a container id in a text field goes stale silently when the calendar is renamed, shared away or
  * deleted. Both objections were about *where* the setting lived, and both are answered now — it is on
  * the **account**, which is the thing that has a calendar, and it is a picker (`x-note-container`)

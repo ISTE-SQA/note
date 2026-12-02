@@ -1,5 +1,5 @@
 /**
- * A container on the canvas (§7.4: "must support embedding other containers as scene elements").
+ * A container on the canvas: a drawing embeds other containers as scene elements.
  *
  * Excalidraw already has an element type for a rectangle whose inside is not a drawing: `embeddable`.
  * It is the one used for a YouTube video or a Figma frame, it is positioned, scaled, rotated, framed,

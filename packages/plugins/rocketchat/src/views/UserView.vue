@@ -5,17 +5,17 @@ import type { ContainerContext } from "@note/plugin-api";
 import { computed, ref } from "vue";
 
 /**
- * A person on a chat server (§7.7): their face, who they are, what they are doing, and the way to
+ * A person on a chat server: their face, who they are, what they are doing, and the way to
  * start talking to them.
  *
  * The face is the point of the page and is drawn large, because that is what a profile is *for* —
- * recognising somebody. Clicking it opens the shell's viewer at the size of the window (§3.3), which
+ * recognising somebody. Clicking it opens the shell's viewer at the size of the window, which
  * is the same gesture as every other picture in the product; the mirrored avatar is often larger than
  * the 96px it is shown at here, and a face is a thing people want to see properly.
  *
  * What this view deliberately does not have is a form. A person is somebody else's record — their
  * name, their status line and their photograph belong to the chat server, and the mirror is one-way
- * and last-write-wins like every other (D3). The one thing this view *does* is start a conversation,
+ * and last-write-wins like every other. The one thing this view *does* is start a conversation,
  * which is an action rather than an edit.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
@@ -65,7 +65,7 @@ const failure = ref("");
  * "Start a chat", which is one call and then a tab.
  *
  * The service does the talking — creating the room upstream is a write to somebody else's system and
- * therefore never the browser's to make (D4) — and hands back the container it mirrored, which is
+ * therefore never the browser's to make — and hands back the container it mirrored, which is
  * what gets opened. A person the mirror could not place is a message rather than a dead button.
  */
 async function startChat(): Promise<void> {

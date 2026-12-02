@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The drawing container type (`Note.md` §7.4, D14).
+ * The drawing container type.
  *
  * `crdt.schema` names the layout in `src/scene.ts`: a map of Excalidraw elements keyed by element id,
  * each holding the serialised element with its `version`/`versionNonce`, plus the handful of scene

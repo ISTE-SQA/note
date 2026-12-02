@@ -3,8 +3,8 @@ import type { Block, Inline, ListBlock, TableCell, WikiPageAst } from "./wikitex
 /**
  * Wikitext's AST as **markdown**, which is what a mirrored page is stored as.
  *
- * §7.8 asks for a mirror that reads like a document and that people can copy out of into their own
- * documents. The first attempt stored the wikitext itself and rendered it with a renderer of this
+ * A mirrored page has to read like a document, and people have to be able to copy out of it into their
+ * own documents. The first attempt stored the wikitext itself and rendered it with a renderer of this
  * plugin's own — which looked right and was wrong underneath, because a `mediawiki-page` declares
  * `document@1`, and a `document@1` container holds *markdown source* (ADR 0001). Everything the
  * platform derives without asking a plugin reads it that way: the section rows under a page
@@ -27,7 +27,7 @@ import type { Block, Inline, ListBlock, TableCell, WikiPageAst } from "./wikitex
  *
  * **Tables are pipe tables**, which the platform calls an import format rather than a container
  * (`dialect.ts`): pasting one into a document turns it into a real `table@1`. That is exactly the
- * behaviour §7.8 wants from a mirror — copy the comparison table out of the wiki, paste it into your
+ * behaviour wanted from a mirror — copy the comparison table out of the wiki, paste it into your
  * notes, get a table you can edit — and it is why the wiki's own renderer draws pipe rows itself
  * instead of the platform's renderer being taught about them.
  */

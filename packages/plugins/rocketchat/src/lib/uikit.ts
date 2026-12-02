@@ -14,7 +14,7 @@
  * function, so a row written by an older mirror — or by anything else — cannot hand the renderer a
  * shape it was never written for.
  *
- * Pressing a button is not done here. The browser cannot reach RocketChat (D4), so a press is an RPC to
+ * Pressing a button is not done here. The browser cannot reach RocketChat, so a press is an RPC to
  * the service, which checks the press against the blocks it stored ({@link findAction}) and makes the
  * call as the account (`RocketChatSource.interact`).
  */
@@ -70,7 +70,7 @@ export interface UiSelect extends UiTarget {
 }
 
 /**
- * A picture by URL. **Never loaded**: plugin code is held to `img-src 'self'` (D4), and a picture on
+ * A picture by URL. **Never loaded**: plugin code is held to `img-src 'self'`, and a picture on
  * an app's server is a request to somebody else's host every time the room is drawn. Its alt text is
  * what is shown, which is what it is there for.
  */

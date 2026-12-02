@@ -15,7 +15,7 @@ import type { Bus } from "./bus.js";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 
 /**
- * The `agent` channel (Note.md §4, §8.1): a turn in flight.
+ * The `agent` channel: a turn in flight.
  *
  * Everything here is **ephemeral by design**. Tokens, thinking and tool progress are what a running
  * turn looks like; the node that lands in the transcript is what it *is*, and that goes through REST

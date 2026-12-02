@@ -93,7 +93,7 @@ export async function copy(id: string, parentId: string, index?: number): Promis
 }
 
 /**
- * Puts a **link** to a container somewhere else in the tree (§2.3). Created and then moved, in two
+ * Puts a **link** to a container somewhere else in the tree. Created and then moved, in two
  * calls, because creation appends and a link dropped between two rows belongs where it was dropped.
  */
 export async function link(targetId: string, parentId: string, index?: number): Promise<Container | undefined> {

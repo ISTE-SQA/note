@@ -11,7 +11,7 @@ import { blobReferences, blobs, containers, identities, users } from "../src/db/
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * Full-text search (Note.md §3.6, D6): the index a settled CRDT produces, and the query that filters
+ * Full-text search: the index a settled CRDT produces, and the query that filters
  * it by permission. Containers are inserted directly rather than created through
  * {@link ContainerService}, exactly as the projection suite does — the `document` type comes from a
  * plugin, and installing one would make these tests about the registry instead.

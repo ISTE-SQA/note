@@ -313,7 +313,7 @@ describe("after a restart", () => {
     });
 
     /**
-     * The agent may draft and never send (§8), and it can write a draft's config. A request that is
+     * The agent may draft and never send, and it can write a draft's config. A request that is
      * only a field would be a send it could make.
      */
     it("does not send a request nobody accepted, whoever wrote it", async () => {

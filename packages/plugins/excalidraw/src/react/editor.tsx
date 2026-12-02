@@ -240,7 +240,7 @@ function Editor(options: EditorOptions): JSX.Element {
             // and the selection outlines it is handed through `updateScene`.
             isCollaborating
             autoFocus
-            // The shell owns the window's keyboard (§2.4.4). Excalidraw listening on `document` would
+            // The shell owns the window's keyboard. Excalidraw listening on `document` would
             // take Delete and the tool shortcuts from whatever else is on screen.
             handleKeyboardGlobally={false}
             onPointerUpdate={options.onPointerUpdate}

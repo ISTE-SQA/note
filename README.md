@@ -4,9 +4,9 @@ A multi-user, plugin-based, container-centric productivity platform. Documents, 
 files, wiki pages and calendars are all _containers_: nestable, embeddable, collaboratively edited
 through CRDTs, and readable by a built-in AI agent.
 
-- **Specification and build order:** `Note.md` and `PLAN.md`, which the agent reads next to this
-  checkout (`../Note.md`, `../PLAN.md`). They are kept outside the repository and are not published;
-  the ADRs and code comments that cite them by section (e.g. "`Note.md` §7.1") refer to them.
+- **Design decisions:** [`docs/adr/`](docs/adr/). The original specification (`Note.md`) and build plan
+  (`PLAN.md`) were retired once everything in them was built and are not part of the repository; older
+  ADRs and `docs/STATUS.md` still cite them by section (e.g. "`Note.md` §7.1") as history.
 - **Working agreement for agents:** [`CLAUDE.md`](CLAUDE.md)
 - **Current state:** [`docs/STATUS.md`](docs/STATUS.md)
 

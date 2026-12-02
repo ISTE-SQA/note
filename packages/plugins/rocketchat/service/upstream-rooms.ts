@@ -85,14 +85,14 @@ export async function startDirectMessage(ctx: ServiceContext, envelope: PluginRp
 }
 
 /**
- * Makes a channel — the one room somebody starts from nothing (§7.7).
+ * Makes a channel — the one room somebody starts from nothing.
  *
  * Called on the **server**, because that is what the permission question is about: making a
  * room is an act on the account, not on any room in it. The mirror pass afterwards is what
  * turns it into a container, and the answer is that container's id so the client can select
  * the room it just made instead of waiting for the next pass to put it in the rail.
  *
- * Not offered to the agent, and not by accident: §8's rule is that it may draft and never
+ * Not offered to the agent, and not by accident: the agent may draft and never
  * act on somebody else's system, and a channel appearing in a company's RocketChat is about
  * as visible an act as this plugin has. There is no capability and no tool — the door is a
  * button a person presses.

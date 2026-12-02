@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Puts a small library into a running development instance, so the literature plugin (§7.10) can be
+ * Puts a small library into a running development instance, so the literature plugin can be
  * looked at against real entries rather than against an empty form.
  *
  * ```

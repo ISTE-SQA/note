@@ -8,7 +8,7 @@ import { RenderRefusal, Renderer } from "./renderer.js";
 import { ShellProxy } from "./shell-proxy.js";
 
 /**
- * The render service (D13, ADR 0006): a BullMQ worker on the `export` queue with a headless Chromium
+ * The render service (ADR 0006): a BullMQ worker on the `export` queue with a headless Chromium
  * behind it. It is its own process because it holds that Chromium, and nothing else in the system
  * should have to; it talks to the platform over HTTP like any other client, with a shared secret for
  * the two callbacks that report a job's outcome, and it holds no database or S3 credentials at all.

@@ -4,7 +4,7 @@ import { ImapMailProvider } from "./imap.js";
 import { readSettings, senderName } from "./provider.js";
 
 /**
- * Sending a calendar invitation as iMIP (RFC 6047, §7.9) — the `sendInvitation` handler, and the
+ * Sending a calendar invitation as iMIP (RFC 6047) — the `sendInvitation` handler, and the
  * search that finds the copy it filed in `Sent` so the guest list can open what was sent.
  *
  * A module of its own because an invitation is a different act from a mail a person wrote, with
@@ -56,7 +56,7 @@ async function sentCopy(context: MailContext, accountId: string, messageId: stri
 }
 
 /**
- * An invitation, as iMIP (RFC 6047, §7.9): the same send, with the calendar's own iCalendar
+ * An invitation, as iMIP (RFC 6047): the same send, with the calendar's own iCalendar
  * carried beside the words.
  *
  * A separate handler rather than a flag on `send`, because the two are different acts with

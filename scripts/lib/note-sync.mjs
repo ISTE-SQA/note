@@ -52,7 +52,7 @@ export async function withDocument(containerId, client, use) {
 
         return await use(doc, async (update) => {
             socket.send(encodeFrame({ channel: "sync", type: "update", containerId }, update));
-            // Nothing acknowledges an update, by design (§4). A short wait is enough for the server to
+            // Nothing acknowledges an update, by design. A short wait is enough for the server to
             // have read the frame off the socket before it is closed under it.
             await new Promise((resolve) => setTimeout(resolve, 300));
         });

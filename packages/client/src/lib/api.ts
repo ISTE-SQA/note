@@ -310,7 +310,7 @@ export class ApiClient extends ApiTransport {
         return result;
     }
 
-    // --- administering accounts (D15) ---------------------------------------------------------------
+    // --- administering accounts ---------------------------------------------------------------------
 
     async listAccounts(): Promise<AdminUser[]> {
         return this.request<AdminUser[]>("/api/auth/accounts");
@@ -370,7 +370,7 @@ export class ApiClient extends ApiTransport {
 
     // --- container endpoints ----------------------------------------------------------------------
 
-    /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
+    /** The user's private root plus every shared root they hold a grant on. */
     async listRoots(): Promise<Container[]> {
         return this.operate<Container[]>("containerRoots");
     }
@@ -495,7 +495,7 @@ export class ApiClient extends ApiTransport {
     }
 
     /**
-     * Asks for a container to be rendered to a file (D13).
+     * Asks for a container to be rendered to a file.
      *
      * 202 and a job, not a file: the rendering happens in another process with a headless browser in
      * it, and the caller polls {@link getExport} until the job is `done` or `failed`.
@@ -644,7 +644,7 @@ export class ApiClient extends ApiTransport {
     // --- search -----------------------------------------------------------------------------------
 
     /**
-     * The one index over every container type (Note.md §3.6). `q` is passed through untouched because
+     * The one index over every container type. `q` is passed through untouched because
      * the query language is `websearch_to_tsquery`'s — quoted phrases, `or`, a leading `-` to exclude —
      * and sanitising it here would only take away syntax the user is entitled to.
      *
@@ -720,7 +720,7 @@ export class ApiClient extends ApiTransport {
         });
     }
 
-    // --- view groups (§6.1, §6.3) -------------------------------------------------------------------
+    // --- view groups --------------------------------------------------------------------------------
 
     /** Every view group this user has, pinned and open alike, in rail order. */
     async listViewGroups(): Promise<ViewGroup[]> {
@@ -759,7 +759,7 @@ export class ApiClient extends ApiTransport {
         });
     }
 
-    // --- notifications (§9) -------------------------------------------------------------------------
+    // --- notifications ------------------------------------------------------------------------------
 
     async listNotifications(
         options: { unreadOnly?: boolean; limit?: number; before?: string } = {}
@@ -811,7 +811,7 @@ export class ApiClient extends ApiTransport {
         return this.request<NotificationMute[]>("/api/notifications/mutes", { method: "PUT", body: { mutes } });
     }
 
-    // --- the agent (§8.1) ---------------------------------------------------------------------------
+    // --- the agent ----------------------------------------------------------------------------------
 
     /**
      * The durable half of a chat. The other half — a turn in flight — is on the `agent` WS channel,

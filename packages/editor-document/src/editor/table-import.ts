@@ -7,7 +7,7 @@ import { encodeEmbed, findMarkdownTables, tableCells, type MarkdownTable } from 
 import type { CapabilityHandle, ContainerContext } from "@note/plugin-api";
 
 /**
- * Markdown tables, converted into table containers on arrival (§2.5, §7.1).
+ * Markdown tables, converted into table containers on arrival.
  *
  * A table is a container now, so a `| a | b |` in the source is not a table — it is an *import
  * format*, the thing that arrives when someone pastes from a browser, from Word, or from a document

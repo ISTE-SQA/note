@@ -24,7 +24,7 @@ import { createDatabase } from "../db/index.js";
  * the domain `e2e/helpers.ts` invites into.
  *
  * Blobs in object storage are *not* deleted — the platform is the only thing that may write there
- * (D1) and this is a database tool. They become unreferenced, which costs disk in development and
+ * and this is a database tool. They become unreferenced, which costs disk in development and
  * nothing else; `docker compose down -v` is the way to reclaim it.
  */
 const tables = [

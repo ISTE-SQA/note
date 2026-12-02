@@ -4,7 +4,7 @@ import { shallowRef, type ShallowRef } from "vue";
 /**
  * The account dialog, as a promise — the same shape as `state/picker.ts` and for the same reason.
  *
- * A container type may declare `requiresConfiguration` (§2.3): a mail account cannot exist until
+ * A container type may declare `requiresConfiguration`: a mail account cannot exist until
  * somebody has said which mailbox it is, and a chat server until somebody has said which server. Such
  * a type is created through this rather than through `createInto`, because "create it and rename it"
  * is the wrong shape for something that needs four answers before it means anything.

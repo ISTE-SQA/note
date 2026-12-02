@@ -42,7 +42,7 @@ export interface EventFields {
     notesId: string | null;
     /** The container this event was made from — the mail that carried the invitation, usually. */
     source: string | null;
-    /** Who is being asked, and how each of them will hear about it (§7.9). */
+    /** Who is being asked, and how each of them will hear about it. */
     invitees: Invitee[];
     /**
      * The `RRULE` value, verbatim — `FREQ=WEEKLY;BYDAY=TH` — or empty when this happens once
@@ -156,7 +156,7 @@ export function readPartstat(value: unknown): Partstat | "" {
  * something openable, and is only ever a convenience.
  *
  * What is *not* here: whether they said yes. Replies come back as mail and as messages, and reading
- * them is `calendar.readInvitation`'s side of the world (§7.9); a `PARTSTAT` written here by nobody
+ * them is `calendar.readInvitation`'s side of the world; a `PARTSTAT` written here by nobody
  * would be a field that always says "no answer".
  */
 export interface Invitee {
@@ -939,7 +939,7 @@ function atOriginalTime(fields: EventFields): EventFields {
 }
 
 /**
- * The text projection of one event (§5) — what the agent reads and what an export prints.
+ * The text projection of one event — what the agent reads and what an export prints.
  *
  * Every line is labelled, because this is read without the layout that would otherwise say what a
  * bare date at the top of a block means.

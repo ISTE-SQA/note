@@ -3,12 +3,12 @@ import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
 /**
- * Putting the paper under the citation (§7.10).
+ * Putting the paper under the citation.
  *
  * A lookup that says where the PDF is has already done the hard part; this is the half that turns
  * "we know the address" into a file container somebody can open. It runs in the **service** rather
  * than in the browser for the ordinary reason — `arxiv.org` is a foreign origin and plugin code in
- * the browser may not reach one (D4) — and it writes through the platform API like every other
+ * the browser may not reach one — and it writes through the platform API like every other
  * service, holding no credentials of its own.
  *
  * It is deliberately not a mirror. Nothing polls, nothing reconciles, and a source whose PDF failed
@@ -34,7 +34,7 @@ export interface AttachResult {
 /**
  * The bytes are `safe`, and that is a decision rather than an oversight.
  *
- * §3.4's rule is "safe for what a person chose, unsafe for what arrived unbidden", and a paper
+ * The platform's rule is safe for what a person chose and unsafe for what arrived unbidden, and a paper
  * fetched because somebody pasted its identifier and pressed Add is the first of those: the file is
  * the thing they asked for, at the address the record gave, and greeting every imported paper with
  * "this file has not been marked safe" would be the platform doubting a choice it just carried out.

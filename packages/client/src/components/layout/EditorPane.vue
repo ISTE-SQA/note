@@ -38,7 +38,7 @@ import type { LayoutNode } from "@note/protocol";
 import { computed, ref, useTemplateRef, watch } from "vue";
 
 /**
- * One pane: a tab strip, and the containers its tabs name (Note.md §6.3).
+ * One pane: a tab strip, and the containers its tabs name.
  *
  * Three things beyond "render the active tab" happen here. The pane takes focus from a click anywhere
  * inside it — including inside a plugin's shadow root, which is why the handler is on the capture
@@ -216,7 +216,7 @@ const splitBand = computed(() => (embedding.value ? 0.08 : 0.25));
 /**
  * The container a drop in the middle would be **filed in**, when what is open here is a place.
  *
- * A directory opens as a listing of what is inside it (§7.3), and the one gesture a listing of a
+ * A directory opens as a listing of what is inside it, and the one gesture a listing of a
  * place has to accept is somebody putting something in it. Without this the middle of that pane did
  * what the middle of any other pane does — opened the dragged container as a tab — so the obvious
  * way to file something, dragging it onto the folder you are looking at, was the one place in the
@@ -563,7 +563,7 @@ function viewIdOf(kind: string): string | undefined {
                 <!--
                     A view a plugin draws, with no container behind it (ADR 0052). The agent is the
                     case that needed it: the tab is opened and the first thing said in it creates the
-                    conversation (§8.1), so between those two moments there is nothing to name.
+                    conversation, so between those two moments there is nothing to name.
                 -->
                 <PluginViewHost
                     v-else-if="tab.kind !== 'start'"

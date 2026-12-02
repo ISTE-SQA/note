@@ -19,7 +19,7 @@ import { computed, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 /**
- * The shell's global key layer (§2.4.4). The acceptance criterion for the milestone is that a
+ * The shell's global key layer. The acceptance criterion for the milestone is that a
  * plugin's editor never swallows a global shortcut, and that has two halves: the listener is on the
  * capture phase and stops the event, and shell bindings beat plugin ones for the same chord. Both are
  * tested here against a hand-written target, because the vitest environment is `node` — there is no
@@ -139,7 +139,7 @@ describe("matchBinding", () => {
 });
 
 describe("double-tap Shift", () => {
-    // The palette's second chord (§6.1). It was the agent's until the palette took it, and the
+    // The palette's second chord. It was the agent's until the palette took it, and the
     // machine below is why the tap has a describe of its own: it is state, not a chord.
     const palette = binding({ id: "shell.palette.1", keys: "Shift Shift" });
 

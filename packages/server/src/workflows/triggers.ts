@@ -3,7 +3,7 @@ import { portsFromSchema } from "@note/container-model";
 import type { PluginRegistry } from "../plugins/registry.js";
 
 /**
- * What can start a workflow (Note.md §8.2, ADR 0037 item 5).
+ * What can start a workflow (ADR 0037 item 5).
  *
  * Two sources, one shape. The **platform's** triggers are here, because they are about containers and
  * time and the platform is what knows about those; a **plugin's** are in its manifest, because only

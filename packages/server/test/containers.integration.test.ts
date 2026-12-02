@@ -1017,7 +1017,7 @@ describe("query parsing", () => {
 
 describe("containment", () => {
     /**
-     * The rules of §2.3, from both ends. Only the built-in types are used: an integration app has no
+     * The containment rules, from both ends. Only the built-in types are used: an integration app has no
      * plugins installed, and these four — directory, chats, chat, link — are the floor every instance
      * has, which is also where the interesting one-sided cases live.
      */

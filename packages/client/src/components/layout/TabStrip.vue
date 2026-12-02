@@ -42,7 +42,7 @@ import { computed, watch } from "vue";
 const TAB_GAP = 4;
 
 /**
- * One pane's tab strip (Note.md §6.3).
+ * One pane's tab strip.
  *
  * The behaviours worth naming, all of them VS Code's:
  *
@@ -394,7 +394,7 @@ function onDrop(event: DragEvent): void {
 
                     <ContextMenuContent class="w-48">
                         <!--
-                            Sharing is asked for wherever a container is named (§3.5), and a tab names
+                            Sharing is asked for wherever a container is named, and a tab names
                             one as plainly as a row does — a person reading something is exactly who
                             wants to know who else can. Absent on a tab with nothing behind it: the
                             start page and a blank tab are not containers and there is nothing to

@@ -1,5 +1,5 @@
 /**
- * What a conversation needs from the **server** above it (§7.7): who the people are, and the rooms
+ * What a conversation needs from the **server** above it: who the people are, and the rooms
  * either side of this one in the tree — read in one walk, seeded from the last reading, and read again
  * when a status moves. And, from the people, who `@` offers in the box.
  *
@@ -19,7 +19,7 @@ interface PartsState {
     ctx: ContainerContext;
     info: ComputedRef<RoomInfo | undefined>;
     /**
-     * Who these people *are*, by handle: the person containers the mirror keeps under the server (§7.7).
+     * Who these people *are*, by handle: the person containers the mirror keeps under the server.
      *
      * Loaded once per room rather than per message, and used for two things a username alone cannot do —
      * the status dot beside a face, and the profile a click on that face opens. A room whose server has

@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { loadChildPage } from "../lib/children";
 
 /**
- * A directory's contents (Note.md §7.3). The single `ctx` prop is the whole platform surface — there
+ * A directory's contents. The single `ctx` prop is the whole platform surface — there
  * is no import of the shell and no ambient global.
  *
  * **One listing, two places.** It is the thing somebody drops into a document to show what is inside
@@ -24,7 +24,7 @@ import { loadChildPage } from "../lib/children";
  * genuinely this plugin's: which door it reaches the platform through, and what a row opens.
  *
  * No chrome of its own either way: no heading, no "new directory" button. In an embed the container
- * that quotes it owns the heading (§5); in a pane the tab is the heading. Creating things is the
+ * that quotes it owns the heading; in a pane the tab is the heading. Creating things is the
  * tree's job, where the tree is.
  */
 const props = defineProps<{ ctx: ContainerContext }>();

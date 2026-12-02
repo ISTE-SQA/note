@@ -22,7 +22,7 @@ import { ancestorOfType } from "./tree.js";
 import { mirrorOne, searchUpstream } from "./upstream-search.js";
 
 /**
- * The mail plugin's backend service (D9) — the first one in this repository, and the reason
+ * The mail plugin's backend service — the first one in this repository, and the reason
  * `@note/plugin-sdk-server` exists.
  *
  * It holds two things and no more: open IMAP connections, and the poll timer. Everything durable —
@@ -143,7 +143,7 @@ logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
  * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
  *
  * Sending is a **platform action**, not something the agent can reach: there is no send tool and no
- * capability that wraps this, so the only path to it starts at a button a person pressed (§8, §7.6).
+ * capability that wraps this, so the only path to it starts at a button a person pressed.
  */
 const rpc = serveRpc({
     token,
@@ -173,11 +173,11 @@ const rpc = serveRpc({
             return { cancelled: await courier.cancel(draft.id) };
         },
 
-        /** An invitation, as iMIP (RFC 6047, §7.9) — `invitation.ts`. */
+        /** An invitation, as iMIP (RFC 6047) — `invitation.ts`. */
         sendInvitation: (envelope: PluginRpcEnvelope) => sendInvitation(context, envelope),
 
         /**
-         * Who this mailbox has corresponded with (§7.9), for the contact picker.
+         * Who this mailbox has corresponded with, for the contact picker.
          *
          * Reading only — it walks containers this service already wrote and talks to no mail server —
          * and scoped to the one account the caller named, which the platform has already checked this
@@ -198,7 +198,7 @@ const rpc = serveRpc({
             return { contacts: answer.contacts };
         },
 
-        /** The remote images of one message, fetched **here** because the browser must not (D4). */
+        /** The remote images of one message, fetched **here** because the browser must not. */
         loadImages: (envelope: PluginRpcEnvelope) => loadImages(context, envelope),
 
         /** "I have read this" — flagged `\Seen` on the server, then recorded on our own copy (`mail-actions.ts`). */

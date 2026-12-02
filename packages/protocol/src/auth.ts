@@ -3,7 +3,7 @@ import { agentModes } from "./agent.js";
 import { idSchema } from "./ids.js";
 
 /**
- * Accounts are created by invitation only (Note.md D15). There is no public signup route, so the
+ * Accounts are created by invitation only. There is no public signup route, so the
  * request shapes here cover login, refresh, invite redemption and the current-user probe.
  *
  * Token model: a short-lived access token in memory (never in storage) plus a rotating refresh token
@@ -69,7 +69,7 @@ export const userSettingsSchema = z.object({
      */
     memoryContainerId: idSchema.nullable().optional(),
     /**
-     * Containers pinned to the top of the sidebar, in the order they are shown (§6.4).
+     * Containers pinned to the top of the sidebar, in the order they are shown.
      *
      * A list of ids and nothing else: a favourite is a *shortcut to* a container, not a copy of one,
      * so it carries no title and no icon — those are the container's, and a favourite that kept its
@@ -162,7 +162,7 @@ export const userDirectorySchema = z.object({ items: z.array(userSummarySchema) 
 export type UserDirectory = z.infer<typeof userDirectorySchema>;
 
 /**
- * An account as an administrator sees it (Note.md D15). The ordinary {@link userSchema} is what a
+ * An account as an administrator sees it. The ordinary {@link userSchema} is what a
  * person sees of themselves and deliberately says nothing about whether an account is disabled —
  * that is administrative state, and this is the one shape that carries it.
  */

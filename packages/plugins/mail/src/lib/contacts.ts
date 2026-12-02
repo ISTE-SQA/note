@@ -9,7 +9,7 @@ import type {
 
 /**
  * The people who have written to you, offered to the rest of the product, and the mail half of an
- * invitation (§7.9).
+ * invitation.
  *
  * **The address book is the mailbox.** Mail has no contacts store and does not need one: everybody
  * worth writing to has already appeared in a `From`, a `To` or a `Cc` of something mirrored here, and

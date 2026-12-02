@@ -23,7 +23,7 @@ export const maxTreeDepth = 64;
 const adminRank = 3;
 
 /**
- * Access control (Note.md §3.5). Everything that reads or writes a container goes through
+ * Access control. Everything that reads or writes a container goes through
  * {@link AclService.require} — REST handlers, WebSocket subscribes, and later search results and
  * blob presigning — or, when the caller may also be a plugin service, through
  * {@link AclService.requireActor}, which is that same guard plus the service rule and nothing else.
@@ -57,7 +57,7 @@ export class AclService {
          * Used for exactly one thing: the service-access audit line in {@link requireService}. A user's
          * reads are not logged — there are thousands of them and the ACL is what makes them safe — but
          * a service principal has no ACL between it and every container of its declared types across
-         * every account (D9), so the record of what it actually touched is the only account anybody
+         * every account, so the record of what it actually touched is the only account anybody
          * can give afterwards. Optional so a test can construct the guard without one.
          */
         private readonly log?: Logger
@@ -229,7 +229,7 @@ export class AclService {
     }
 
     /**
-     * The service-principal rule (D9, Note.md §2.4.3), and the only implementation of it in the
+     * The service-principal rule, and the only implementation of it in the
      * codebase. A plugin service is not a user: it has no grants, no grant can be made to it, and it
      * does not inherit anything from the tree. It may read and write containers whose **type** its
      * manifest declares, and nothing else — so a mail plugin cannot read a document even when the same
@@ -249,7 +249,7 @@ export class AclService {
      * A service also reaches a container inside one of its own, when **both** type manifests name each
      * other explicitly: the parent's `contains` lists the child's type, and the child's `creatableIn`
      * lists the parent's. Mail is what forced it and is the shape it is for — an attachment is a
-     * `file` inside a `mail-message` (§7.6), the file plugin owns `file`, and without this the mail
+     * `file` inside a `mail-message`, the file plugin owns `file`, and without this the mail
      * service can mirror a message and not the thing stapled to it.
      *
      * **Explicitly** is the whole safeguard, and it is why a wildcard does not count. A type that says

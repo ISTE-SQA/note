@@ -1,7 +1,7 @@
 /**
- * A parser for core wikitext (§7.8).
+ * A parser for core wikitext.
  *
- * §7.8 asks for a **custom renderer** because MediaWiki's own output is unusable here: it is a full
+ * This is a **custom renderer** because MediaWiki's own output is unusable here: it is a full
  * page — skin, navigation, edit links, `mw-` classes and a stylesheet that expects to own the
  * document — and Note needs a *fragment* that reads like one of its own documents, inside a shadow
  * root, next to a document's own text. Asking the API for parsed HTML and scrubbing it is the same
@@ -13,7 +13,7 @@
  * mirror time, rather than once per reader per view, and what is stored is then a document like any
  * other. Nothing here touches the DOM or imports Vue, which is what lets it be tested as a function.
  *
- * **Core only, on purpose.** §7.8 puts exotic extensions explicitly out of scope. Templates and
+ * **Core only, on purpose.** Exotic extensions are out of scope. Templates and
  * anything else unrecognised degrade quietly — dropped, never printed as raw braces — because a
  * mirrored page with `{{Infobox}}` across the top of it is worse than one without.
  */
@@ -164,7 +164,7 @@ function stripComments(text: string): string {
 }
 
 /**
- * Removes what core wikitext emits but §7.8 does not ask us to understand.
+ * Removes what core wikitext emits but the mirror does not try to understand.
  *
  * Templates nest, so this loops from the inside out rather than running one non-greedy regex, which
  * would stop at the first `}}` and leave the outer braces stranded in the text.
@@ -442,7 +442,7 @@ function parseList(lines: string[], start: number, depth: number): { block: List
     return { block, next: index };
 }
 
-/** `{| ... |}` — the case §7.8 cares about most, because it is where the default output is worst. */
+/** `{| ... |}` — the case that matters most, because it is where the default output is worst. */
 function parseTable(lines: string[], start: number): { block: Block; next: number } {
     const rows: TableCell[][] = [];
     let caption: Inline[] | undefined;

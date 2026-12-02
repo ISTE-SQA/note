@@ -24,13 +24,13 @@ const OfficeViewer = defineAsyncComponent(() => import("../components/OfficeView
 const TextViewer = defineAsyncComponent(() => import("../components/TextViewer.vue"));
 
 /**
- * The file container in all three render modes (§5, §7.2).
+ * The file container in all three render modes.
  *
  * `full` is the viewer — an `<img>`, a `<video>`, a rendered PDF, or a typed card with a download for
  * everything else — and, before anything has been uploaded, a drop zone. `embed` is the same preview
  * with no chrome, sized by whatever is hosting it. `sidebar` is one line.
  *
- * The safe/unsafe flag (§3.4) gates the rendering of anything nobody has vouched for — wherever it
+ * The safe/unsafe flag gates the rendering of anything nobody has vouched for — wherever it
  * appears *without having been asked for*. A mail attachment that renders itself the moment a message
  * is opened is the thing the flag exists to prevent, and embedded, quoted or listed, an unsafe file is
  * still described rather than drawn. A picture opened in its own pane is an exception, because
@@ -205,7 +205,7 @@ const objectUrl = ref<string>();
 const imageUrl = computed(() => objectUrl.value ?? "");
 
 /**
- * "I have looked at this and it is fine", which is what the flag has always been waiting for (§7.2).
+ * "I have looked at this and it is fine", which is what the flag has always been waiting for.
  * It travels with the *bytes*, so vouching for a picture here clears it everywhere those exact bytes
  * appear — which is the intended meaning, and why it takes `edit` on this container.
  */

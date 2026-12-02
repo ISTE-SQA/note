@@ -811,7 +811,7 @@ describe("GET /api/blobs/:id/content", () => {
     });
 });
 
-describe("the safety override (§7.2)", () => {
+describe("the safety override", () => {
     it("flips the flag for everyone holding the same bytes, and needs edit to do it", async () => {
         const blob = await upload(owner.token, folderA, tinyPdf(`Unsafe ${prefix}`), "application/pdf", "attachment");
 

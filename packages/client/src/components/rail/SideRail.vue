@@ -37,7 +37,7 @@ import { Moon, Plus, Settings, Sun } from "@lucide/vue";
 import { computed, onMounted, onUnmounted } from "vue";
 
 /**
- * The side rail — the leftmost column of the shell, always visible (Note.md §6.1).
+ * The side rail — the leftmost column of the shell, always visible.
  *
  * Everything here is a door to somewhere else: the mark opens the hierarchical sidebar, the middle is
  * the list of view groups, the bottom is the things that are not a view group at all — notifications,
@@ -266,10 +266,10 @@ function swallowDrop(event: DragEvent): void {
 
 /**
  * The `+` is a **place**, not a button that makes something: it shows the start page with no workspace
- * behind it, and a workspace comes into existence when something is opened from there (§6.1).
+ * behind it, and a workspace comes into existence when something is opened from there.
  *
- * Nothing closes the workspace that was current — that is the spec's "keeps the current one open", and
- * it is a property of not calling `closeViewGroup`, which is why there is no code for it here.
+ * Nothing closes the workspace that was current — it stays open, and that is a property of not calling
+ * `closeViewGroup`, which is why there is no code for it here.
  */
 function newGroup(): void {
     newWorkspacePage();

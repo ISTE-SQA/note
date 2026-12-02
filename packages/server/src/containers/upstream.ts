@@ -10,12 +10,12 @@ import type { Logger } from "../logger.js";
  *
  * The platform's index answers "what is in this instance", which for a mail account or a chat server
  * is a strict subset of what a person means when they search it: the mirrors are bounded on purpose
- * (§7.7 — there is never a sync-all path), so the mail from March is on somebody else's server,
+ * (there is never a sync-all path), so the mail from March is on somebody else's server,
  * findable there in one round trip and invisible here.
  *
  * This is the second door. It is modelled line for line on `TextProjectionService.fromService`
  * (ADR 0036), because the shape of the problem is the same one: the browser cannot reach an external
- * origin (D4), the credentials belong to the plugin's service and nothing else (ADR 0010), and so the
+ * origin, the credentials belong to the plugin's service and nothing else (ADR 0010), and so the
  * platform is what checks the caller's permission and forwards.
  *
  * ### What this holds and what it delegates

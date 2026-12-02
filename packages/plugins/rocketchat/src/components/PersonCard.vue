@@ -11,7 +11,7 @@ import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
- * Who that is, beside where you clicked (§7.7).
+ * Who that is, beside where you clicked.
  *
  * A name in a transcript is a question — *who is this, are they here, can I talk to them* — and the
  * cheapest possible answer is the one that does not take the screen away from the conversation being

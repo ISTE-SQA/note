@@ -14,7 +14,7 @@ import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw
 import type { DocumentHandle, PluginLogger } from "@note/plugin-api";
 
 /**
- * The two-way binding between one Loro document and one running Excalidraw (D14).
+ * The two-way binding between one Loro document and one running Excalidraw.
  *
  * ```
  *   onChange ──▶ diff against what we stored ──▶ Loro ──▶ socket
@@ -31,7 +31,7 @@ import type { DocumentHandle, PluginLogger } from "@note/plugin-api";
  * never be replaced under their hands, however new the other version is.
  *
  * So the split is: Loro decides what everyone has, Excalidraw decides what everyone sees. That is what
- * D14 means by "unforked runtime integration" — there is no patched copy of the editor here, only its
+ * an unforked runtime integration means — there is no patched copy of the editor here, only its
  * published reconciliation.
  *
  * ## Why there is no echo

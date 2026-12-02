@@ -1,7 +1,7 @@
 /**
- * What the rest of the mail plugin knows about a mailbox (D11).
+ * What the rest of the mail plugin knows about a mailbox.
  *
- * Nothing above this interface names IMAP, SMTP, or any library. That is the whole of D11's decision:
+ * Nothing above this interface names IMAP, SMTP, or any library. That is the whole of the decision:
  * IMAP is what works against Uni Stuttgart's Exchange today and against every other server that
  * matters, and EWS, Graph or JMAP can be added later as another implementation of this file rather
  * than as a second mirror.
@@ -88,7 +88,7 @@ export interface MailMessage {
     /**
      * The body as the sender wrote it, when they wrote HTML. Kept **beside** the markdown, never
      * instead of it: the markdown is what the platform stores, indexes and lets the agent read, and
-     * this is what the reader draws so that a mail looks like the mail that was sent (§7.6).
+     * this is what the reader draws so that a mail looks like the mail that was sent.
      *
      * Undefined for a plain-text mail, which has nothing more faithful than the text it already is.
      */
@@ -101,7 +101,7 @@ export interface OutgoingMail {
     to: string[];
     cc: string[];
     subject: string;
-    /** Markdown, rendered to mail-safe HTML by the provider (§7.6). */
+    /** Markdown, rendered to mail-safe HTML by the provider. */
     markdown: string;
     /**
      * The HTML body, when the sender already has one — a draft whose tables and pictures were written
@@ -253,7 +253,7 @@ export interface MailProvider {
      */
     markSeen(path: string, uids: number[]): Promise<void>;
     /**
-     * Sends, and files the copy (§7.6).
+     * Sends, and files the copy.
      *
      * Both halves, in one call, because a mail client that only does the first one is the reason
      * "where is everything I sent?" is a question at all: SMTP hands the message to the far end and

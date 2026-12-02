@@ -3,7 +3,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
- * An unsent chat message is **a container** (§7.7).
+ * An unsent chat message is **a container**.
  *
  * The composer used to keep what you had typed in `ctx.view.ref`, which is memory: it survived a pane
  * being split and nothing else, so closing the tab threw the message away and no other machine ever
@@ -13,7 +13,7 @@ import type { Container } from "@note/protocol";
  * A `rocketchat-draft` fixes all four at once. It has a `document@1` body like a message does, so the
  * composer is the real editor over a real document; it is filed in the room the message is going to;
  * and because it is an ordinary container, **the agent can write one** — which is the whole of what
- * §8 permits it to do here, sending being a button a person presses and nothing else.
+ * it may do here, sending being a button a person presses and nothing else.
  *
  * A thread's draft is a separate container from the room's, keyed by `threadId`: a reply in a thread
  * and a line in the channel are two different unsent messages that are routinely on screen at once.

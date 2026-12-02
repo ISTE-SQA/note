@@ -17,7 +17,7 @@ import type { ContainerService } from "./service.js";
 /**
  * The projection door (ADR 0036): **a container's text is its plugin's answer**.
  *
- * `Note.md` §5.3 has always made `toText()` part of the container contract, and it has always been
+ * `toText()` has always been part of the container contract, and it has always been
  * browser code — so the server, which is what the agent and the index run in, could never call it.
  * What the server did instead was textify the handful of layouts it happens to own, and everything
  * else was a title: a mirrored mail, a wiki page, a calendar event, a table.
@@ -40,7 +40,7 @@ import type { ContainerService } from "./service.js";
  * ## Composition, and why it is bounded
  *
  * A service answering `toText` may need another container's text — a drawing that embeds a document,
- * an event whose agenda is a page — and no plugin may import another (§2.5). So it calls the platform
+ * an event whose agenda is a page — and no plugin may import another. So it calls the platform
  * back, the platform dispatches to whichever plugin owns *that* type, and the composition happens
  * with neither plugin knowing the other exists.
  *
@@ -61,7 +61,7 @@ const linkType = "link";
 /** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
 const contentRole = "content";
 
-/** The RPC action a plugin's service answers to produce a container's text (§5.3). */
+/** The RPC action a plugin's service answers to produce a container's text. */
 const toTextAction = "container.toText";
 
 /** Deeper than an event → its notes → an embedded table, and nothing legitimate is that far down. */
@@ -320,7 +320,7 @@ export class TextProjectionService {
      * The door, for the **indexer**, which has no user.
      *
      * It reads at the container's owner's authority, which is the only defensible answer: the row it
-     * produces is filtered by the ACL at query time in any case (§3.6), so what matters here is that
+     * produces is filtered by the ACL at query time in any case, so what matters here is that
      * the text is complete rather than that it is somebody's in particular. Reading it as the person
      * who happened to trigger the settle would make the index a function of who typed last.
      */

@@ -6,7 +6,7 @@ import type { Connection, ConnectionRegistry } from "../src/ws/gateway.js";
 import { NotifyHub } from "../src/ws/notify.js";
 
 /**
- * The `notify` channel's delivery rules (Note.md §9), which are short enough to state in one place:
+ * The `notify` channel's delivery rules, which are short enough to state in one place:
  * everything the recipient has open gets the frame, a render session does not, and every other
  * instance hears about it exactly once.
  *

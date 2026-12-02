@@ -11,7 +11,7 @@ import type { Config } from "./config.js";
  * The two this service can make out of any container's printable projection. Everything else the
  * platform may ask for is a container type answering for itself, and this service never learns what
  * those are: it loads the same page, and the page hands back bytes instead of holding still to be
- * photographed (§5.2).
+ * photographed.
  */
 export const PDF = "application/pdf";
 /** A screenshot. */

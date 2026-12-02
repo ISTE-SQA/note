@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { convert, fromRocketChat } from "../src/lib/outbound.js";
 
 /**
- * The dialect, both ways (§7.7).
+ * The dialect, both ways.
  *
  * What happens to an **embed** on the way out is no longer here: it is the editor's `exportEmbeds`,
  * because a mail reply needs the identical thing, and it is tested in `editor-document`. What is left

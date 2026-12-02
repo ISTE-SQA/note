@@ -4,7 +4,7 @@ import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Background work (Note.md §3.6, D13). Four kinds, all of them things a user must not wait for:
+ * Background work. Four kinds, all of them things a user must not wait for:
  * indexing a container that has stopped changing, pulling text out of a PDF, collecting orphaned
  * objects, and rendering an export in a headless browser.
  *

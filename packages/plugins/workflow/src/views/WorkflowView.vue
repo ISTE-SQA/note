@@ -35,11 +35,11 @@ import "@vue-flow/core/dist/style.css";
 import "../style.css";
 
 /**
- * The workflow canvas (Note.md §8.2, ADR 0037, ADR 0052).
+ * The workflow canvas (ADR 0037, ADR 0052).
  *
  * A **plugin's** view of a **platform** type. The runner behind it is the platform's and has to be —
  * it calls the operation registry as the person who owns the graph, which is the user's whole ACL,
- * and §2.4 says no plugin service may ever hold that. A frontend is not the runner: it acts as the
+ * and no plugin service may ever hold that. A frontend is not the runner: it acts as the
  * signed-in user, over routes this plugin's manifest names, and every one of them is checked by the
  * same guard it was checked by when this file was in the shell.
  *
@@ -69,7 +69,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
 const containerId = computed(() => props.ctx.containerId);
 
 /**
- * **Quoted**, rather than opened: this workflow is inside somebody else's page (§5's `embed` mode).
+ * **Quoted**, rather than opened: this workflow is inside somebody else's page (the `embed` mode).
  *
  * The type declares one component for every mode, on the argument that a second, smaller drawing of a
  * workflow would be a second thing to keep true. That is right about the *canvas* and was wrong about

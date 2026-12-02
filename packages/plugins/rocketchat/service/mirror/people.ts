@@ -4,7 +4,7 @@ import { fileSafety, same, textAt, type MirrorIo } from "./platform.js";
 
 /**
  * The people of a RocketChat server, as containers under its `People` folder, and their faces, as blobs
- * on the server container (§7.7, §7.9) — with the index a status change finds its person by.
+ * on the server container — with the index a status change finds its person by.
  *
  * A module of its own because it is the slow end of a pass, run in a line of its own
  * (`ChatMirror.meetSpeakers`), and it writes no message.
@@ -77,7 +77,7 @@ export class PeopleIndex {
  *
  * They live there, and not on each message, because a picture belongs to a person rather than to
  * a sentence: one blob per account, referenced by `config.avatars` as `username → blobId`, and
- * the browser resolves it through the platform's own origin like every other image (D4).
+ * the browser resolves it through the platform's own origin like every other image.
  *
  * Fetched once per person and not re-checked. A changed photograph therefore stays stale until
  * somebody deletes the map — which is the cheap end of a trade whose expensive end is one HTTP
@@ -126,13 +126,13 @@ export async function syncAvatars(
 }
 
 /**
- * The people, as containers (§7.7).
+ * The people, as containers.
  *
  * A chat is made of rooms *and* of the people in them, and until now only the rooms were things:
  * a person existed as a username on a message and nowhere else, so there was nothing to open,
  * nothing to search, nothing to link a calendar invitation at. One container per person, under a
- * `People` folder on the server, fixes all four at once — and gives the platform its contacts
- * (§7.9), because a chat user carries an address as well as a handle.
+ * `People` folder on the server, fixes all four at once — and gives the platform its contacts,
+ * because a chat user carries an address as well as a handle.
  *
  * Only people this account has actually **seen**. `users.list` would be everybody on the server,
  * which is an admin permission this account may not have and a directory nobody asked to mirror.
@@ -292,7 +292,7 @@ function personConfig(
         email: user.email,
         roles: user.roles,
         // The face is a blob on the *server* container, so the browser is told both halves:
-        // which blob, and which container to reach it through (D4).
+        // which blob, and which container to reach it through.
         ...(avatars[user.username] ? { avatarBlobId: avatars[user.username], avatarIn: serverId } : {}),
         self: user.username === self
     };

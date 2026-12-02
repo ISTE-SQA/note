@@ -8,7 +8,7 @@ import {
 import { computed, ref, type ComputedRef } from "vue";
 
 /**
- * The sidebar's clipboard: one container, held until it is pasted (Note.md §6.2).
+ * The sidebar's clipboard: one container, held until it is pasted.
  *
  * It is a **container clipboard, not the system one**. Cutting a directory does not put anything on
  * the operating system's clipboard, and pasting here does not read it: what is being moved is a place

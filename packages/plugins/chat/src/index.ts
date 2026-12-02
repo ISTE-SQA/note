@@ -11,16 +11,16 @@ import type { ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-
 import type { Component } from "vue";
 
 /**
- * The agent's chat (Note.md §8.1, ADR 0052).
+ * The agent's chat (ADR 0052).
  *
  * `manifest.ts` says why the type stays the platform's and the view does not. What is worth saying
  * here is what `activate` puts on screen, because two of the three things are the reason this plugin
  * could not have existed a day ago:
  *
- *  - **the corner button**, which is the door to a conversation and has floated over the bottom right
- *    of the panes since §8.1 grew up. It was the last thing only the shell could draw.
+ *  - **the corner button**, which is the door to a conversation and floats over the bottom right of
+ *    the panes. It was the last thing only the shell could draw.
  *  - **the double-tap Shift binding**, registered like any other plugin command. The shell still
- *    captures global keys first (§2.4.4); this is one of its own.
+ *    captures global keys first; this is one of its own.
  *  - **the socket**, over the `agent` channel this plugin declared, which is how a turn appears a
  *    word at a time instead of all at once when it finishes.
  */
@@ -83,7 +83,7 @@ const plugin: NotePlugin = {
         });
 
         /**
-         * `Alt+A`, and it used to be a double-tap of Shift (§6.1).
+         * `Alt+A`, and it used to be a double-tap of Shift.
          *
          * That tap is the shell's now: it opens the search palette, which is the action IntelliJ
          * puts it on and the one a person reaches for twenty times an hour. A plugin cannot argue —
@@ -92,7 +92,7 @@ const plugin: NotePlugin = {
          *
          * `Alt` because a browser claims nothing on it, which is the same reason the shell's own
          * `Alt+T`/`Alt+B`/`Alt+N`/`Alt+W` live there; `A` for the agent. The corner button is
-         * unchanged and is still the door the spec describes.
+         * unchanged and is still the agent's main door.
          */
         ctx.commands.register({
             id: "chat.open",

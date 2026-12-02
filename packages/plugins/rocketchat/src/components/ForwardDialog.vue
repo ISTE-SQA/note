@@ -15,7 +15,7 @@ import { everyChild, type ContainerContext } from "@note/plugin-api";
 import { computed, ref, shallowRef, watch } from "vue";
 
 /**
- * Forwarding a message to other rooms (§7.7) — RocketChat's own "Forward message", from here.
+ * Forwarding a message to other rooms — RocketChat's own "Forward message", from here.
  *
  * What is posted is what RocketChat's dialog posts: a quote link to the message on a line of its own,
  * with whatever was written to go with it underneath (`forwardText`). The server turns the link into
@@ -25,7 +25,7 @@ import { computed, ref, shallowRef, watch } from "vue";
  *
  * **One `send` per room, through the room.** The platform checks this person may write in each room
  * the message goes to, exactly as it does for the composer, and the service posts it; nothing here
- * talks to RocketChat (D4). The agent has no way in: `send` is not a capability, and forwarding is a
+ * talks to RocketChat. The agent has no way in: `send` is not a capability, and forwarding is a
  * button a person presses (CLAUDE.md §4.5).
  *
  * Only rooms on the **same server** are offered, because a quote is a link to that server's own

@@ -18,7 +18,7 @@ import { z } from "zod";
 const idParam = z.object({ id: idSchema });
 
 /**
- * The agent's REST surface: the durable half of a chat (Note.md §8.1, ADR 0009).
+ * The agent's REST surface: the durable half of a chat (ADR 0009).
  *
  * Everything here is about the transcript *tree* — reading it, switching which version is live,
  * forking it. Running a turn is not here: that is a stream, and it lives on the `agent` WS channel.

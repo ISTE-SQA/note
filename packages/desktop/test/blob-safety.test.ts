@@ -19,7 +19,7 @@ import { LocalDocuments } from "../src/sync/documents.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
- * "Mark safe" on a file, with no server (§7.2, ADR 0042).
+ * "Mark safe" on a file, with no server (ADR 0042).
  *
  * Reported as "clicking on a pdf 'mark it safe' got me an 'this needs the server' error, this should
  * obviously not be the case". The PDF was in the copy in full, the viewer had drawn its gate from the

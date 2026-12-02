@@ -7,7 +7,7 @@ import { api } from "@/state/auth";
 import { computed, ref, watch, type ComputedRef } from "vue";
 
 /**
- * What container types exist, as the client needs to know it (Note.md §2.3).
+ * What container types exist, as the client needs to know it.
  *
  * The registry is the server's — types come from the installed plugins plus the built-in floor — and
  * this is one cached copy of its answer. It is fetched whole, once, rather than per menu, because two
@@ -59,7 +59,7 @@ export function isStructural(type: string | undefined): boolean {
 }
 
 /**
- * Whether something other than the user decides this container's name and place (D3).
+ * Whether something other than the user decides this container's name and place.
  *
  * A mirrored mail, folder or thread; a wiki page; a RocketChat room or message; a section of a
  * document. The sidebar offers no rename, no appearance, no cut and no delete over one — see the
@@ -119,7 +119,7 @@ export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
 }
 
 /**
- * Whether a container of one type may live directly inside another (Note.md §2.3).
+ * Whether a container of one type may live directly inside another.
  *
  * Both ends have to agree — the child names the parents it goes in, the parent names the children it
  * takes — and this is the client's copy of that rule, used to decide what a drag is offering before

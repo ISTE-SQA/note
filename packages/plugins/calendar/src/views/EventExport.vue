@@ -5,7 +5,7 @@ import { MarkdownView } from "@note/editor-document";
 import { computed, nextTick, ref, watchEffect } from "vue";
 
 /**
- * One event, printed (§5): the fields, labelled, with the notes underneath.
+ * One event, printed: the fields, labelled, with the notes underneath.
  *
  * `data-export-ready` is the render service's signal to take the picture
  * (`ExportView.whenProjectionReady`); without it every export of an event spent the readiness

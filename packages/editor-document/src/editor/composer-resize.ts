@@ -2,7 +2,7 @@ import type { ViewStateApi } from "@note/plugin-api";
 import { computed, ref, type ComputedRef, type Ref } from "vue";
 
 /**
- * The height of a message box, when the person writing wants a different one (§7.6, §7.7).
+ * The height of a message box, when the person writing wants a different one.
  *
  * A composer grows with what is typed into it and stops at a cap — twelve rems, which is right for a
  * reply and much too small for anything with structure in it. So the divider above it is a grip: drag

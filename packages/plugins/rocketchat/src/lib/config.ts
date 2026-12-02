@@ -384,7 +384,7 @@ function sameAuthor(left: MessageInfo, right: MessageInfo): boolean {
  * What this server says about editing what has already been sent: whether at all, and for how long.
  *
  * Mirrored onto the server container because the browser cannot ask — the setting lives on somebody
- * else's host and plugin code is held to `connect-src 'self'` (D4). Absent, it is "allowed, no limit":
+ * else's host and plugin code is held to `connect-src 'self'`. Absent, it is "allowed, no limit":
  * the permissive answer, because the alternative is hiding a gesture that would have worked, and the
  * server refuses for itself either way.
  */
@@ -412,7 +412,7 @@ export function readEditPolicy(server: Container | undefined): EditPolicy {
 
 /**
  * What this server will take as an attachment — the two halves of RocketChat's own upload policy,
- * mirrored onto the server container because the browser cannot ask (D4).
+ * mirrored onto the server container because the browser cannot ask.
  *
  * **The empties mean opposite things**, which is RocketChat's convention and not a quirk worth
  * smoothing over: an empty *whitelist* means every type is allowed, an empty *blacklist* means none

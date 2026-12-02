@@ -5,7 +5,7 @@ import { nextTick, ref, type Ref } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The notification centre's state (Note.md §9). What is worth testing here is not that the API
+ * The notification centre's state. What is worth testing here is not that the API
  * returns rows — the server suite owns that — but the three things the centre gets wrong if nobody
  * looks: the badge, which is pushed and authoritative; deduplication, where a re-raised notification
  * arrives with an id this tab already holds and must not become a second row; and the recovery paths,
@@ -572,7 +572,7 @@ describe("announcing an arrival", () => {
         expect(announced).toEqual([{ id: first, centreOpen: true }]);
     });
 
-    /** A re-raise *is* the same thing said again (§9), which is exactly what deserves saying again. */
+    /** A re-raise *is* the same thing said again, which is exactly what deserves saying again. */
     it("announces a row the server re-raised", async () => {
         api.pages = [page([note({ readAt: "2026-08-12T10:30:00.000Z" })], 0)];
         await store.ensureLoaded();

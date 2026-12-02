@@ -17,7 +17,7 @@ import { toast } from "vue-sonner";
 /**
  * Instance administration: who is on this instance, and who has been asked to be.
  *
- * Accounts are invite-only (D15), so those are the two halves — an invitation is a credential good
+ * Accounts are invite-only, so those are the two halves — an invitation is a credential good
  * for creating an account, and an account is what it becomes. Both need to be revocable, because
  * approval that cannot be withdrawn is not really a control: somebody leaves, or an account is
  * phished, and the answer cannot be a database session.

@@ -4,7 +4,7 @@ import { idSchema } from "./ids.js";
 import { queryBoolean } from "./query.js";
 
 /**
- * Notifications (Note.md §9). A workflow's `notify` step emits one; the platform persists it and fans
+ * Notifications. A workflow's `notify` step emits one; the platform persists it and fans
  * it out over the `notify` channel to the in-app centre.
  *
  * **That step is the only emitter, and nothing on the wire can emit** (ADR 0053). There is

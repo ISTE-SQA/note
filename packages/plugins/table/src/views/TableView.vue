@@ -62,7 +62,7 @@ import {
 } from "vue";
 
 /**
- * The table container (`Note.md` §7.1), edited as a grid.
+ * The table container, edited as a grid.
  *
  * Everything a person does here is a structural operation on the CRDT — insert a column, delete a
  * row, type in one cell — never a rewrite of a line of text. That is what makes concurrent editing

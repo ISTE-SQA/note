@@ -25,7 +25,7 @@ import { watch } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * The workspaces themselves (Note.md §6.1): loading them once and again after a change elsewhere,
+ * The workspaces themselves: loading them once and again after a change elsewhere,
  * making, switching, closing, deleting and saving one, and what the window shows once one is gone.
  *
  * A module of its own because it is the lifecycle of a workspace as a whole, where `state/layout.ts`
@@ -79,8 +79,8 @@ async function load(): Promise<void> {
     if (restored) {
         activeId.value = restored.id;
     }
-    // Nothing open is a state of its own: the new-workspace page, with the rail's `+` standing for it
-    // (§6.1). A saved workspace is *not* opened on the user's behalf — a workspace opens because
+    // Nothing open is a state of its own: the new-workspace page, with the rail's `+` standing for it.
+    // A saved workspace is *not* opened on the user's behalf — a workspace opens because
     // somebody opened it — and nothing is created either, because an empty workspace is not a thing.
     layoutReady.value = true;
 }
@@ -135,7 +135,7 @@ function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {
  * The layout it starts with is **empty** — one pane, no tabs — and that is what the start page is for:
  * a group with nothing in it is the question "what now?", and a tab strip carrying a single "New tab"
  * above the page that answers it is a bar announcing that nothing is open. The first thing opened
- * from the page, or the agent, is what makes the first tab (§6.3).
+ * from the page, or the agent, is what makes the first tab.
  */
 async function createViewGroup(
     options: { name?: string; pinned?: boolean; activate?: boolean } = {}
@@ -190,7 +190,7 @@ async function createViewGroup(
 
 /**
  * Goes to the **new-workspace page**: the rail's `+`, which is a place rather than a button that makes
- * something (§6.1).
+ * something.
  *
  * Nothing is created and nothing is closed. The window shows the start page, and the first thing opened
  * from it is what brings a workspace into existence — so a person who presses `+` and changes their
@@ -248,7 +248,7 @@ function sameSecond(timestamp: string): boolean {
 }
 
 /**
- * Closes a group the way §6.1 asks: a pinned one is a *saved* layout and survives with its tabs
+ * Closes a group: a pinned one is a *saved* layout and survives with its tabs
  * intact, an unpinned one is gone for good. Either way the shell always has a group to show, so the
  * last one closing immediately produces a fresh one.
  */
@@ -317,8 +317,8 @@ async function closeGroups(targets: readonly ViewGroup[]): Promise<void> {
     }
     /*
      * **Nothing is asked.** This used to put a dialog up when more than one workspace was closing and
-     * any of them was unsaved, on the grounds that an unsaved workspace closing is it being deleted
-     * (§6.1). What that overstates is the loss: a workspace is an arrangement of tabs, the containers
+     * any of them was unsaved, on the grounds that an unsaved workspace closing is it being deleted.
+     * What that overstates is the loss: a workspace is an arrangement of tabs, the containers
      * in them are untouched, and the ones that were open are a keystroke away in Recents. Weighed
      * against a dialog in front of every "Close others" — the everyday way to tidy up — the question
      * is not worth asking, and it was answered the same way every time.

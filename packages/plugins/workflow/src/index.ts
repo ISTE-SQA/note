@@ -8,7 +8,7 @@ import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 
 /**
- * The workflow canvas (Note.md §8.2, ADR 0037, ADR 0052).
+ * The workflow canvas (ADR 0037, ADR 0052).
  *
  * The type is the **platform's** — `manifest.ts` says why — and this is the picture of it. Everything
  * a person does here is a mutation of the graph's CRDT, so there is nothing to save and nothing to
@@ -60,7 +60,7 @@ const workflow: ContainerTypeImpl = {
     },
 
     /**
-     * A picture of the pipeline (§5.2).
+     * A picture of the pipeline.
      *
      * No `exportFormats` beside it, which is the point rather than an omission: a type that declares
      * nothing offers what the render service can make of this projection — a PDF and a PNG — and for a

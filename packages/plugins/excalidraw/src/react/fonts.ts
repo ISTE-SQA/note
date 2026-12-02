@@ -23,7 +23,7 @@ declare global {
  * ## 2. The library's CDN fallback never fires
  *
  * Excalidraw puts a second source on every font — `https://esm.sh/@excalidraw/...` — and there is no
- * option to turn it off. `font-src 'self'` (D4) blocks it, so nothing leaves the page either way, but
+ * option to turn it off. `font-src 'self'` blocks it, so nothing leaves the page either way, but
  * the browser still *attempts* it: a dozen CSP violations in the console every time a drawing opens,
  * which is indistinguishable from something being broken.
  *

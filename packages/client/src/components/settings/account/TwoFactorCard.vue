@@ -9,7 +9,7 @@ import { encode } from "uqr";
 import { toast } from "vue-sonner";
 
 /**
- * Enrolling in TOTP, and removing it (§6.4; the second of Milestone 5's stubs).
+ * Enrolling in TOTP, and removing it (the second of Milestone 5's stubs).
  *
  * The verification half has existed since Milestone 0 — an account with `totpEnabled` has always been
  * asked for a code at login — and the only thing missing was a way to become such an account. So this

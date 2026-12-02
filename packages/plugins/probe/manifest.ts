@@ -1,8 +1,8 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * **This plugin is a test fixture.** It exists so the end-to-end suite can prove the isolation claims
- * in Note.md §2.4 — that a plugin cannot reach an external origin under `connect-src 'self'`, and
+ * **This plugin is a test fixture.** It exists so the end-to-end suite can prove the plugin isolation
+ * claims — that a plugin cannot reach an external origin under `connect-src 'self'`, and
  * that its stylesheet cannot escape the shadow root it is mounted in. It is only ever installed in
  * development and must never be installed on a real instance.
  *
@@ -17,7 +17,7 @@ export const manifest = {
     triggers: [],
     /**
      * The fixture's second job: giving the settings dialog's schema-driven form something real to
-     * render (§6.4). Neither first-party plugin needs configuration, so without this the generator
+     * render. Neither first-party plugin needs configuration, so without this the generator
      * would only ever be exercised by a hand-written test — and the field it *cannot* render matters
      * as much as the ones it can, because "unsupported field type" is a promise about what happens to
      * a value the platform does not understand: it is shown, and it is kept.

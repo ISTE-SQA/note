@@ -14,7 +14,7 @@ import { computed, reactive, ref, shallowRef, watch, type ComputedRef, type Ref 
  * the results behind it.
  */
 
-/** Whether the command palette is showing (Note.md §6.3). */
+/** Whether the command palette is showing. */
 export const paletteOpen: Ref<boolean> = ref(false);
 
 /** What the palette starts with — set when something opens it with a term already in hand. */

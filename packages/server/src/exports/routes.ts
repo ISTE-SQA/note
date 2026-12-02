@@ -22,7 +22,7 @@ const renderFailureSchema = z.object({
 });
 
 /**
- * Export requests (D13) and the render service's internal callbacks.
+ * Export requests and the render service's internal callbacks.
  *
  * The user-facing half is two routes and no rendering: asking for an export is a job, not a response,
  * because the work happens in another process with a browser in it and "must work with no client

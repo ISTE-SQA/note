@@ -15,7 +15,7 @@ import { computed, ref, useTemplateRef } from "vue";
  * and nothing else.
  *
  * Three things use it, and `side` is the only thing that differs: the hierarchical sidebar on the
- * left, the agent on the right, and the **stacked sections inside the sidebar** (§6.2), where the
+ * left, the agent on the right, and the **stacked sections inside the sidebar**, where the
  * divider runs across rather than down. The arithmetic below is one axis and its mirror, picked by
  * `side` — a second component for the horizontal case would be this one with `clientX` spelled
  * `clientY`, which is how two dividers end up behaving differently by accident.

@@ -11,7 +11,7 @@ import { blobReferences, blobs, containers, exportJobs, identities, users } from
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * The export path (Note.md D13, ADR 0006), minus the browser: creating a job checks permission and
+ * The export path (ADR 0006), minus the browser: creating a job checks permission and
  * queues it, the render service collects it with a shared secret, and the render token it is given
  * can read exactly one container, by GET, and nothing else.
  *

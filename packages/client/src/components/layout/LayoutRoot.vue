@@ -8,7 +8,7 @@ import { activeGroupId, activeLayout, ensureViewGroupsLoaded, layoutReady } from
 import { computed, onMounted } from "vue";
 
 /**
- * The body of the shell: the active view group's pane tree, or the empty state (Note.md §6.1, §6.3).
+ * The body of the shell: the active view group's pane tree, or the empty state.
  *
  * Self-contained on purpose — it takes no props and is mounted once by `ShellView`. Which group is
  * active is a property of the user's session, not of the component tree, so passing it down would
@@ -54,7 +54,7 @@ const root = computed(() => (activeLayout.value ? rootOf(activeLayout.value) : u
             </div>
 
             <!--
-                No workspace at all: the rail's `+`, which is a place (§6.1). There are no empty
+                No workspace at all: the rail's `+`, which is a place. There are no empty
                 workspaces, so this is the one state that used to need one — and it is the same start
                 page a pane shows when it has nothing open, without a pane or a tab strip around it.
                 Opening anything from here is what creates the workspace it lands in.

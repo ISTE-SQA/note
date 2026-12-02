@@ -2,7 +2,7 @@ import { Notification } from "electron";
 import type { Logger } from "./logger.js";
 
 /**
- * The operating system's notifications (Note.md §9, ADR 0053).
+ * The operating system's notifications (ADR 0053).
  *
  * The centre in the shell is a list you go and look at, and a badge on a rail you can only see while
  * the window is in front of you — so a workflow's `notify` node reached nobody who was doing
@@ -34,7 +34,7 @@ export interface NativeNotificationRequest {
     /**
      * The notification's id, handed back when somebody clicks the toast. A second request with an id
      * that is still on screen **replaces** it rather than adding a second toast — which is exactly
-     * what the server's dedup key means when it re-raises a row (§9).
+     * what the server's dedup key means when it re-raises a row.
      */
     id: string;
     title: string;
@@ -113,7 +113,7 @@ const maxTracked = 32;
  */
 const repeatMs = 15_000;
 
-/** What a toast may say. §9's own limits are 200 and 2000; the second is a paragraph, not a toast. */
+/** What a toast may say. A notification's own limits are 200 and 2000; the second is a paragraph, not a toast. */
 const maxTitle = 200;
 const maxBody = 500;
 
@@ -153,8 +153,8 @@ export class NativeNotifications {
         if (!this.supported()) {
             return { shown: false, reason: "unsupported" };
         }
-        // Clamped, because the page is where plugin code runs (D4) and the bridge is reachable from
-        // it. §9 already bounds a notification's text; this bounds *a toast*, which is a strip of
+        // Clamped, because the page is where plugin code runs and the bridge is reachable from
+        // it. The protocol already bounds a notification's text; this bounds *a toast*, which is a strip of
         // somebody's screen rather than a row in a list they chose to scroll.
         const created = {
             title: title.slice(0, maxTitle),

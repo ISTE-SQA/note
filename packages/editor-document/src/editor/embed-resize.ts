@@ -6,7 +6,7 @@ import { blockEmbedLine } from "./embed-select.js";
 import { decodeEmbed, encodeEmbed, encodeWidth, MIN_WIDTH, widthTail } from "@note/editor-model";
 
 /**
- * Choosing how wide **this one** embed, table or picture should be (§7.1).
+ * Choosing how wide **this one** embed, table or picture should be.
  *
  * A container type says how wide it wants to be in general (`ContainerTypeImpl.embedSize`) and the
  * stylesheet caps whatever has no opinion. That is the right default and it is only a default: a

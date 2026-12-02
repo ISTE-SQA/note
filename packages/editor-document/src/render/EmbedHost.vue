@@ -44,7 +44,7 @@ const props = defineProps<{
 
 /**
  * `{mode=link}` is a **reference**: a badge naming the container, in the sentence that names it —
- * not a window onto it (§7.1). It has to be honoured here as well as in the editor, where
+ * not a window onto it. It has to be honoured here as well as in the editor, where
  * `live-preview` already refuses to give a link-mode embed the block treatment. Rendered markdown
  * did not, so every reference the agent wrote came out as a full-width card with a chip alone
  * inside it, and one written mid-sentence broke the line in two.
@@ -137,7 +137,7 @@ async function draw(): Promise<void> {
     try {
         // `readonly` because *this* renderer is the read-only one: rendered markdown is a reading
         // surface, and a container mounted inside it is being read too. The editor's widget passes
-        // no such flag, which is what keeps a table editable in place in a document (§7.1).
+        // no such flag, which is what keeps a table editable in place in a document.
         const drawn = await props.render(props.containerId, host.value, {
             mode: reference.value ? "reference" : "embed",
             readonly: true

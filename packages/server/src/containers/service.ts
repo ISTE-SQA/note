@@ -36,9 +36,9 @@ import { childConditions, linkReach, matchedWithinReach, sortExpression } from "
 import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
 
 /**
- * Container CRUD and the containment tree (Note.md §3.1).
+ * Container CRUD and the containment tree.
  *
- * Every method takes the acting {@link Actor} — a user id, or a plugin service (D9) — and resolves
+ * Every method takes the acting {@link Actor} — a user id, or a plugin service — and resolves
  * permissions through {@link AclService} — there is no "trusted" entry point that skips the guard,
  * because the moment one exists everything drifts towards using it. Which of the two rules applies is
  * decided inside the guard, so the methods below are one code path rather than two.
@@ -285,7 +285,7 @@ export class ContainerService {
         );
 
         // A child the user cannot read is omitted entirely rather than shown as a placeholder: the
-        // sidebar must not leak the existence of siblings, only embeds do that deliberately (§3.3).
+        // sidebar must not leak the existence of siblings, only embeds do that deliberately.
         const readable = page.filter((row) => permissions.has(row.id));
         const visible = options.query ? await matchedWithinReach(this.acl, actor, readable, options.query) : readable;
         const childCounts = await this.childCounts(visible.map((row) => row.id));
@@ -356,7 +356,7 @@ export class ContainerService {
 
         /*
          * **A container belongs to whoever owns the tree it is in** — always the parent's owner, for a
-         * person and for a plugin service alike (D9, §3.5).
+         * person and for a plugin service alike.
          *
          * The service half was always this and is the case it was written for: a mail plugin's service
          * creating message containers under the mail-account container a user configured, and those
@@ -468,7 +468,7 @@ export class ContainerService {
     }
 
     /**
-     * Validates the target of a link, and refuses one anywhere else (§2.3).
+     * Validates the target of a link, and refuses one anywhere else.
      *
      * Three rules, each with a reason: only a `link` carries one, because a container that is both a
      * thing and a pointer to a thing has two answers to every question about it; the target must be
@@ -586,7 +586,7 @@ export class ContainerService {
          * The gesture is not lost, it is answered differently: dragging something out of a shared
          * folder and into your own tree leaves a **link** there, which is a second name for a thing
          * that stays where it is and where its owner can still see it. The sidebar decides that before
-         * the mouse comes up (§6.2), so this is the backstop rather than the message anybody reads.
+         * the mouse comes up, so this is the backstop rather than the message anybody reads.
          */
         if (parent.ownerId !== container.ownerId) {
             throw forbidden("A container cannot be moved into somebody else's tree. Make a link instead.");
@@ -594,7 +594,7 @@ export class ContainerService {
     }
 
     /**
-     * Duplicates a container — the sidebar's copy-and-paste (§2.3).
+     * Duplicates a container — the sidebar's copy-and-paste.
      *
      * **Shallow, deliberately.** The copy gets the original's row and its CRDT content, and none of
      * its children. A document's embeds are part of its text, so the copy embeds the same containers

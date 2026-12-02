@@ -2,7 +2,7 @@ import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { ref, type Ref } from "vue";
 
 /**
- * The shell chrome the side rail owns (Note.md §6.1).
+ * The shell chrome the side rail owns.
  *
  * Module state rather than props for the same reason `state/settings.ts` is: it has more than one
  * door. The sidebar is toggled by the logo, by Mod+B and by the divider beside it, and none of those
@@ -13,7 +13,7 @@ import { ref, type Ref } from "vue";
  */
 
 /**
- * Whether the hierarchical sidebar (§6.2) is showing. Per browser, not per user: it tracks how wide
+ * Whether the hierarchical sidebar is showing. Per browser, not per user: it tracks how wide
  * this window happens to be, which is a property of the machine and not of the account. Same storage
  * idiom as the theme in `ShellView.vue`.
  */
@@ -59,7 +59,7 @@ export function resizeSidebar(width: number): void {
 
 /**
  * The agent used to be the second thing in this file — a panel with a width, a collapse threshold and
- * a resize handle mirroring the sidebar's. It is a **tab** now (§8.1), so all of that is the layout's
+ * a resize handle mirroring the sidebar's. It is a **tab** now, so all of that is the layout's
  * business and none of it is the shell's: what opening the agent means lives in `state/agent.ts`, and
  * how wide it is is however wide its pane is.
  */
@@ -76,7 +76,7 @@ export function resizeSidebar(width: number): void {
  */
 export const paneAreaWidth: Ref<number> = ref(0);
 
-/* --- the sidebar's stacked sections (§6.2) -------------------------------------------------------- */
+/* --- the sidebar's stacked sections --------------------------------------------------------------- */
 
 /**
  * The sidebar is three trees stacked in one column: the **favourites**, the **files** and what other

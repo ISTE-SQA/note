@@ -23,12 +23,12 @@ import { createApp, onBeforeUnmount, onMounted, ref, useTemplateRef, type App } 
 import { useRoute } from "vue-router";
 
 /**
- * The page the render service loads (Note.md D13, ADR 0006).
+ * The page the render service loads (ADR 0006).
  *
  * It is a client session with no user in front of it: a headless Chromium opens this URL carrying a
  * render token, and everything the shell normally does at startup — adopt a session, open the socket,
  * load the plugin registry — has to happen here instead, because the shell is not on this route. What
- * it then mounts is the container type's *exportable* projection (§5), not its view: no editor, no
+ * it then mounts is the container type's *exportable* projection, not its view: no editor, no
  * presence, no chrome.
  *
  * Readiness is the contract with the renderer. `data-export-ready="true"` on this component's root is
@@ -43,15 +43,15 @@ import { useRoute } from "vue-router";
  * A picture is only the right answer for a type whose export **is** how it looks. An event is an
  * iCalendar object to every other system, a diagram is an SVG because that is what its layout engine
  * emitted, and a file is its own bytes — photographing any of those produces a plausible file that is
- * not a copy of the thing (§5.2).
+ * not a copy of the thing.
  *
  * So this page does one of two things, and the container type decides which by what it offers. For a
  * MIME type the render service can make, it mounts `toExportable` and holds still. For anything else
  * it calls `toExportBytes` and puts the result on `window.noteExportBytes`, and the renderer carries
  * those bytes instead of taking a photograph.
  *
- * **It happens here rather than in the tab that asked**, and that is D13 restated rather than a
- * detail: an export must work with nobody watching, so a workflow that mails a report and an agent
+ * **It happens here rather than in the tab that asked**, and that is the export design rather
+ * than a detail: an export must work with nobody watching, so a workflow that mails a report and an agent
  * that exports a diagram reach the same code a person's button does — including a type whose bytes
  * need its own layout engine, which has a browser here and would have none on a server.
  */
@@ -198,7 +198,7 @@ function chosenOffer(type: string, offers: readonly ExportOffer[], mimeType: str
     if (!offer) {
         // Asked for something this container does not offer. The check lives here rather than on the
         // route that queued the job because this is the first place in the system with the type's own
-        // bundle loaded — a server has never run one (§5.2).
+        // bundle loaded — a server has never run one.
         throw new Error(
             `"${type}" cannot be exported as ${mimeType}` +
                 (offers.length > 0 ? `; it offers ${offers.map((entry) => entry.mimeType).join(", ")}` : "")
@@ -273,7 +273,7 @@ async function run(): Promise<void> {
     const mount = (): Promise<ShadowRoot> => {
         mounted ??= (async () => {
             if (!registration.impl.toExportable) {
-                // A container type that has not implemented §5's export projection. Reported rather
+                // A container type that has not implemented the export projection. Reported rather
                 // than approximated with its ordinary view, which would put an editor in a PDF.
                 throw new Error(`the container type "${container.type}" cannot be exported`);
             }

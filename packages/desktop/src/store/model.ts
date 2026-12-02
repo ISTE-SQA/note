@@ -81,7 +81,7 @@ export interface ChildrenOptions {
 }
 
 /**
- * A link's title is its target's (§2.3), and so is its place in a title ordering.
+ * A link's title is its target's, and so is its place in a title ordering.
  *
  * Written once and used by both the filter and the order, as on the server, because a listing that
  * filtered on the displayed title and ordered by the stored one would page incoherently.
@@ -590,7 +590,7 @@ export class ContainerModel {
     }
 
     /**
-     * The platform's §5 text projection for a container (ADR 0036).
+     * The platform's text projection for a container (ADR 0036).
      *
      * Stored rather than derived. A document's text is in the CRDT this peer holds, but a mail's, a
      * calendar's and a chat's are composed by the plugin that owns the type — server-side, under a

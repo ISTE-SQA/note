@@ -12,7 +12,7 @@ import "@vue-flow/core/dist/style.css";
 import "../style.css";
 
 /**
- * The printable projection of a workflow (§5.2, ADR 0006) — the pipeline as a picture.
+ * The printable projection of a workflow (ADR 0006) — the pipeline as a picture.
  *
  * A workflow had **no** `toExportable`, so every export of one failed with "the container type
  * `workflow` cannot be exported": the menu offered a PDF and a picture, because a type that declares

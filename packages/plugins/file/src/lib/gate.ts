@@ -4,7 +4,7 @@ import type { RenderMode } from "@note/protocol";
 export type FileKind = "image" | "video" | "pdf" | "office" | "text" | "other";
 
 /**
- * Whether a file nobody has vouched for (§3.4) is drawn anyway, rather than described.
+ * Whether a file nobody has vouched for is drawn anyway, rather than described.
  *
  * The flag exists to stop a file rendering itself the moment it is on screen — a mail attachment that
  * runs a decoder over a stranger's bytes because a message was opened. Two kinds are exempt, each

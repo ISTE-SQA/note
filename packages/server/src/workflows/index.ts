@@ -15,7 +15,7 @@ export { WorkflowSubscriptions, nextDue } from "./subscriptions.js";
 export { registerWorkflowRoutes } from "./routes.js";
 
 /**
- * Workflows, assembled (Note.md §8.2, ADR 0037).
+ * Workflows, assembled (ADR 0037).
  *
  * One object so that the composition root wires three hooks rather than nine, and so that the two
  * halves — the runner, which executes, and the subscriptions, which decide who executes — can reach

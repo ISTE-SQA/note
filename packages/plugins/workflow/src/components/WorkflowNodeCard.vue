@@ -4,7 +4,7 @@ import type { Risk, WorkflowNodeKind, WorkflowNodeState, WorkflowPort } from "@n
 import { computed, type Component } from "vue";
 
 /**
- * One box on the canvas (Note.md §8.2, ADR 0037).
+ * One box on the canvas (ADR 0037).
  *
  * Three things are drawn on it that are not decoration:
  *

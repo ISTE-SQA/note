@@ -5,7 +5,7 @@ import { blobSchema } from "./blobs.js";
 import { containerSchema, permissionLevels } from "./containers.js";
 
 /**
- * The `sync` and `presence` channels (Note.md §4).
+ * The `sync` and `presence` channels.
  *
  * CRDT updates are bytes, and base64 would add a third to every keystroke's worth of traffic, so they
  * travel as **binary frames** (see `frames.ts`) with a small JSON header. Everything that is not a

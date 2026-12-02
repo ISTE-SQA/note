@@ -64,7 +64,7 @@ export interface EditorSetupOptions {
     commands?: SlashCommand[];
     /**
      * **This editor is a composer** — what is written here is going out of the product, and each embed
-     * in it will be exported on the way (§7.6). Set by the mail and chat composers; absent everywhere
+     * in it will be exported on the way. Set by the mail and chat composers; absent everywhere
      * else, which is what keeps "send this one as…" off the ⋯ menu of a page that is not going
      * anywhere.
      */

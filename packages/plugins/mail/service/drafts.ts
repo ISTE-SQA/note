@@ -191,7 +191,7 @@ export class DraftIndex {
     /**
      * The conversation's stored row, counted again because a draft in it has appeared or gone.
      *
-     * Here rather than in the composer that made the draft: the agent writes drafts too (§8), and so
+     * Here rather than in the composer that made the draft: the agent writes drafts too, and so
      * does a second browser, and a row that is only right when a particular window did the writing is
      * a row that is usually wrong. This handler already sees every one of them.
      *
@@ -218,7 +218,7 @@ export class DraftIndex {
     }
 
     private async createLink(folder: Container, targetId: string): Promise<void> {
-        // No title: a link's title is its target's (§2.3), so a copy taken here would be the subject
+        // No title: a link's title is its target's, so a copy taken here would be the subject
         // as it stood before the person finished typing it.
         await this.deps.client.createContainer({
             type: "link",

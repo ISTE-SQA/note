@@ -13,7 +13,7 @@ import { afterUploadsItNames } from "./uploads.js";
 import { collect, jsonHeaders } from "./wire.js";
 
 /**
- * A file marked safe, or unsafe again, with or without a server (§7.2, ADRs 0042 and 0103): the
+ * A file marked safe, or unsafe again, with or without a server (ADRs 0042 and 0103): the
  * flag put to the server when there is one and its answer kept in passing, or changed in the copy's
  * row and queued when there is not.
  *
@@ -22,7 +22,7 @@ import { collect, jsonHeaders } from "./wire.js";
  */
 
 /**
- * **"I have looked at this file"**, with or without a server (§7.2, ADRs 0042 and 0103).
+ * **"I have looked at this file"**, with or without a server (ADRs 0042 and 0103).
  *
  * `PATCH /api/blobs/:id` and nothing else: the safe/unsafe flag, which the file view gates a PDF
  * behind until somebody vouches for it.

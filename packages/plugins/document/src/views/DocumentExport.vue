@@ -5,7 +5,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { nextTick, onMounted, ref } from "vue";
 
 /**
- * The exportable projection (§5, D13): what the render service loads to turn a document into a PDF,
+ * The exportable projection: what the render service loads to turn a document into a PDF,
  * an SVG or a PNG.
  *
  * Static by construction — no editor, no CodeMirror, no presence — because the render service drives

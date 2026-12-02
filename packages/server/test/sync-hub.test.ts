@@ -9,7 +9,7 @@ import type { ConnectionRegistry } from "../src/ws/gateway.js";
 import { SyncHub } from "../src/ws/sync.js";
 
 /**
- * What the hub does with a message from **another instance** (Note.md §4).
+ * What the hub does with a message from **another instance**.
  *
  * No sockets and no database: the bus branch's whole job is to turn one process's event back into
  * the same work the process that made the change already did locally, so what it is given is faked

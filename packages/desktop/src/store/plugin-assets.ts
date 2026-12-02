@@ -525,7 +525,7 @@ export class PluginAssets {
             if (answers.includes("limited")) {
                 /*
                  * The asset route has a budget of its own — address-keyed, because it is
-                 * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending
+                 * unauthenticated — and a bundle is more files than a page load. Spending
                  * the rest of it on requests that will be refused would take the *shell's* plugin
                  * loading down with it, in the window somebody is using right now.
                  *

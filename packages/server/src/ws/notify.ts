@@ -3,7 +3,7 @@ import type { Bus } from "./bus.js";
 import type { ConnectionRegistry } from "./gateway.js";
 
 /**
- * The `notify` channel (Note.md §9): everything the platform pushes to *one person* rather than to
+ * The `notify` channel: everything the platform pushes to *one person* rather than to
  * the readers of a container.
  *
  * That is the whole reason this is not part of `SyncHub`. Every frame there is addressed by container

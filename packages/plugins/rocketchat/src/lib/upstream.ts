@@ -6,7 +6,7 @@ import type { ChatNavigator } from "./navigators";
 /**
  * Searching the chat server itself, past what has been mirrored (ADR 0062).
  *
- * A room's history arrives a page at a time and only when somebody asks for it (§7.7), so what the
+ * A room's history arrives a page at a time and only when somebody asks for it, so what the
  * platform's index holds is what people have read — and a company's RocketChat is years deeper than
  * that. `chat.search` reaches the rest in one request per room, and this is how the panel gets there:
  * `ctx.containers.searchUpstream` goes to the platform, which forwards to this plugin's own service,

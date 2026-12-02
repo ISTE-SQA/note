@@ -24,7 +24,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
- * The popup a click on the grid opens (§7.9): a title, when it is, and two ways out.
+ * The popup a click on the grid opens: a title, when it is, and two ways out.
  *
  * **Clicking a slot must not create anything.** A click is how you *look* at a calendar — at the
  * hour under the pointer, at the day you were about to read — and a grid that answers it by writing
@@ -105,7 +105,7 @@ const saveLabel = computed(() => {
 });
 
 /**
- * Who to ask, decided *here* rather than only after the event exists (§7.9).
+ * Who to ask, decided *here* rather than only after the event exists.
  *
  * A meeting is made because of the people in it — deciding who is coming is not an afterthought to be
  * done in a second screen once the appointment has been filed. So the guest list is written with the

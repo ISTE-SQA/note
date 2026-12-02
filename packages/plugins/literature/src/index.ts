@@ -22,7 +22,7 @@ import type { Component } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
 
 /**
- * Literature sources and the shelves they stand on (`Note.md` §7.10).
+ * Literature sources and the shelves they stand on.
  *
  * A source has two faces: a form when it is the page, a citation when it is quoted. A library has one
  * — the bibliography — and everything it draws comes out of the sources' own `config`, so it needs no
@@ -66,7 +66,7 @@ const literature: ContainerTypeImpl = {
     },
 
     /**
-     * **BibTeX first** (§5.2).
+     * **BibTeX first**.
      *
      * A citation *is* a BibTeX entry to every reference manager and every LaTeX document there has
      * ever been, and this plugin has been able to write one since it shipped — through
@@ -102,7 +102,7 @@ const literature: ContainerTypeImpl = {
             /**
              * A `.bib` file becomes containers. Used by the editor's own paste box for the second and
              * subsequent entries, and by anything else that has a bibliography and nowhere to put it
-             * — the agent, once §5.4's schemas are wired (M10), and a workflow after that.
+             * — the agent, say, or a workflow.
              *
              * `skipFirst` exists for exactly one caller: the source view, which has already applied
              * the first entry to *itself* and wants the rest beside it. `skipDuplicates` is for a

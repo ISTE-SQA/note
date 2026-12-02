@@ -47,7 +47,7 @@ function readCustomEmojiConfig(value: unknown): Record<string, CustomEmojiEntry>
  * Two settings, one request. The composer offers "↑ to correct what you just said" only where that
  * will work, and whether it will is a *setting of somebody else's server*; a quote is a link that
  * only becomes a quote when it is built on that server's own address. The browser can ask for
- * neither: plugin code is same-origin and this server is not (D4). So both are mirrored, like
+ * neither: plugin code is same-origin and this server is not. So both are mirrored, like
  * everything else the browser needs to know about upstream.
  *
  * The third thing written here is **who this account is**, which is not a setting of the server

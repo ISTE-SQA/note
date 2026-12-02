@@ -2,7 +2,7 @@ import type { ViewGroup } from "@note/protocol";
 import { reactive, ref } from "vue";
 
 /**
- * The rail's own state: what is being dragged along it, and which folders are open (Note.md §6.1).
+ * The rail's own state: what is being dragged along it, and which folders are open.
  *
  * A **folder** is a box in the rail holding several view groups, the way a server folder works in
  * Discord — collapsed it shows a quarter-size grid of what is inside, and clicking it opens the box in

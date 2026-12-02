@@ -30,7 +30,7 @@ async function cellFor(ctx: ContainerContext, query: string | undefined): Promis
 }
 
 /**
- * The table container type (`Note.md` §7.1).
+ * The table container type.
  *
  * A table is a container rather than a block of markdown because everything a person expects of a
  * table needs structure that markdown does not have: a column you can delete without rewriting every
@@ -114,7 +114,7 @@ const table: ContainerTypeImpl = {
     embedSize: "natural",
 
     /**
-     * The text projection (§5), tab-separated by row.
+     * The text projection, tab-separated by row.
      *
      * Tabs rather than pipes: this is what search indexes and what the agent reads, and a pipe would
      * suggest a markdown table that could be round-tripped, which this deliberately is not.
@@ -141,7 +141,7 @@ const table: ContainerTypeImpl = {
     },
 
     /**
-     * How a *markdown* table becomes a real one (§2.5).
+     * How a *markdown* table becomes a real one.
      *
      * The document plugin owns markdown and knows a `| a | b |` when it parses one; this plugin owns
      * `table@1` and knows how to fill it. Neither should import the other — a document must work with

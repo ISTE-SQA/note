@@ -7,7 +7,7 @@ import { useEffect, useRef, type JSX } from "react";
  * `ui.embed` — the platform's own mounter, which builds a shadow root, adopts the *embedded* plugin's
  * stylesheets and checks the permission — so a document embedded on a canvas is rendered by the
  * document plugin, in its own isolation, with nothing about it known here but its id. That is what
- * makes this work across plugins at all (§2.4.3): this bundle has no idea what a document is.
+ * makes this work across plugins at all: this bundle has no idea what a document is.
  *
  * It is mounted read-only. Excalidraw hands a live embeddable pointer events only once you click into
  * it, and an editor you have to click twice to reach — once for the element, once for the caret — is

@@ -10,8 +10,8 @@ import { probeExternalFetch, probeExternalWebSocket } from "./lib/probes";
 import "./style.css";
 
 /**
- * **This plugin is a test fixture.** It exists so the end-to-end suite can prove the isolation claims
- * in Note.md §2.4 — that a plugin cannot reach an external origin under `connect-src 'self'` (D4),
+ * **This plugin is a test fixture.** It exists so the end-to-end suite can prove the plugin isolation
+ * claims — that a plugin cannot reach an external origin under `connect-src 'self'`,
  * and that its stylesheet cannot escape the shadow root it is mounted into. It is only ever
  * installed in development and has no place on a real instance.
  *
@@ -40,7 +40,7 @@ const probe: ContainerTypeImpl = {
     /**
      * The text projection runs the same two probes the panel does, so a container of this type reads
      * as its result rather than as a description of itself. That makes the isolation claim visible to
-     * anything that only ever sees `toText` — the search index and the agent (Note.md §5).
+     * anything that only ever sees `toText` — the search index and the agent.
      *
      * The WebSocket probe gets a shorter deadline here than in the UI: nobody is watching a spinner,
      * and textification runs on the indexing path where seconds are expensive.
@@ -52,7 +52,7 @@ const probe: ContainerTypeImpl = {
         ]);
         return [
             `Isolation probe: ${ctx.container.value.title.trim() || "Untitled"}`,
-            "Development-only test fixture for Note.md §2.4.",
+            "Development-only test fixture for plugin isolation.",
             `external fetch: ${fetchOutcome}`,
             `external websocket: ${webSocketOutcome}`
         ].join("\n");
@@ -168,8 +168,8 @@ const nest: ContainerTypeImpl = {
  * A place with no view, on purpose.
  *
  * No `render`, which is the whole fixture: the shell asks the plugin what to draw, gets nothing, and
- * has to answer for the container itself. `toText` is still here because §5 asks every type for one
- * and a place that cannot say what is in it is not exempt.
+ * has to answer for the container itself. `toText` is still here because the container contract asks
+ * every type for one, and a place that cannot say what is in it is not exempt.
  */
 const shelf: ContainerTypeImpl = {
     type: "probe-shelf",

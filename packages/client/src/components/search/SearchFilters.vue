@@ -11,7 +11,7 @@ import { Check, Search } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 
 /**
- * The filters the palette has no room for (Note.md §3.6): container type, a subtree, a date range.
+ * The filters the palette has no room for: container type, a subtree, a date range.
  *
  * A row of pills, each opening its own menu — volz-tool's filter bar — rather than the panel of type
  * chips and bare date fields this used to be. The panel was honest and about a third of the start page

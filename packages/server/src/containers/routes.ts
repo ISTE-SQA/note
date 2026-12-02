@@ -48,7 +48,7 @@ function registerDocumentReadRoutes(app: FastifyInstance): void {
     const acl = app.aclService;
 
     /**
-     * The §5 text projection of a container — **the one door** (ADR 0036). What the agent reads, what
+     * The text projection of a container — **the one door** (ADR 0036). What the agent reads, what
      * search tokenises, what an export flattens. `view` is enough: it is the same content the
      * container itself discloses, in a plainer shape.
      *
@@ -58,7 +58,7 @@ function registerDocumentReadRoutes(app: FastifyInstance): void {
      * in `source`, because an empty string reads as an empty container.
      *
      * A **service** calling this is usually composing: it was asked for a container's text, that text
-     * embeds another container, and no plugin may import another (§2.5). Its `ticket` says which walk
+     * embeds another container, and no plugin may import another. Its `ticket` says which walk
      * the read belongs to, and the platform — not the service — decides what is left of that walk's
      * depth and character budget.
      */

@@ -59,7 +59,7 @@ const configSchema = z
             .int()
             .min(1)
             .default(256 * 1024 * 1024),
-        /** Per-user total of referenced bytes. 0 disables the check (Note.md §13.4 is still open). */
+        /** Per-user total of referenced bytes. 0 disables the check. */
         USER_QUOTA_BYTES: z.coerce.number().int().min(0).default(0),
         /**
          * How long an unreferenced blob survives before the collector deletes it. A file container
@@ -133,7 +133,7 @@ const configSchema = z
         /**
          * Command that turns an image into text on stdout, `{}` standing for the file path. Empty
          * disables OCR, which is the default: tesseract is a sidecar, and an instance without one
-         * indexes images by their title alone rather than failing (Note.md §3.6, "best-effort").
+         * indexes images by their title alone rather than failing: OCR is best-effort.
          */
         OCR_COMMAND: z.string().default(""),
 
@@ -171,7 +171,7 @@ const configSchema = z
 
         AUTH_SECRET: z.string().min(8),
         /**
-         * The key container secrets are encrypted with (D3, ADR 0010) — base64, 32 bytes. Empty means
+         * The key container secrets are encrypted with (ADR 0010) — base64, 32 bytes. Empty means
          * "derive one from `AUTH_SECRET`", which keeps a development instance to one secret to manage
          * and is why this is not required.
          *
@@ -311,8 +311,8 @@ const configSchema = z
          * existed rely on.
          *
          * It is worth setting. A service token is the widest credential in the system: it reaches
-         * every container of its declared types, belonging to everybody, without an ACL (D9,
-         * ADR 0010). A credential that broad should not also be a permanent one. Re-issuing is one
+         * every container of its declared types, belonging to everybody, without an ACL
+         * (ADR 0010). A credential that broad should not also be a permanent one. Re-issuing is one
          * admin request and one restart of the service.
          */
         /**
@@ -339,14 +339,14 @@ const configSchema = z
         SEED_ADMIN_PASSWORD: z.string().default(""),
 
         /**
-         * Plugin base URLs installed at boot if they are not installed already (Note.md §2.3).
+         * Plugin base URLs installed at boot if they are not installed already.
          * Comma-separated. This is what makes a fresh checkout and the e2e suite turnkey — without it
          * a new database has no container types beyond `directory`.
          */
         PLUGIN_BOOTSTRAP_URLS: commaList.pipe(z.array(z.url())),
 
         /**
-         * Who answers the agent (Note.md §8.1). `mock` is the development default because a laptop
+         * Who answers the agent. `mock` is the development default because a laptop
          * has no GPU and the end-to-end suite must not need one; `litellm` is every real deployment,
          * where one proxy holds the keys, the budgets and the routing and the platform holds a URL.
          */

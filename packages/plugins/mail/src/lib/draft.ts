@@ -4,7 +4,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
- * A reply that has not been sent is **a container** (§7.6).
+ * A reply that has not been sent is **a container**.
  *
  * It used to be a string in view state: `ctx.view.ref("draft", "")`, which survived a pane being
  * split and nothing else. Close the tab and the reply was gone; open the mail on another machine and
@@ -14,7 +14,7 @@ import type { Container } from "@note/protocol";
  *
  * So a draft is a `mail-draft`: a container with a `document@1` body like every other mail, filed
  * where the reply will go, marked in the tree as unsent, and picked up again by opening it. That is
- * also what makes it the **one thing the agent may do with mail** (§8, CLAUDE.md §4.5) — it creates
+ * also what makes it the **one thing the agent may do with mail** (CLAUDE.md §4.5) — it creates
  * and edits containers, and there is no send tool anywhere for it to reach.
  *
  * **A reply goes into the conversation the mail is already in** (ADR 0027). Every mirrored message is

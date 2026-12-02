@@ -20,7 +20,7 @@ import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from "vu
 let channel: PlatformChannel | undefined;
 
 /**
- * The agent's chats, client side (Note.md §8.1).
+ * The agent's chats, client side.
  *
  * A chat is a **tree of messages**, and this module is the tree plus the one turn that may be running
  * in it. The three things the UI can do to the tree are all pointer work:

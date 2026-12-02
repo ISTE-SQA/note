@@ -5,7 +5,7 @@ import { computed, ref } from "vue";
 import { defaultRoute, orthogonal, pointsOf, runsOf, slideSegment, type Runs } from "../lib/route";
 
 /**
- * One wire, and the bends somebody has put in it (Note.md §8.2, ADR 0037).
+ * One wire, and the bends somebody has put in it (ADR 0037).
  *
  * ### Why a wire needs to be reroutable at all
  *

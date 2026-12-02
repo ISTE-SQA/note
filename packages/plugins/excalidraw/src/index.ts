@@ -10,7 +10,7 @@ import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 
 /**
- * The drawing container type (`Note.md` §7.4, D14).
+ * The drawing container type.
  *
  * Excalidraw is used **unforked**: the published npm package, mounted as it ships, driven through the
  * imperative API it documents. What this plugin adds is everything around it — where the scene lives
@@ -71,7 +71,7 @@ const drawing: ContainerTypeImpl = {
     /** An `.excalidraw` file dropped on the sidebar, as this drawing (`lib/import.ts`). */
     importFile: importDrawing,
 
-    /** The text projection (§5): everything written on the canvas, in z-order. */
+    /** The text projection: everything written on the canvas, in z-order. */
     async toText(ctx) {
         const handle = await ctx.document(ctx.containerId);
         await handle.ready;

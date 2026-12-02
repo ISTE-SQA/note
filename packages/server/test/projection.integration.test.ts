@@ -12,7 +12,7 @@ import { containerReferences, containerRemovals, containers, identities, users }
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * What the server derives from a document's CRDT without a browser (Note.md D2): the title, the
+ * What the server derives from a document's CRDT without a browser: the title, the
  * `container_reference` mirror and the text projection behind `GET /api/containers/:id/text`.
  *
  * The documents here are inserted directly rather than created through {@link ContainerService},
@@ -309,7 +309,7 @@ describe("the container_reference mirror", () => {
 });
 
 /**
- * The half of the loop guard that stops one being written (`Note.md` §3.3). The shell has a second,
+ * The half of the loop guard that stops one being written. The shell has a second,
  * last-resort guard at mount time; this is the one that answers before an embed exists, so a drop can
  * leave a link where an embed would have hung the renderer.
  */

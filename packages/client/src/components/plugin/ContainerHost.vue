@@ -47,7 +47,7 @@ import {
 } from "vue";
 
 /**
- * One container instance, isolated (Note.md §2.4.1).
+ * One container instance, isolated.
  *
  * Every instance gets its own shadow root, its own Vue application and its own error boundary. The
  * shadow root is what stops Excalidraw's or MediaWiki's global CSS from repainting the shell; the
@@ -103,7 +103,7 @@ function markOverlay(open: boolean): void {
 /**
  * What this host is actually showing.
  *
- * A **link** is a second name for a container that lives somewhere else (§2.3), so what gets mounted
+ * A **link** is a second name for a container that lives somewhere else, so what gets mounted
  * is what it points at — resolved here, in the one place every door leads through, rather than at
  * each of them. A tab restored from a saved layout, an embed written by a drag, and a click in the
  * sidebar all arrive with an id and none of them should have to ask whether it is a real one.
@@ -379,7 +379,7 @@ function prepare(
         disposeContext = context.dispose;
         const view = active.impl.render?.(props.mode);
         if (!view) {
-            // A type with nothing to show in this mode (§2.3) — a calendar period, a wiki's files.
+            // A type with nothing to show in this mode — a calendar period, a wiki's files.
             // Not an error: those are places the tree expands, and anything that asked for one here
             // gets a sentence saying so rather than an empty pane.
             context.dispose();

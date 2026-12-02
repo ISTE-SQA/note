@@ -59,7 +59,7 @@ export const ui: UiApi = {
     },
     confirm: (question, options) => requestConfirmation(question, options),
     open(containerId, openOptions) {
-        // The shell's one door (§6.3), and a **temporary** tab unless the caller says otherwise
+        // The shell's one door, and a **temporary** tab unless the caller says otherwise
         // (ADR 0028): a click on something inside a page is a glance, as a single click in the sidebar
         // is, and the next one replaces it rather than piling up beside it.
         //

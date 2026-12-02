@@ -12,7 +12,7 @@ import { emojiCompletions, emojiOptionGlyph } from "./emoji-complete.js";
 import { timestampCommand } from "./timestamp-command.js";
 
 /**
- * Slash commands (§7.1), built on CodeMirror's completion machinery rather than a bespoke popup.
+ * Slash commands, built on CodeMirror's completion machinery rather than a bespoke popup.
  *
  * The reuse is not laziness: completion already handles the parts that are tedious and easy to get
  * subtly wrong — a list that filters as you type, keyboard navigation that does not fight the

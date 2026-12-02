@@ -2,7 +2,7 @@ import { contactSearchArgsSchema, sendInvitationArgsSchema } from "@note/plugin-
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * RocketChat (`Note.md` §7.7): a server the user adds, its channels, and the messages in them.
+ * RocketChat: a server the user adds, its channels, and the messages in them.
  *
  * The same three shapes as mail, for the same reasons (ADR 0010) — a server is an account container
  * with a `configSchema` and a secret; a channel and a message are mirrored containers nobody creates
@@ -11,13 +11,13 @@ import type { PluginManifestInput } from "@note/protocol";
  *
  * **Nothing bulk-loads by itself.** Adding the account mirrors the *rooms* and none of their
  * messages: a room is read when somebody opens it, one page at a time, and kept up to date only from
- * then on. §7.7's "never a sync-all path" is not a preference — a company's RocketChat has years of
+ * then on. "Never a sync-all path" is not a preference — a company's RocketChat has years of
  * messages in a hundred rooms, and this is a mirror, not an archive migration. One room can be asked
  * for in full from its context menu (ADR 0023), which is a person deciding, at a pace the server
  * would not notice, and stoppable.
  *
  * **Files are kept.** RocketChat's retention deletes attachments; a copy that lives here outlives it,
- * which §7.7 calls out as the *especially* important half.
+ * and that is the *especially* important half.
  */
 /**
  * What the agent may draft for a command's form (ADR 0231): `{ field: value }`, a field named as
@@ -77,7 +77,7 @@ export const manifest = {
          * flip a reaction back off.
          *
          * A late edit landing over somebody else's is not a conflict to resolve — mirrors of external
-         * systems are one-way last-write-wins by decision (Note.md §1), and that is as true for a
+         * systems are one-way last-write-wins by decision, and that is as true for a
          * correction written on a train as for one written at a desk.
          */
         deferrable: ["send", "react", "edit"]
@@ -290,7 +290,7 @@ export const manifest = {
             },
             secrets: ["password", "token"],
             /**
-             * The chat half of the platform's contacts (§7.9): the people mirrored from this server,
+             * The chat half of the platform's contacts: the people mirrored from this server,
              * and a direct message as the way to invite one of them.
              *
              * Declared on the *server* rather than on the person, because "who do you know" is a
@@ -307,7 +307,7 @@ export const manifest = {
                 {
                     name: "contacts.sendInvitation",
                     description: "Sends an invitation to somebody here as a direct message.",
-                    // §8 again: the agent may write the guest list and may not tell anybody.
+                    // The agent may write the guest list and may not tell anybody.
                     humanOnly: true,
                     argsSchema: sendInvitationArgsSchema
                 }
@@ -476,7 +476,7 @@ export const manifest = {
         },
         {
             /**
-             * The people on a server, as a folder of them (§7.7, §7.9).
+             * The people on a server, as a folder of them.
              *
              * Beside the room sections rather than inside one: a person is not a room, and the same
              * person is in several of them. Structural, because it is a folder and nothing else —
@@ -502,7 +502,7 @@ export const manifest = {
              * A container rather than a username on a message, because everything a person needs to be
              * — openable, searchable, linkable from a document, invitable to an appointment — is
              * something only a container is here. It is also where the platform's contacts come from
-             * for this plugin (§7.9): a chat user carries an address as well as a handle, so the same
+             * for this plugin: a chat user carries an address as well as a handle, so the same
              * human can be reached either way.
              */
             type: "rocketchat-user",
@@ -541,7 +541,7 @@ export const manifest = {
             name: "Message",
             icon: "message-square",
             creatableIn: ["rocketchat-channel"],
-            // An uploaded file, kept locally because RocketChat's retention will not keep it (§7.7) —
+            // An uploaded file, kept locally because RocketChat's retention will not keep it —
             // and whatever a draft holds, because a message sent from Note *is* its draft (ADR 0025):
             // the table made in the box moves under the message it was written in.
             contains: ["file", "table"],
@@ -555,7 +555,7 @@ export const manifest = {
         },
         {
             /**
-             * A message that has not been sent (§7.7) — what you are in the middle of writing.
+             * A message that has not been sent — what you are in the middle of writing.
              *
              * A draft used to be a string in view state, which survived a pane being split and
              * nothing else: close the tab and the half-typed message was gone. It is a container now
@@ -563,7 +563,7 @@ export const manifest = {
              * real editor over a real document and a message can therefore **embed a container**,
              * which needs an id to point at and somewhere for its rendered copy to be stored.
              *
-             * **`offered`, which is how the agent reaches it.** §8 lets the agent draft a chat message
+             * **`offered`, which is how the agent reaches it.** The agent may draft a chat message
              * and never send one. It creates containers; there is no send tool and no send capability,
              * and the only path to RocketChat's API is a button a person presses. A draft written by
              * the agent turns up in the room's composer, ready to be read and sent by a human.

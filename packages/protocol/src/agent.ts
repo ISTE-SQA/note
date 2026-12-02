@@ -3,7 +3,7 @@ import { idSchema } from "./ids.js";
 import { riskSchema } from "./risk.js";
 
 /**
- * The AI agent (Note.md §8) — a **core platform feature**, not a plugin.
+ * The AI agent — a **core platform feature**, not a plugin.
  *
  * Two halves meet here, and they are deliberately different shapes:
  *
@@ -41,7 +41,7 @@ export type AgentMode = (typeof agentModes)[number];
  *
  * Stored with the node rather than derived, because it is a *record of what happened* — which tools
  * ran, with what arguments, how long they took — and re-deriving it would mean re-running them. The
- * model's reasoning is stored the same way and for the same reason; §8.1 asks for visible thinking,
+ * model's reasoning is stored the same way and for the same reason; thinking is shown to the user,
  * and thinking nobody can read after the fact is a progress bar.
  */
 export const chatStepSchema = z.discriminatedUnion("kind", [
@@ -183,7 +183,7 @@ export const chatNodeSchema = z.object({
     /** Which model answered. Null on user turns and on turns from before a model was recorded. */
     model: z.string().max(200).nullable().default(null),
     error: z.string().max(2000).nullable().default(null),
-    /** Containers this turn was given as context (the view group's open tabs, §8.1). */
+    /** Containers this turn was given as context (the view group's open tabs). */
     context: z.array(idSchema).default([]),
     /**
      * The **document** this message was written into (ADR 0009), once it has settled.
@@ -201,7 +201,7 @@ export const chatNodeSchema = z.object({
 
 export type ChatNode = z.infer<typeof chatNodeSchema>;
 
-/** Where a forked chat came from, so its timeline can say so and link back (§8.1, volz-tool). */
+/** Where a forked chat came from, so its timeline can say so and link back (volz-tool). */
 export const chatForkOriginSchema = z.object({
     containerId: idSchema,
     title: z.string(),
@@ -331,7 +331,7 @@ export const clientAgentSendSchema = z.object({
     parentId: idSchema.nullable(),
     text: z.string().min(1).max(100_000),
     model: z.string().max(200).optional(),
-    /** The view group's open containers (§8.1). Filtered by the ACL guard like any other read. */
+    /** The view group's open containers. Filtered by the ACL guard like any other read. */
     context: z.array(idSchema).max(50).default([])
 });
 
@@ -467,7 +467,7 @@ export const serverApprovalAnsweredSchema = z.object({
 export const agentEventSchema = z.discriminatedUnion("kind", [
     /** The turn was accepted and the user's node is stored. Carries it so other windows can render it. */
     z.object({ kind: z.literal("accepted"), node: chatNodeSchema }),
-    /** Reasoning tokens. Separate from the answer because §8.1 shows them separately. */
+    /** Reasoning tokens. Separate from the answer because the chat shows them separately. */
     z.object({ kind: z.literal("thinking"), delta: z.string() }),
     /** Answer tokens. */
     z.object({ kind: z.literal("delta"), text: z.string() }),

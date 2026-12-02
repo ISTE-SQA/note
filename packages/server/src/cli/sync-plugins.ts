@@ -66,7 +66,7 @@ const firstParty = [
  * The two fixtures, which are **not** first-party plugins and must never reach a real instance.
  *
  * `probe` reaches for an external origin and ships `* { color: red !important }` on purpose, so that
- * the end-to-end suite can prove the two isolation claims in Note.md §2.4 against something that
+ * the end-to-end suite can prove the two plugin isolation claims against something that
  * fights back; `disposable` is one container type drawing one line, so that "this plugin is
  * disabled" is a sentence a test can read on screen. Both say so in their own manifests, and
  * `probe`'s has said "must never be installed on a real instance" since it was written.

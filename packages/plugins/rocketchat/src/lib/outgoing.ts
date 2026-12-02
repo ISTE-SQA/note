@@ -267,7 +267,7 @@ export async function discard(ctx: ContainerContext, roomId: string, entry: Outg
  * The embedded **messages** in what is about to be sent, turned back into RocketChat quotes.
  *
  * Every other kind of embed is left for the renderer: a table or a diagram has nothing to be in a
- * chat message but a picture (D13). A message has — it is one of *theirs*, and the link form is what
+ * chat message but a picture. A message has — it is one of *theirs*, and the link form is what
  * every client on that server draws as a quotation with the author and the time on it.
  *
  * Containers are asked about one at a time and only when there is an embed at all, which is at most a

@@ -14,8 +14,8 @@ export type AvatarSubject = Pick<MessageInfo, "from" | "fromName">;
  *
  * Every other mail client puts a photo here, and every one of them gets it by asking a third party —
  * Gravatar, a corporate directory, the sender's own domain. **This one cannot**, and that is a rule
- * rather than an omission: plugin code is held to `connect-src 'self'` and `img-src 'self'` (D4,
- * ADR 0005), so a browser request to any outside host is not something this plugin is able to make.
+ * rather than an omission: plugin code is held to `connect-src 'self'` and `img-src 'self'` (ADR 0005),
+ * so a browser request to any outside host is not something this plugin is able to make.
  * Nor should it want to — an avatar lookup keyed by an address tells the party answering it which of
  * their mails you are reading and when, which is a tracking pixel wearing a nicer hat.
  *

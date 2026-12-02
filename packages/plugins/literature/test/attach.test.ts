@@ -5,7 +5,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
- * Filing the paper under the citation (§7.10), against a fake platform and a fake arXiv.
+ * Filing the paper under the citation, against a fake platform and a fake arXiv.
  *
  * The properties worth holding: that a second import of the same paper fetches nothing, that a
  * failure leaves no empty file container behind, and that a name chosen by a foreign server cannot
@@ -135,7 +135,7 @@ describe("attaching the PDF", () => {
     /**
      * A paper somebody asked for by name is not a mail attachment: it is the thing they wanted, and
      * greeting it with "this file has not been marked safe" would be the platform doubting a choice
-     * it had just carried out (§3.4).
+     * it had just carried out.
      */
     it("vouches for what it fetched", async () => {
         const platform = fakePlatform();

@@ -5,7 +5,7 @@
  * the word up in the server's commands and **runs** it (`commands.run`) instead of posting it; an
  * app's command usually answers by opening a form (`surface.ts`). The list is mirrored onto the
  * server container by the service (`commands`, from `commands.list`), because the browser cannot ask
- * (D4), and both halves read it through {@link readCommands}.
+ * a host on another origin, and both halves read it through {@link readCommands}.
  *
  * A word after a slash that the server does not know is text, which is what RocketChat does too:
  * `/shrug` is drawn by RocketChat's client and is not in the list as something to run (`clientOnly`),

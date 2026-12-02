@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The workflow canvas (Note.md §8.2, ADR 0037, ADR 0052).
+ * The workflow canvas (ADR 0037, ADR 0052).
  *
  * There is no `containerTypes` here and there will not be. `workflow` is a **platform** type: the
  * server creates the runs, a job executes the graph, the trigger subscriptions are rows in its
@@ -14,7 +14,7 @@ import type { PluginManifestInput } from "@note/protocol";
  * button that starts one. Every one of them is `requirePermission`-checked on the container, exactly
  * as it was when the same code lived in the shell.
  *
- * No backend either: a plugin service exists to reach something the browser may not (D4), and this
+ * No backend either: a plugin service exists to reach something the browser may not, and this
  * plugin reaches nothing at all.
  */
 export const manifest = {

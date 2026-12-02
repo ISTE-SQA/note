@@ -45,9 +45,9 @@ import { computed, ref } from "vue";
 const RAIL_GAP = 4;
 
 /**
- * One view group on the side rail (Note.md §6.1).
+ * One view group on the side rail.
  *
- * The spec asks for two highlights, not one: the **current** group — the one whose layout is on screen
+ * There are two highlights, not one: the **current** group — the one whose layout is on screen
  * — wears the brand colour, and a group that is merely **open** is marked more quietly with the
  * neutral accent. Colour is the whole of the difference: no outline, no border. Both states are a
  * tint rather than a fill, because at this size a filled tile reads as a button that wants pressing

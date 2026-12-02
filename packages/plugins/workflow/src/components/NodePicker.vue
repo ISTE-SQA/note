@@ -6,7 +6,7 @@ import { computed, onBeforeUnmount, ref, type Component } from "vue";
 import TemplatePreview from "./TemplatePreview.vue";
 
 /**
- * What can be added to the canvas (Note.md §8.2, ADR 0037).
+ * What can be added to the canvas (ADR 0037).
  *
  * The list is the server's, assembled per request from what is installed, and it is **the whole of
  * the workflow's vocabulary**: an operation that is not here cannot be put on a canvas. That is how

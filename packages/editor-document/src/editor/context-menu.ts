@@ -8,7 +8,7 @@ import { readClipboardFlavours } from "@note/ui/lib/clipboard";
 import { touchTracker, touchedLast } from "./touch.js";
 
 /**
- * The editor's own right-click menu: cut, copy, paste (§7.1).
+ * The editor's own right-click menu: cut, copy, paste.
  *
  * The browser's menu is replaced rather than extended because the two are not the same list — its
  * entries are about a text field ("Check spelling while typing", "Writing direction") — and because

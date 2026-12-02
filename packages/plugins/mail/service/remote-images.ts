@@ -127,7 +127,7 @@ async function fetchImage(context: MailContext, container: Container, url: strin
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
             return undefined;
         }
-        // A container of its own, exactly like an attachment (§7.6). Once these bytes have
+        // A container of its own, exactly like an attachment. Once these bytes have
         // been fetched they are *ours*: stored where every other byte in this product is
         // stored, permissioned like the message they belong to, and — the point — never
         // asked of the sender again. `remoteUrl` is what makes that reusable, and is how
@@ -160,7 +160,7 @@ async function fetchImage(context: MailContext, container: Container, url: strin
 }
 
 /**
- * The remote images of one message, fetched **here** because the browser must not (D4).
+ * The remote images of one message, fetched **here** because the browser must not.
  *
  * A remote image in a mail is a read receipt: requesting it tells the sender that the mail was
  * opened, when, and from which address. The reader holds them back until a person asks, and

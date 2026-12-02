@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
  * place to put the containers it makes.
  *
  * The place is a single top-level directory called `Tests`. The sidebar draws the private root's
- * contents as its top level (Note.md §6.2), so fixtures dropped there are in the developer's face —
+ * contents as its top level, so fixtures dropped there are in the developer's face —
  * dozens of them per run, mixed in with real work. Inside one folder they are one row, and
  * `globalSetup` deletes that row at the *start* of a run: a failed run leaves its evidence behind to
  * be looked at, and no run inherits the last one's.
@@ -433,8 +433,8 @@ export async function revealRow(page: Page, title: string): Promise<void> {
         .catch(() => undefined);
     /*
      * **Scoped to the tree this scrolls.** It used to look for the row anywhere on the page, which is
-     * the same name in three places: the favourites and the shared section draw `treeitem` rows too
-     * (§6.2). So the moment a test pinned a folder, revealing that folder "succeeded" against the
+     * the same name in three places: the favourites and the shared section draw `treeitem` rows too.
+     * So the moment a test pinned a folder, revealing that folder "succeeded" against the
      * pinned copy — which is always on screen, being in a section of its own above the tree — and the
      * files tree was never scrolled at all. The caller then waited thirty seconds for a row that was
      * below the fold and therefore not in the DOM: `sharing.spec.ts`'s pinning test, whose whole

@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Cross-instance fan-out (Note.md §4). Two browsers editing the same container may be attached to
+ * Cross-instance fan-out. Two browsers editing the same container may be attached to
  * different server processes, so every broadcast goes through here rather than straight to the local
  * socket list.
  *

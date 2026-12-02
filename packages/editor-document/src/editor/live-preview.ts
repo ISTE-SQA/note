@@ -28,7 +28,7 @@ import { decodeEmbed, emojiNamed, matchTimestamp, safeUrl, widthTail } from "@no
 import type { SyntaxNodeRef } from "@lezer/common";
 
 /**
- * Live preview (`Note.md` §7.1): the line under the cursor shows raw markdown, every other line
+ * Live preview: the line under the cursor shows raw markdown, every other line
  * renders.
  *
  * Because ADR 0001 makes markdown source the document itself, this is not a rendering pipeline — it
@@ -251,7 +251,7 @@ function lonePicture(state: EditorState, line: Line): { from: number; to: number
 }
 
 /**
- * Clicking beside a picture selects it (§7.1), which is what a caret is for a picture.
+ * Clicking beside a picture selects it, which is what a caret is for a picture.
  *
  * A caret cannot go *inside* an object, so for the things this editor draws as objects "selected" is
  * what "the cursor is here" means — `embed-select.ts` says the same about cards at length. A picture
@@ -800,8 +800,7 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
  * the rendered view. There, a link alone in a paragraph becomes a full embed. Here it must not: a
  * page holding a lone link to *itself* would mount itself for ever, and unlike `!embed[…]` — which
  * `canEmbed` is asked about before it is ever written — a link can be typed, pasted, or arrive in a
- * mirrored message with nobody to ask. A badge mounts nothing and may point anywhere, which is
- * exactly why §7.1 gives the reference that licence.
+ * mirrored message with nobody to ask. A badge mounts nothing, and so it may point anywhere.
  *
  * **The source comes back on the line being edited**, like a picture's and an emoji's and unlike an
  * embed's. A link has a label somebody wrote and may want to change; `!embed[…]{mode=link}` is a uuid

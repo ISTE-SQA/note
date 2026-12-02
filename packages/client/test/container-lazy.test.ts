@@ -8,7 +8,7 @@ import { effectScope, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The tree, loaded on demand (Note.md §6.2, ADR 0135).
+ * The tree, loaded on demand (ADR 0135).
  *
  * What these pin is the shape of the requests: the roots and the one level under this account's own
  * root on mount, a level when it is opened and not before, a lookup through the batch route so that

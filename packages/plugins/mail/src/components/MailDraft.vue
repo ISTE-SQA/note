@@ -29,7 +29,7 @@ import type { RenderMode } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * An unsent mail (§7.6) — the composer, and the view of a `mail-draft` container.
+ * An unsent mail — the composer, and the view of a `mail-draft` container.
  *
  * One component for both, because they are the same thing: the draft under a conversation is drawn
  * inside the thread, and the same draft opened from the tree is drawn on its own. Nothing here reads
@@ -45,13 +45,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * **What a mail can show is written in; what it cannot is exported rather than dropped.** A table is a
  * `<table>` and a picture an `<img>`, so those types write themselves into the HTML body where they
  * stood, and nothing is rendered for them (ADR 0025). Any other embed is not text; on the way out the
- * platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
+ * platform exports it and it is attached, leaving nothing in the body. What comes out is
  * the record of what was sent — and it is the container type's own best answer rather than a picture,
  * because this composer accepts every MIME type: an event leaves as an appointment, a file as itself,
  * a page as a print. The ⋯ menu on any card overrides that per embed, while it is still a draft.
  *
  * **Sending is a platform action.** The button calls this plugin's service through the platform,
- * which checks that this user may edit the account first. There is no path to it from the agent: §8's
+ * which checks that this user may edit the account first. There is no path to it from the agent: the
  * limit is that the agent may draft and may never send, and it is kept by there being no send tool at
  * all — the agent can make one of these containers and fill it in, and that is the whole of what it
  * can do.

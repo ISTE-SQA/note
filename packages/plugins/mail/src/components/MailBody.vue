@@ -33,7 +33,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * A plain-text mail, and anything mirrored before the HTML was kept, is rendered from that markdown
  * with the platform's own renderer. Same component, no choice to make.
  *
- * Attachments are File containers (§7.6), so they are *embedded* rather than drawn here. The file
+ * Attachments are File containers, so they are *embedded* rather than drawn here. The file
  * plugin already knows how to preview a PDF and how to refuse to show something nobody has marked
  * safe, and mail is not the place to have a second opinion about either.
  */
@@ -112,7 +112,7 @@ const attachments = computed(() =>
 );
 
 /**
- * The calendar pairing (§7.6): a message that is about a date offers to become one.
+ * The calendar pairing: a message that is about a date offers to become one.
  *
  * The detection is the calendar plugin's (`invitation.ts`), and the offer is a bar rather than an
  * action taken quietly, because "there is a date in this mail" is a guess and "put it in my
@@ -216,7 +216,7 @@ async function onAddToCalendar(): Promise<void> {
 const invitations = computed(() => new Set(invitationAttachments(children.value).map((child) => child.id)));
 
 /**
- * An attachment that is the **export of something in here**, drawn as that thing (§7.7).
+ * An attachment that is the **export of something in here**, drawn as that thing.
  *
  * A table or a diagram written into a mail leaves as a rendered file, because SMTP has nowhere to put
  * a container. The copy in `Sent` should still hold the real one — and it can, without a word about it

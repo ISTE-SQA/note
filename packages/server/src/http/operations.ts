@@ -295,7 +295,7 @@ export const operations: Record<SocketOp, Operation> = {
      *
      * The alternative is the CRDT socket, and for a mirrored transcript that is the wrong instrument:
      * a chat room with fifty messages would open fifty live documents to read text that only ever
-     * changes when somebody else's server says it did. `/text` is not the same thing — that is the §5
+     * changes when somebody else's server says it did. `/text` is not the same thing — that is the
      * plain-text projection, with the marks stripped out.
      */
     containerContent: operation({
@@ -469,7 +469,7 @@ export const operations: Record<SocketOp, Operation> = {
     }),
 
     /**
-     * The §5 text projection for many containers at once.
+     * The text projection for many containers at once.
      *
      * The one whose per-item cost is not the platform's: a type the platform does not own answers this
      * from its plugin's service (ADR 0036). Batching the wire does not batch those — there are still a
@@ -533,7 +533,7 @@ export const operations: Record<SocketOp, Operation> = {
              * reasoning first. It was the most expensive route left: 338ms for a hundred containers,
              * against 101ms for their text projections.
              *
-             * A **service** actor keeps the loop: its reach is by container type (D9) rather than by
+             * A **service** actor keeps the loop: its reach is by container type rather than by
              * an ACL, so there is no set to filter and no walk to share.
              */
             if (typeof actor === "string") {
@@ -780,7 +780,7 @@ export const operations: Record<SocketOp, Operation> = {
      *
      * A different question from `/api/search`, deliberately. That one asks the platform's index — this
      * instance, ranked, ACL-checked, instant — and for a mirror the index is a bounded subset by
-     * design (§7.7). This asks somebody else's server, through the plugin that holds its credentials,
+     * design. This asks somebody else's server, through the plugin that holds its credentials,
      * and answers with descriptions rather than containers: a hit here may never have been mirrored,
      * so it has no id in this instance until {@link mirror} is asked for one.
      *
@@ -832,7 +832,7 @@ export const operations: Record<SocketOp, Operation> = {
      *
      * Two things happen here and neither belongs to the plugin. The **permission check** — may this
      * user do this to that container — goes through the same guard as every other one; and the
-     * **forwarding**, because the browser is held to `connect-src 'self'` (D4) and could not reach the
+     * **forwarding**, because the browser is held to `connect-src 'self'` and could not reach the
      * service's origin even if it were trusted to.
      *
      * The plugin id in the path is not taken on faith: the container's own type must belong to that

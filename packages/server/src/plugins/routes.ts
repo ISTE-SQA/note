@@ -63,7 +63,7 @@ function registerUserPluginRoutes(app: FastifyInstance): void {
      * said it was waiting for a signed-in window, which was true of nothing.
      *
      * It says no more than the asset proxy already serves to anybody who asks: which files a bundle
-     * is made of, for bundles the browser downloads unauthenticated by design (§2.3).
+     * is made of, for bundles the browser downloads unauthenticated by design.
      */
     routes.get(
         "/api/plugins/bundles",
@@ -206,7 +206,7 @@ function registerPluginConfigureRoutes(app: FastifyInstance): void {
     );
 }
 
-// --- service tokens (D9) --------------------------------------------------------------------------
+// --- service tokens ----------------------------------------------------------------------------------
 
 /** Issuing a plugin's service token, and the service asking who it is. */
 function registerServiceTokenRoutes(app: FastifyInstance): void {

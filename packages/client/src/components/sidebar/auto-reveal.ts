@@ -184,7 +184,7 @@ async function follow(state: RevealState, id: string | undefined): Promise<void>
 
 /**
  * The one case where following the panes would undo the user's own click: the highlight is on a
- * **link** (§2.3) and what opened is its target. Those are deliberately two different rows, and
+ * **link** and what opened is its target. Those are deliberately two different rows, and
  * the one the user can see — the one they clicked — is where they are in the tree.
  *
  * It used to also skip when the selection *was* the container, on the reasoning that the user had

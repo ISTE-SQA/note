@@ -27,7 +27,7 @@ import * as upstreamRooms from "./upstream-rooms.js";
 import * as messageActions from "./message-actions.js";
 
 /**
- * The RocketChat plugin's backend service (D9, §7.7).
+ * The RocketChat plugin's backend service.
  *
  * The second one, and it is short because the first one paid for the road: accounts, secrets, content
  * writes and the RPC proxy all came with ADR 0010, so what is left here is RocketChat's own API and
@@ -325,7 +325,7 @@ const rpc = serveRpc({
         /**
          * What the chat **server** finds, past the window this instance has mirrored (ADR 0062).
          *
-         * A room's history is fetched a page at a time and only when somebody asks for it (§7.7), so
+         * A room's history is fetched a page at a time and only when somebody asks for it, so
          * the platform's index holds what people have actually read and the rest of a room's years is
          * upstream. `chat.search` reaches it — the same search the RocketChat client's own magnifying
          * glass runs, with the same operators, because the text goes through untouched.
@@ -547,10 +547,10 @@ const rpc = serveRpc({
         /**
          * A room from now back to its first message (ADR 0023).
          *
-         * The exception to §7.7's "never a sync-all path", and it stays an exception by being asked
-         * for: it exists only as a context-menu item on one room, it pages at the speed a reader
-         * would, and it can be stopped. Answered straight away — the fetch outlives the request, and
-         * what the person watches is the room filling in.
+         * The exception to the rule that a mirror never has a sync-all path, and it stays an exception by
+         * being asked for: it exists only as a context-menu item on one room, it pages at the speed a reader
+         * would, and it can be stopped. Answered straight away — the fetch outlives the request, and what the
+         * person watches is the room filling in.
          */
         fetchAll: async (envelope: PluginRpcEnvelope) => {
             const room = await service.client.getContainer(envelope.containerId);

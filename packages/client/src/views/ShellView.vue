@@ -38,7 +38,7 @@ import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
 
 /**
- * The shell (Note.md §6): the side rail, the hierarchical sidebar, and the pane layout in the middle.
+ * The shell: the side rail, the hierarchical sidebar, and the pane layout in the middle.
  *
  * There is no title bar. Everything one used to hold has a better home — the theme is a preference
  * and lives in settings, search and the account are rail buttons next to the other global doors, and
@@ -229,7 +229,7 @@ watch(
         <SideRail />
 
         <div class="flex min-h-0 min-w-0 flex-1">
-            <!-- Toggled from the rail's mark, from Mod+B (§6.1) and from the divider beside it.
+            <!-- Toggled from the rail's mark, from Mod+B and from the divider beside it.
                  `v-if` rather than a width transition: the tree is a live subscription, and a hidden
                  sidebar should not keep reacting to changes nobody can see.
 

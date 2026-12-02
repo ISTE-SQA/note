@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "./ids.js";
 
 /**
- * Export (Note.md D13, §5.2). A container's exportable projection leaves this product as **a MIME
+ * Export. A container's exportable projection leaves this product as **a MIME
  * type**, and there are two ways to produce one.
  *
  * **The render service** loads the container's printable projection in a headless browser and
@@ -15,7 +15,7 @@ import { idSchema } from "./ids.js";
  * of that PDF by any reading. Rendering those was not an approximation, it was the wrong answer in a
  * plausible shape.
  *
- * Both go through one job, one permission check and one blob, because the reason D13 made this a job
+ * Both go through one job, one permission check and one blob, because the reason this is a job
  * rather than a response is unchanged: an export must work with nobody watching. **Where** the type's
  * answer is computed is the type's manifest's to say (ADR 0006): the stored blob itself, the plugin's
  * own service (`container.export`), or — for what only a browser can lay out, and as the fallback for

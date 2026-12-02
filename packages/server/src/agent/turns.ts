@@ -517,7 +517,7 @@ export class AgentTurns {
             turn.id,
             status === "error" ? { kind: "error", node, message: error ?? "The turn failed" } : { kind: "done", node }
         );
-        // The transcript is indexed text like anything else (§3.6), so a chat is findable by what was
+        // The transcript is indexed text like anything else, so a chat is findable by what was
         // said in it. Scheduled rather than written: the index job is debounced per container.
         await this.deps.search.schedule(turn.chatId);
         // The first answer is what a conversation is named from (`nameChat`). Not awaited: the turn is

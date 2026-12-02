@@ -13,7 +13,7 @@ import type { Container, RenderMode } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
- * One wiki page (§7.8): what the mirror translated, rendered by the platform's own renderer.
+ * One wiki page: what the mirror translated, rendered by the platform's own renderer.
  *
  * The container's document holds markdown — the mirror converts the wikitext once, at mirror time
  * (`service/markdown.ts`) — so this component loads it, hands it to `WikiBody` and gets out of the

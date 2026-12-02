@@ -11,7 +11,7 @@ import { parseBibtex } from "../src/lib/bibtex.js";
 import { describe, expect, it } from "vitest";
 
 /**
- * The import path (§7.10), against recorded answers rather than the internet: a suite that fetches
+ * The import path, against recorded answers rather than the internet: a suite that fetches
  * `doi.org` fails on a train, and what is being tested here is the reading, not the network.
  *
  * `assertFetchable` is stubbed for the same reason — it resolves hostnames, and the point of its own

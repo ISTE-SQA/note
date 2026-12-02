@@ -8,7 +8,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallo
 const PdfViewer = defineAsyncComponent(() => import("../components/PdfViewer.vue"));
 
 /**
- * The exportable projection (§5, D13): what the render service loads to turn a file container into a
+ * The exportable projection: what the render service loads to turn a file container into a
  * PDF, an SVG or a PNG.
  *
  * Static by construction — no toolbar, no page navigation, no upload affordance — because the render

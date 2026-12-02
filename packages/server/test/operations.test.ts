@@ -311,7 +311,7 @@ describe("searching the system behind a mirror", () => {
     });
 
     it("offers no way to push anything upstream", () => {
-        // §8's rule, stated by absence: pull, never push. A `send` here would be one line and is the
+        // The agent's rule, stated by absence: pull, never push. A `send` here would be one line and is the
         // line this test exists to stop somebody adding.
         expect(operations.map((entry) => entry.name)).toEqual(["search_upstream", "mirror_upstream"]);
     });

@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * Literature sources (`Note.md` §7.10): "optional file, link, DOI, BibTeX entry — roughly JabRef's
+ * Literature sources: "optional file, link, DOI, BibTeX entry — roughly JabRef's
  * model", with `embed` rendering a compact citation.
  *
  * **Two types: a source, and a library to keep sources in.** This file used to argue against the
@@ -42,7 +42,7 @@ export const manifest = {
     backend: {
         // Overridden at build time by LITERATURE_SERVICE_URL; this is where `npm run dev` puts it.
         // The service exists for one reason: `doi.org`, arXiv and Open Library are foreign origins,
-        // and plugin code in the browser is held to `connect-src 'self'` (D4). It watches nothing,
+        // and plugin code in the browser is held to `connect-src 'self'`. It watches nothing,
         // so it asks for no events.
         baseUrl: process.env.LITERATURE_SERVICE_URL ?? "http://127.0.0.1:4314",
         events: []
@@ -62,7 +62,7 @@ export const manifest = {
              * `contains: ["literature"]` is the promise the view is built on, and it is enforced by
              * the platform rather than by this plugin: a drop, a paste, a move or an agent that tries
              * to put something else here is refused by the same guard that refuses every other
-             * misplacement (§2.3).
+             * misplacement.
              */
             type: "literature-library",
             // Its text is the bibliography — every source on the shelf — each already indexed under the container it belongs to,

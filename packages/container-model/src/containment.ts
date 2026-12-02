@@ -1,5 +1,5 @@
 /**
- * Where a container may live (Note.md §2.3) — **one rule, three askers**.
+ * Where a container may live — **one rule, three askers**.
  *
  * The rule itself is two lines and has never been in doubt: the child names the parent types it goes
  * in, the parent names the child types it takes, and a placement needs both. What was in doubt is

@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The document container type (`Note.md` §7.1) — the platform's keystone type, and the first one
+ * The document container type — the platform's keystone type, and the first one
  * whose state lives in a CRDT document rather than in its row.
  *
  * The `crdt` section tells the platform what the document's bytes mean: one `text` container named

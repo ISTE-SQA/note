@@ -33,7 +33,7 @@ import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
 /**
- * Opening a container: a tab in the focused pane of the current view group (§6.3).
+ * Opening a container: a tab in the focused pane of the current view group.
  *
  * This is the shell's single door. The palette, the full search view, a notification's action, a
  * sidebar row and a plugin's `ui.open` all come through here, so "what opening means" is decided once
@@ -125,7 +125,7 @@ export async function openContainer(containerId: string, options: OpenOptions = 
         select(containerId);
     }
     /**
-     * A **link** (§2.3) is a way to reach something, so following one opens what it points at. The
+     * A **link** is a way to reach something, so following one opens what it points at. The
      * highlight stays on the row that was clicked — that is where the user is in the tree, and moving
      * it to a target three folders away would scroll the sidebar out from under them.
      */

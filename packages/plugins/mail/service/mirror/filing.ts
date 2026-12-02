@@ -331,7 +331,7 @@ export class MailFiler {
 
     /** The link that gives `mail` its row in `folder`, naming `conversationId` and dated by the mail. */
     async rowFor(folder: Container, mail: Container, conversationId: string): Promise<Container> {
-        // No title: a link's title is its target's (§2.3), and a copy taken now is a copy that goes
+        // No title: a link's title is its target's, and a copy taken now is a copy that goes
         // stale the first time the subject is corrected. The **dates** are copied, because those the
         // platform cannot take from a target: a row is ordered by its own `sourceUpdatedAt`, and a
         // link left without one is dated the moment the mirror wrote it — so a folder ordered newest
@@ -470,7 +470,7 @@ export class MailFiler {
     }
 
     /**
-     * Tells the platform a mail arrived, so that workflows watching for one run (§8.2, ADR 0037).
+     * Tells the platform a mail arrived, so that workflows watching for one run (ADR 0037).
      *
      * **After the body is written**, deliberately: the first thing a graph does with a mail is read
      * it, and a trigger fired before `writeContent` would hand a workflow a container whose text is
@@ -523,7 +523,7 @@ export class MailFiler {
     /**
      * The sender's own HTML, kept beside the markdown so the reader can draw the mail as it was sent.
      *
-     * Marked **unsafe**, like an attachment and for the same reason (§3.4): nobody here chose to
+     * Marked **unsafe**, like an attachment and for the same reason: nobody here chose to
      * receive it, and it is a document written by a stranger. What that flag buys is at the other end
      * — the reader will not load anything remote out of it until a person says to.
      *
@@ -548,7 +548,7 @@ export class MailFiler {
         }
     }
 
-    /** The attachments of one message, as File containers (§7.6). Anything already stored is skipped. */
+    /** The attachments of one message, as File containers. Anything already stored is skipped. */
     async storeAttachments(container: Container, message: MailMessage): Promise<void> {
         if (message.attachments.length === 0) {
             return;
@@ -572,7 +572,7 @@ export class MailFiler {
             });
             const blob = await this.deps.client.uploadBlob(file.id, attachment.content, {
                 contentType: attachment.contentType,
-                // Nobody chose this file (§3.4). It is marked unsafe until a person says otherwise,
+                // Nobody chose this file. It is marked unsafe until a person says otherwise,
                 // which is the one thing the file plugin's viewer asks before rendering it.
                 safety: "unsafe"
             });

@@ -12,7 +12,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
  * that moves is not a stale sentence in a transcript.
  *
  * It is mounted through `ctx.ui.embed`, which is the only way an embed crosses plugins: this file
- * knows that events exist and knows nothing about how one is drawn (§2.5, §5).
+ * knows that events exist and knows nothing about how one is drawn.
  *
  * Whether the invitation is one of ours is `calendar.readInvitation`'s answer, not a rule reproduced
  * here — the `UID` convention belongs to the calendar. An invitation from a stranger's Outlook

@@ -10,7 +10,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Extension } from "@codemirror/state";
 
 /**
- * What a *document* adds to the editor's own container gestures (§7.1).
+ * What a *document* adds to the editor's own container gestures.
  *
  * Embedding, referencing and making a table are `@note/editor-document`'s now, because a mail reply
  * and a chat message need exactly the same three commands and the same drop handler — see

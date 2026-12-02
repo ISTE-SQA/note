@@ -3,7 +3,7 @@ import { ChevronRight } from "@lucide/vue";
 import { computed } from "vue";
 
 /**
- * One of the stacked sections the sidebar is made of (§6.2): a header you can click to collapse, and
+ * One of the stacked sections the sidebar is made of: a header you can click to collapse, and
  * a body that either fills the column or is as tall as its content, up to a ceiling somebody dragged.
  *
  * VS Code's arrangement, deliberately, down to the details people rely on without noticing: the whole

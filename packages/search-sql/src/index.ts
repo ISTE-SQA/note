@@ -1,7 +1,7 @@
 /**
  * The parts of full-text search that **two Postgres databases must agree on** (ADR 0041).
  *
- * There are two now. The platform's is Postgres behind an ACL join (D6); the desktop app's is PGlite
+ * There are two now. The platform's is Postgres behind an ACL join; the desktop app's is PGlite
  * — Postgres compiled to WebAssembly — holding a projection of what the server has already told this
  * machine. That second one exists so that search survives a launch and can be scoped to a subtree
  * offline, which [ADR 0041](../../docs/adr/0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md) could not do

@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * HyLiMo diagrams (`Note.md` §7, D14): a UML diagram that is a *program*.
+ * HyLiMo diagrams: a UML diagram that is a *program*.
  *
  * The type it adds is deliberately narrow. A HyLiMo diagram is one SyncScript source and the picture
  * that source makes — the two are the same object, edited from either end, which is the whole idea of

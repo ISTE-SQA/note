@@ -15,7 +15,7 @@ export interface EmbedRef {
     containerId: string;
     mode: EmbedMode;
     /**
-     * How wide *this one* embed should be, as a percentage of the space it is offered (§7.1).
+     * How wide *this one* embed should be, as a percentage of the space it is offered.
      *
      * Absent means "however wide this type of thing is normally", which is a question for the
      * container type and its host — a calendar event is the size of an appointment, a drawing takes
@@ -29,7 +29,7 @@ export interface EmbedRef {
     width?: number;
     /**
      * The MIME type **this one** embed leaves as, when the text it is in is sent somewhere outside
-     * this product (§7.6, §5.2).
+     * this product.
      *
      * Absent — and almost always absent — means the container type's own first choice that the far
      * end accepts, which is the answer for everything nobody has thought about: an event goes as an

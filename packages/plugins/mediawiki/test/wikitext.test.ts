@@ -2,7 +2,7 @@ import { embeddedFiles, linkedPages, parseWikitext, type Block, type ListBlock }
 import { describe, expect, it } from "vitest";
 
 /**
- * The renderer is the feature (§7.8), so these are about what wikitext *means* rather than about
+ * The renderer is the feature, so these are about what wikitext *means* rather than about
  * what the component draws: get the AST right and the drawing is a `v-for`.
  */
 

@@ -1,7 +1,7 @@
 import type { Container } from "@note/protocol";
 
 /**
- * What a file container keeps in its `config` (§7.2). The bytes are in object storage; this is the
+ * What a file container keeps in its `config`. The bytes are in object storage; this is the
  * pointer to them plus the three facts a viewer needs before it has fetched anything — enough to
  * decide between an `<img>`, a PDF canvas and a typed card, and to draw the card without a round trip.
  *

@@ -15,7 +15,7 @@
  * which is the four that carry behaviour rather than content.
  *
  * It is here, in `editor-document`, because this is where the splice happens and because a plugin may
- * not import another plugin (§2.5): the mail plugin's own sanitiser reads a *stranger's* mail for a
+ * not import another plugin: the mail plugin's own sanitiser reads a *stranger's* mail for a
  * sandboxed frame, which is a different question with a different answer, and a copy of it here would
  * be a second answer to drift from the first.
  */

@@ -58,7 +58,7 @@ export async function writeRoom(
     const self = await source.whoami().catch(() => undefined);
 
     // Everybody this read had to look at, not only who spoke in this pass. The people folder is the
-    // account's address book (§7.9), and nobody leaves it: someone who spoke long ago already has
+    // account's address book, and nobody leaves it: someone who spoke long ago already has
     // a person there, and a full pass refreshes everybody in it (`syncPeople`).
     for (const message of stored.values()) {
         const username = textAt(message, "username");
@@ -222,8 +222,8 @@ export async function storedMessages(
 /**
  * A message that is already here and has changed upstream: an edit, or somebody reacting to it.
  *
- * One-way and last-write-wins, silently, which is the rule for every mirror in this product
- * (D3): what RocketChat says is what this shows, and there is no version of this that asks.
+ * One-way and last-write-wins, silently, which is the rule for every mirror in this product:
+ * what RocketChat says is what this shows, and there is no version of this that asks.
  */
 async function updateMessage(
     io: MirrorIo,

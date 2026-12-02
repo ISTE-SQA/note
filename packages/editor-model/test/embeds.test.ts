@@ -139,7 +139,7 @@ describe("findEmbeds", () => {
 });
 
 /**
- * The format one embed leaves as, when the text it is in is sent (§5.2).
+ * The format one embed leaves as, when the text it is in is sent.
  *
  * It lives in the source for the same reason a width does (ADR 0001): it moves with the text under a
  * CRDT splice, undoes in one operation, and copies by being copied. It also gets its own lifetime

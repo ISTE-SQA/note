@@ -17,7 +17,7 @@ import { MAX_PINNED, offsetToClear, pinnedRows, stickyCap, stickyShape, type Pin
 /**
  * A window over a flat list of tree rows — the virtualisation, and nothing else.
  *
- * It was `ContainerTree`'s until the sidebar grew a second and a third tree (§6.2). All three have the
+ * It was `ContainerTree`'s until the sidebar grew a second and a third tree. All three have the
  * same problem and it is the one `flatten.ts` describes: a level with eight thousand things in it must
  * not mount eight thousand components before the first row can be painted. A favourite is now
  * expandable, so "the favourites are only ever a handful of rows" stopped being true the moment

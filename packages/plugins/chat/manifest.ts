@@ -1,14 +1,14 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The agent's chat (Note.md §8.1, ADR 0009, ADR 0052).
+ * The agent's chat (ADR 0009, ADR 0052).
  *
  * No `containerTypes`. `chat` is a **platform** type and has to be: the server creates the container,
  * a job runs the turn, every settled message is written into a document by a projection (ADR 0009),
  * and `GET /containers/:id/text` answers from the transcript rows with no browser in sight. What was
  * never the platform's business is the *picture* of it — and the argument that kept it there ("the
  * agent's authority is the user's whole ACL, which no plugin may hold") is about the **runner**, not
- * about a view that acts as the signed-in user like every other plugin frontend (§2.4.3).
+ * about a view that acts as the signed-in user like every other plugin frontend.
  *
  * Three declarations, and they are exactly the three things a conversation needs from the platform:
  *

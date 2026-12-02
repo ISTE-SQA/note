@@ -4,12 +4,12 @@ import { idSchema } from "./ids.js";
 import { riskSchema } from "./risk.js";
 
 /**
- * The plugin manifest (Note.md §2.3) and the registry DTOs around it.
+ * The plugin manifest and the registry DTOs around it.
  *
  * A plugin is identified by a **URL**. Installing it fetches `<url>/plugin.json`, validates it with
  * {@link pluginManifestSchema} and stores the result; from then on the platform serves the plugin's
  * assets from its own origin through `/api/plugins/:pluginId/assets/*`. Nothing in the browser ever
- * talks to the plugin's origin directly — that is what keeps `connect-src 'self'` (D4) truthful.
+ * talks to the plugin's origin directly — that is what keeps `connect-src 'self'` truthful.
  */
 
 /** A JSON Schema document. The platform never interprets these; the settings dialog renders them. */
@@ -33,7 +33,7 @@ const assetPath = z
 const assetGlob = assetPath;
 
 export const capabilityDeclarationSchema = z.object({
-    /** Dotted, globally unique: `calendar.createEvent`. Requested by name through the platform (§2.5). */
+    /** Dotted, globally unique: `calendar.createEvent`. Requested by name through the platform. */
     name: z
         .string()
         .min(1)
@@ -43,7 +43,7 @@ export const capabilityDeclarationSchema = z.object({
     /** JSON Schema for `invoke`'s argument. Advisory: the provider validates, the platform routes. */
     argsSchema: jsonSchemaSchema.optional(),
     /**
-     * This one may only be reached from something a **person** did (§8, D14) — the spelling of
+     * This one may only be reached from something a **person** did — the spelling of
      * `risk: "never"` for a capability, kept because it says the useful thing: not "this is
      * dangerous" but "a person must be the one who did it".
      *
@@ -52,7 +52,7 @@ export const capabilityDeclarationSchema = z.object({
      */
     humanOnly: z.boolean().optional(),
     /**
-     * This one is implemented **in the browser** (§2.5) and there is no service handler for it.
+     * This one is implemented **in the browser** and there is no service handler for it.
      *
      * A statement about where the code is, not about who may call it — which is why it is not
      * {@link humanOnly}, whose answer happens to be the same and whose reason is not. What it buys is
@@ -296,7 +296,7 @@ export const containerTypeManifestSchema = z.object({
      * sits.** A mirrored mail, a wiki page, a chat message, a section of a document.
      *
      * The tree is full of containers a person did not make. Most of them arrive by mirroring — one-way
-     * and last-write-wins, silently (D3) — and the rest are projections of something else in this
+     * and last-write-wins, silently — and the rest are projections of something else in this
      * instance: a `document.section` exists because a heading was typed and is renamed by the
      * projection whenever that heading changes. What the two have in common is the thing the sidebar
      * needs to know: **the row's identity is not this instance's to edit.**
@@ -450,7 +450,7 @@ export const containerTypeManifestSchema = z.object({
         .default([]),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
-    /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */
+    /** JSON Schemas the AI agent uses to create and edit containers of this type. */
     agentSchema: z
         .object({
             create: jsonSchemaSchema.optional(),
@@ -529,7 +529,7 @@ export const pluginFrontendSchema = z.object({
 });
 
 export const pluginBackendSchema = z.object({
-    /** Where the plugin's service lives. Only ever called server-side (D9). */
+    /** Where the plugin's service lives. Only ever called server-side. */
     baseUrl: z.url(),
     /** Platform events the service wants pushed to it over its authenticated WebSocket. */
     events: z.array(z.string().min(1).max(120)).default([]),
@@ -553,7 +553,7 @@ export const pluginBackendSchema = z.object({
 });
 
 /**
- * A workflow trigger this plugin can fire (Note.md §8.2, ADR 0037 item 5).
+ * A workflow trigger this plugin can fire (ADR 0037 item 5).
  *
  * Declared here and delivered through `POST /api/plugin/triggers` — the platform matches it against
  * the subscriptions in `workflow_trigger` and starts the runs. A plugin never names a workflow: it
@@ -686,7 +686,7 @@ export const pluginManifestSchema = z.object({
      * operation or a call to a service of its own.
      *
      * It is a grant and it is narrow on purpose. A frontend plugin already acts as the user and every
-     * route it could reach goes through `requirePermission` (§2.4.3), so this is not a privilege it
+     * route it could reach goes through `requirePermission`, so this is not a privilege it
      * could not otherwise have — it is a *declaration*, so that what a bundle can reach is readable
      * in its manifest rather than discovered by watching the network tab. The shell refuses a request
      * outside the prefixes, and the token never crosses into plugin code either way.
@@ -723,7 +723,7 @@ export const pluginManifestSchema = z.object({
         })
         .optional(),
     /**
-     * Rendered as this plugin's section of the settings dialog (§6.4), in two groups.
+     * Rendered as this plugin's section of the settings dialog, in two groups.
      *
      * `schema` is the **installation's** — one set of values, written by an admin, applied to
      * everybody: which IMAP host this deployment trusts, how often to mirror. `userSchema` is
@@ -929,7 +929,7 @@ export const pluginChangedSchema = z.object({
 export type PluginChanged = z.infer<typeof pluginChangedSchema>;
 
 /**
- * A plugin service's WebSocket handshake (D9). Services authenticate with their scoped token rather
+ * A plugin service's WebSocket handshake. Services authenticate with their scoped token rather
  * than a user's access token, and receive only the events their manifest declares, filtered to the
  * container types they own — they are not a user and have no ACL of their own.
  */
@@ -970,7 +970,7 @@ export type PluginIdentity = z.infer<typeof pluginIdentitySchema>;
  * folder, post this message.
  *
  * It goes through the platform (`POST /api/plugins/:pluginId/rpc`) rather than over the wire directly,
- * for two reasons that are both non-negotiable. The browser is held to `connect-src 'self'` (D4), so
+ * for two reasons that are both non-negotiable. The browser is held to `connect-src 'self'`, so
  * it could not reach the service's origin if it wanted to; and the permission question — may *this
  * user* act on *that container* — is answered by `requirePermission` like every other one, in the
  * guard, before anything is forwarded.

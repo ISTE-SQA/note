@@ -24,7 +24,7 @@ import { ChevronRight, CornerDownLeft, Folder, Loader2, Search } from "@lucide/v
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component } from "vue";
 
 /**
- * Choosing a container: **one field, and a list under it** (§3.6).
+ * Choosing a container: **one field, and a list under it**.
  *
  * The shape is VS Code's quick open, and for its reasons. What was here before was a dialog — title,
  * description, a bordered list box, a breadcrumb strip, a footer with two buttons — for a question with
@@ -102,7 +102,7 @@ watch(
 watch(query, (value) => (controller.term.value = value));
 
 /**
- * A **link** is a second name for a container somewhere else (§2.3), so both questions this component
+ * A **link** is a second name for a container somewhere else, so both questions this component
  * asks — may it be chosen, may it be opened — are questions about the target.
  */
 function subjectOf(container: Container): Container {

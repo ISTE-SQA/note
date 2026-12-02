@@ -6,10 +6,10 @@ import { defineAsyncComponent, type Component } from "vue";
  *
  * The list used to have three entries and an argument for each; it is being emptied (ADR 0052),
  * because the argument was wrong. It ran: a workflow's runner calls the operation registry as the
- * person who owns the graph, which is the user's whole ACL, and §2.4 says no plugin may ever be
+ * person who owns the graph, which is the user's whole ACL, and no plugin may ever be
  * handed that — therefore the canvas belongs in the shell. The second half does not follow from the
  * first. The *runner* is the platform's and stays there; the **picture** of it acts as the signed-in
- * user, which is what §2.4.3 says a plugin frontend does anyway. `workflow` left first and `chat`
+ * user, which is what a plugin frontend does anyway. `workflow` left first and `chat`
  * followed it, for the same reason.
  *
  * What is left is `document.section` (ADR 0011) and `document.code` (ADR 0084), and they are here on a

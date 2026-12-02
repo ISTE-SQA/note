@@ -69,7 +69,10 @@ export async function ensure(type, title, parentId, config) {
     return { container, created: true };
 }
 
-/** Uploads bytes as a blob of `containerId`, in the two steps §3.4 describes. Returns the blob id. */
+/**
+ * Uploads bytes as a blob of `containerId`, in two steps: register its hash, then send the bytes if the
+ * instance does not have them yet. Returns the blob id.
+ */
 export async function upload(containerId, bytes, contentType, role) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const ticket = await api("/api/blobs", {

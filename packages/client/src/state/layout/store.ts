@@ -80,7 +80,7 @@ export const activeTabId: ComputedRef<string | undefined> = computed(() => {
 
 /**
  * The container the focused pane is showing — the answer to "where am I?" for anything outside the
- * panes that wants to keep up with them, which so far is the sidebar following along (§6.2).
+ * panes that wants to keep up with them, which so far is the sidebar following along.
  *
  * `undefined` for a blank tab, the start page and the agent's own tab: those are places in the shell,
  * not places in the tree, and a follower should stay where it is rather than clear itself.

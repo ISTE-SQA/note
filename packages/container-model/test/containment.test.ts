@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { placementAllowed, type Placement } from "../src/containment.js";
 
 /**
- * Where a container may live (Note.md §2.3), as the one function three callers ask.
+ * Where a container may live, as the one function three callers ask.
  *
  * The rule was written out three times before ADR 0037 — in the server's registry, in the shell's
  * type cache, and nowhere at all in the workflow planner, which is why a workflow could only discover

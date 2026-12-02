@@ -13,8 +13,8 @@ import type { LoroDoc } from "loro-crdt";
  *
  * ## Why the elements are one map keyed by id
  *
- * D14 says it in a line — "element-level Loro map keyed by id holding serialized element +
- * `version`/`versionNonce`" — and every part of that line is load bearing.
+ * The shape fits in a line — an element-level Loro map keyed by id, holding the serialised element and
+ * its `version`/`versionNonce` — and every part of that line is load bearing.
  *
  * A drawing is a *set* of independent things, not a sequence: two people drawing at the same time are
  * almost always touching different elements, and keying by id means those two edits never meet. A list
@@ -227,8 +227,8 @@ export function readStamps(doc: LoroDoc): Map<string, string> {
  *
  * **That is a decision about the log, not about what a colleague sees.** Watching a stroke appear only
  * when it is finished is what this looked like from the other side, and it is fixed where it belongs —
- * the growing element is published on the `presence` channel, which is relayed and never persisted
- * (§4), so nothing here changes and nobody waits. `presence.ts` carries it and `binding.ts` merges it;
+ * the growing element is published on the `presence` channel, which is relayed and never persisted,
+ * so nothing here changes and nobody waits. `presence.ts` carries it and `binding.ts` merges it;
  * this function's only part is that a *borrowed* element is in the scene and must never be written to
  * the document, which is why `skip` is a set rather than the one id it used to be.
  *
@@ -329,7 +329,7 @@ export function isEmpty(doc: LoroDoc): boolean {
 }
 
 /**
- * The text projection (§5): what the search index and the agent see of a drawing.
+ * The text projection: what the search index and the agent see of a drawing.
  *
  * Everything written on the canvas, in z-order, one line each — text elements, the labels bound to
  * shapes (which are text elements of their own) and frame names. Shapes without words contribute

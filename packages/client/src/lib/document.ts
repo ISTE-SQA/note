@@ -16,7 +16,7 @@ import { LoroDoc, VersionVector } from "loro-crdt";
 import { ref, watch, type Ref } from "vue";
 
 /**
- * The client's half of the CRDT layer (Note.md §3.2, ADR 0001). The server has been a full Loro peer
+ * The client's half of the CRDT layer (ADR 0001). The server has been a full Loro peer
  * since Milestone 1; this is the transport and the lifecycle in front of it, and nothing more — it
  * knows what a document *is* only well enough to ship its bytes.
  *

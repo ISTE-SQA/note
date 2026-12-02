@@ -217,7 +217,7 @@ test.describe("the container tree", () => {
         await row(page, title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Add to favourites" }).click();
 
-        // A section of its own at the top of the sidebar (§6.2), holding a tree row like any other —
+        // A section of its own at the top of the sidebar, holding a tree row like any other —
         // it expands, and its expansion is the row's own rather than the container's.
         const favourites = page.getByTestId("favourites");
         await expect(favourites.getByRole("treeitem", { name: title, exact: true })).toBeVisible();

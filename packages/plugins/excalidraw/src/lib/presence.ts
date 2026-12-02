@@ -5,7 +5,7 @@ import type { DocumentHandle } from "@note/plugin-api";
 import { watch } from "vue";
 
 /**
- * Who else is on this canvas, and where their pointer is (§7.4).
+ * Who else is on this canvas, and where their pointer is.
  *
  * The transport is the platform's presence channel — the same one the document editor's cursors ride
  * on — rather than Excalidraw's collaboration server, which does not exist here: this product has one
@@ -32,7 +32,7 @@ const POINTER_INTERVAL_MS = 80;
  * The whole element travels every time — a presence state is last-write-wins and a peer who arrives
  * mid-stroke has to be able to draw it from one frame — so a freehand stroke costs its own length
  * again on every frame it is sent. **None of it is persisted**, which is the whole reason this is
- * allowed to exist at all (§4, and see `scene.ts` on why the document does not carry it), but a
+ * allowed to exist at all (see `scene.ts` on why the document does not carry it), but a
  * twenty-second scribble is still somebody's uplink.
  *
  * Past the cap the stroke simply stops updating on the other screens and lands whole when it is

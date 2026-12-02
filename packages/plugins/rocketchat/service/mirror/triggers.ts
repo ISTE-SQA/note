@@ -9,8 +9,8 @@ import type { newReactions } from "./messages.js";
 import { textAt, type MirrorIo } from "./platform.js";
 
 /**
- * Telling the platform what happened in a mirrored room, so that workflows watching it run (§8.2,
- * ADR 0037): a message arrived, somebody reacted to one.
+ * Telling the platform what happened in a mirrored room, so that workflows watching it run (ADR 0037): a
+ * message arrived, somebody reacted to one.
  *
  * A module of its own because it is the mirror's only outward effect besides the containers it writes,
  * and what it reports is read back from what the mirror holds rather than from RocketChat.
@@ -36,7 +36,7 @@ export async function announceReactions(
 }
 
 /**
- * Tells the platform somebody reacted, so that workflows watching for one run (§8.2, ADR 0037).
+ * Tells the platform somebody reacted, so that workflows watching for one run (ADR 0037).
  *
  * One event per **person per emoji**, because that is what a person did: three people putting 📌
  * on the same message is three things happening, and a workflow that files it wants to know which
@@ -78,7 +78,7 @@ async function announceReaction(
 }
 
 /**
- * Tells the platform a message arrived, so that workflows watching a room run (§8.2, ADR 0037).
+ * Tells the platform a message arrived, so that workflows watching a room run (ADR 0037).
  *
  * **After the message is fully stored** — body and attachment both — because the first thing a
  * graph does with a message is read it, and a trigger fired earlier would hand a workflow a

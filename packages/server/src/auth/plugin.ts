@@ -264,7 +264,7 @@ export const authPlugin = fp(
         });
 
         /**
-         * Plugin services (D9) authenticate with their own scoped token, never a user's. The result is
+         * Plugin services authenticate with their own scoped token, never a user's. The result is
          * put on `request.service` and deliberately *not* on `request.principal`: a service must never
          * be mistaken for a user by anything downstream, least of all the ACL guard.
          */
@@ -277,7 +277,7 @@ export const authPlugin = fp(
         });
 
         /**
-         * The container routes a plugin service shares with the browser (D9): either credential is
+         * The container routes a plugin service shares with the browser: either credential is
          * accepted, and the token's own namespace decides which — `note_svc_` is a service token, and
          * anything else is verified as a user's access token exactly as `requireUser` does. Sniffing
          * rather than falling back matters: a failed service token must not go on to be tried as a

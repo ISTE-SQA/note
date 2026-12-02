@@ -14,17 +14,18 @@ import {
 import { entries, record, str, type AnyMap } from "./plain-map.js";
 
 /**
- * The `chat@1` CRDT layout (Note.md §3.2, §8.1, ADR 0009).
+ * The `chat@1` CRDT layout (ADR 0009).
  *
  * ### Why this exists
  *
- * A chat's transcript was the one deliberate exception to D2 — `chat` and `chat_message` rows rather
- * than a Loro document — and ADR 0009 gave two reasons that were both true when it was written:
- * streaming would have been a write per token, and the shapes the transcript needs (a node tree with
- * an active-child pointer per level) would have been modelled inside a CRDT with no opinion about
- * them. Neither survived. ADR 0009 moved the write cadence to the **round boundary**, so a turn
- * already writes at exactly the rate this document does; and `workflow@1` has since demonstrated the
- * layout for a server-authored pointer graph, which is what a transcript is.
+ * A chat's transcript was the one deliberate exception to content living in a CRDT document — `chat`
+ * and `chat_message` rows rather than a Loro document — and ADR 0009 gave two reasons that were both
+ * true when it was written: streaming would have been a write per token, and the shapes the
+ * transcript needs (a node tree with an active-child pointer per level) would have been modelled
+ * inside a CRDT with no opinion about them. Neither survived. ADR 0009 moved the write cadence to the
+ * **round boundary**, so a turn already writes at exactly the rate this document does; and
+ * `workflow@1` has since demonstrated the layout for a server-authored pointer graph, which is what a
+ * transcript is.
  *
  * ### The layout
  *

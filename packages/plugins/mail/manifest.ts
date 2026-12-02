@@ -2,7 +2,7 @@ import { contactSearchArgsSchema, sendInvitationArgsSchema } from "@note/plugin-
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * Mail (`Note.md` §7.6, D11), as four container types and a backend service.
+ * Mail, as four container types and a backend service.
  *
  * **An account is something a user adds**, more than once: a work mailbox and a private one are two
  * containers, configured separately, sitting wherever their owner put them. That is why the account
@@ -229,7 +229,7 @@ run: there is no such operation, in a graph or anywhere else.`
             // Not structural any more: an account *is* the mail client — the rail of folders, the list
             // and the mail beside it — and a place the shell refuses to open is a place nobody can use
             // as one. Its folders are still in the tree and still open there, which is the same trade
-            // the RocketChat server made (§7.7) for the same reason.
+            // the RocketChat server made for the same reason.
             structural: false,
             referencable: true,
             /**
@@ -305,7 +305,7 @@ run: there is no such operation, in a graph or anywhere else.`
                     /**
                      * The mirror's depth. Not "sync everything": the risk register's line about bulk
                      * loading melting the upstream server is the reason this exists and has a modest
-                     * default (§7.7's "never a sync-all path", which applies to mail just as much).
+                     * default (there is never a sync-all path, for mail as for any mirror).
                      */
                     recent: {
                         type: "integer",
@@ -333,7 +333,7 @@ run: there is no such operation, in a graph or anywhere else.`
                      * Whether this account's whole past belongs here (ADR 0027).
                      *
                      * **On by default**, which is the one place mail departs from "nothing
-                     * bulk-loads" (§7.6). The distinction that makes it safe is between the *poll*
+                     * bulk-loads". The distinction that makes it safe is between the *poll*
                      * and the *import*: the poll still takes a window of what is new and no more,
                      * while the import is a separate walk backwards from what is already here, a page
                      * of twenty-five every two seconds, resumable from a cursor on each folder and
@@ -415,7 +415,7 @@ run: there is no such operation, in a graph or anywhere else.`
                 }
             ],
             /**
-             * The mail half of the platform's contacts (§7.9). Both are declared here, on the
+             * The mail half of the platform's contacts. Both are declared here, on the
              * account, because that is what a mailbox *is* to the rest of the product: the people it
              * has corresponded with, and the way to reach one of them.
              */
@@ -434,7 +434,7 @@ run: there is no such operation, in a graph or anywhere else.`
                     description:
                         "Mails an invitation as iMIP: the appointment in words with METHOD:REQUEST " +
                         "iCalendar beside it, sent through this account.",
-                    // Sending is a person's act (§8): the agent may draft a mail and may write a
+                    // Sending is a person's act: the agent may draft a mail and may write a
                     // guest list, and must never put either in front of anybody.
                     humanOnly: true,
                     argsSchema: sendInvitationArgsSchema
@@ -467,7 +467,7 @@ run: there is no such operation, in a graph or anywhere else.`
             // second copy that drifts.
             contains: ["mail-folder", "mail-thread", "mail-draft", "link"],
             offered: false,
-            // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.
+            // Not structural: opening a folder shows its messages. It has children *and* a view.
             structural: false,
             referencable: true,
             copyable: false
@@ -511,7 +511,7 @@ run: there is no such operation, in a graph or anywhere else.`
             // holding it, which is what lets a folder's list resolve one without a request, and what
             // makes a reference somebody files keep working as the exchange grows.
             creatableIn: ["mail-thread"],
-            // Attachments, as File containers flagged unsafe (§7.6).
+            // Attachments, as File containers flagged unsafe.
             contains: ["file"],
             offered: false,
             referencable: true,
@@ -521,7 +521,7 @@ run: there is no such operation, in a graph or anywhere else.`
         },
         {
             /**
-             * A mail that has not been sent yet (§7.6).
+             * A mail that has not been sent yet.
              *
              * A draft is a container for the same reason a message is: it has a body that is markdown,
              * it belongs somewhere in the tree, and it has to survive the tab it was written in. What
@@ -529,7 +529,7 @@ run: there is no such operation, in a graph or anywhere else.`
              * because the composer is the document editor over this container's own document, and an
              * embed needs an id to point at and a place for its rendered copy to be stored.
              *
-             * **`offered`, which is how the agent reaches it.** §8's limit is that the agent may draft
+             * **`offered`, which is how the agent reaches it.** The agent's limit is that it may draft
              * mail and may never send it, and this is the whole of the first half: `create_container`
              * offers every type that is offered and not configured, so the agent can write a reply
              * into a conversation and leave it there. The second half is enforced by absence — there
@@ -552,7 +552,7 @@ run: there is no such operation, in a graph or anywhere else.`
             copyable: false,
             crdt: { schema: "document@1" },
             /*
-             * **Recipients are part of drafting**, which is the half of §8 this type exists for.
+             * **Recipients are part of drafting**, which is the half of the agent's rule this type exists for.
              *
              * They were left out until 2026-08-24 and the omission looked like a limit rather than a
              * gap: asked to write to bob@example.com, a real model spent eight tool calls looking for

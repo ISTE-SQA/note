@@ -12,7 +12,7 @@ import {
 } from "./fixtures.js";
 
 /**
- * The workflow canvas, in a real browser (Note.md §8.2, ADR 0037).
+ * The workflow canvas, in a real browser (ADR 0037).
  *
  * The server's own suite covers the runner exhaustively — the branch, the skip, the park, the
  * subscriptions — against a real Postgres and with no browser. What only a browser can answer is

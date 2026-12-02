@@ -19,7 +19,7 @@ import { ListboxFilter } from "reka-ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 /**
- * The command palette (Note.md §6.3): the shell's primary way into the search index, and the first
+ * The command palette: the shell's primary way into the search index, and the first
  * place the command registry built in Milestone 2 has ever been visible.
  *
  * It is built on the shadcn `Command` primitives for the listbox semantics — roving highlight, Enter

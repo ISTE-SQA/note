@@ -1,5 +1,5 @@
 /**
- * `@note/plugin-sdk-server` — what a plugin's **backend service** uses to talk to the platform (D9).
+ * `@note/plugin-sdk-server` — what a plugin's **backend service** uses to talk to the platform.
  *
  * Plugins never hold database or object-storage credentials. A service holds a scoped service token,
  * calls the platform's REST API for every read and write, and subscribes to platform events over one

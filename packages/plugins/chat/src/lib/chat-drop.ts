@@ -9,7 +9,7 @@ import type { Ref } from "vue";
 
 /**
  * Dropping a container into something you are **saying**: the agent's composer, and by the same rule
- * a mail being written and a RocketChat message (Note.md §7.6, §7.7, ADR 0012).
+ * a mail being written and a RocketChat message (ADR 0012).
  *
  * It is always a **reference**, and never an embed or a move. Not a limitation of the editor — the
  * same editor embeds happily inside a document — but a fact about what a message is:

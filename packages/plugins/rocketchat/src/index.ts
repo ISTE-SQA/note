@@ -19,7 +19,7 @@ import type { Component } from "vue";
 import "./style.css";
 
 /**
- * RocketChat in the browser (§7.7). Four types, and all four have a view:
+ * RocketChat in the browser. Four types, and all four have a view:
  *
  * - a **server** is the whole client — the rail of rooms and the conversation beside it;
  * - a **section** (discussions, channels, direct messages) is the same view with one of the three in

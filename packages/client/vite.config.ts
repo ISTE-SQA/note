@@ -10,7 +10,7 @@ import { defineConfig } from "vite";
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
 /**
- * Same-origin `/api` in development, so the CSP the plugin system relies on (D4) behaves identically
+ * Same-origin `/api` in development, so the CSP the plugin system relies on behaves identically
  * here and in production, and so the refresh cookie is first-party. Shared by the dev server and the
  * preview server rather than written twice: they answer at the same address, one after the other.
  */

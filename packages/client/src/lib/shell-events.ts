@@ -6,7 +6,7 @@ import type { EventBus, ShellEventMap } from "@note/plugin-api";
 import { watch } from "vue";
 
 /**
- * The typed, versioned bus between the shell and its container instances (§2.4.4).
+ * The typed, versioned bus between the shell and its container instances.
  *
  * It is a plain in-page emitter today. The reason it exists at all — rather than plugins watching the
  * shell's stores — is that the transport is meant to become `postMessage` the day a container type

@@ -22,7 +22,7 @@ import type { WikiFileInfo, WikiSource } from "../source.js";
  * for the next. The hash is the skip after that: a page edited upstream re-fetches its text, and its
  * pictures only if MediaWiki says the bytes moved.
  *
- * Marked **safe**, unlike a mail attachment (§3.4). Nobody chose to receive a mail; somebody
+ * Marked **safe**, unlike a mail attachment. Nobody chose to receive a mail; somebody
  * deliberately pointed Note at this wiki, and everything on it is content they asked for.
  */
 export class WikiFiles {

@@ -4,7 +4,7 @@ import { findEmbeds } from "./embeds.js";
 import { astToHtml, htmlCarriesFormatting, htmlToMarkdown } from "./html.js";
 
 /**
- * The canonical clipboard payload (§7.1). Copy/paste fidelity is a first-class requirement, and the
+ * The canonical clipboard payload. Copy/paste fidelity is a first-class requirement, and the
  * reason it can be met at all is that the document *is* markdown source (ADR 0001): a fragment is a
  * substring plus the ids it mentions, so `text/plain` is the substring unmodified and pasting our
  * own payload back is an identity.

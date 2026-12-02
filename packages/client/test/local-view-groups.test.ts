@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 /**
  * The unpinned view groups, which live in this browser and are read back from a string a user can
- * edit (Note.md §6.1).
+ * edit.
  *
  * The round trip is the least of it — the interesting half is what happens to storage that has been
  * tampered with, downgraded or written by a version that thought a layout looked different. The rule

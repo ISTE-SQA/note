@@ -1,5 +1,5 @@
 /**
- * How the caret gets in and out of an embedded container (§3.3, §7.1).
+ * How the caret gets in and out of an embedded container.
  *
  * A container embedded in a document is part of the text around it, and arrow keys should treat it
  * that way: pressing ↓ into a table lands in its first cell, and ↓ again from the last cell comes

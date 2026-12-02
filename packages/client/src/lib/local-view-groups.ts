@@ -1,7 +1,7 @@
 import { validateLayout, type Layout, type ViewGroup } from "@note/protocol";
 
 /**
- * The view groups that live in this browser and nowhere else (Note.md §6.1).
+ * The view groups that live in this browser and nowhere else.
  *
  * A **pinned** group is a saved layout: it is on the server, it survives being closed, and it is the
  * same layout on every machine you sign in from. An **unpinned** one is not a document at all — it is

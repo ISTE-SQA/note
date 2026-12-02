@@ -15,7 +15,7 @@ export interface ShellCommand {
     id: string;
     label: string;
     icon?: string;
-    /** Keys the owner consumes. Global shortcuts stay on the capture phase regardless (§2.4.4). */
+    /** Keys the owner consumes. Global shortcuts stay on the capture phase regardless. */
     keys?: string[];
     /** The plugin that registered it, or `"shell"` for the shell's own entries. */
     ownerId: string;

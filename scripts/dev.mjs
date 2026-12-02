@@ -97,11 +97,11 @@ const processes = [
     // The plugins are served from a separate origin in development too, so the asset proxy and the
     // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
     { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
-    // The render service (D13). Chromium is launched on the first job, not at startup, so an
+    // The render service. Chromium is launched on the first job, not at startup, so an
     // instance nobody exports from costs a Node process and nothing else.
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
 
-    // The two plugin *services* (D9). Each needs a service token, which an admin issues once
+    // The two plugin *services*. Each needs a service token, which an admin issues once
     // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
     // token nobody has issued yet is the normal state of a fresh checkout, and mail being
     // unconfigured is no reason for the editor to stop working.
@@ -109,7 +109,7 @@ const processes = [
     pluginService("chat-svc", "@note/plugin-rocketchat"),
     pluginService("wiki-svc", "@note/plugin-mediawiki"),
     // The fourth service, and the only one that mirrors nothing: it answers "what is this DOI?" while
-    // the user waits, because a browser plugin may not reach doi.org (D4).
+    // the user waits, because a browser plugin may not reach doi.org.
     pluginService("lit-svc", "@note/plugin-literature"),
     // The three projection services (ADR 0036). None of them fetches anything or holds a connection:
     // each answers `container.toText` for a layout only its own plugin can read — an event's config,

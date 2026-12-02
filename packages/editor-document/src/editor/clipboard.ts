@@ -5,8 +5,8 @@ import type { SyntaxNode } from "@lezer/common";
 import { FRAGMENT_MIME, createFragment, findMarkdownTables, fragmentFlavours, readFragment } from "@note/editor-model";
 
 /**
- * Copy/paste fidelity, which `Note.md` §7.1 makes a first-class requirement and `PLAN.md` calls the
- * thing most likely to be quietly broken later.
+ * Copy/paste fidelity, a first-class requirement because it is the thing most likely to be quietly
+ * broken later.
  *
  * Storing markdown source (ADR 0001) turns most of this into arithmetic on offsets: the canonical
  * `application/x-note-fragment` payload is the selected substring, `text/plain` is the same substring

@@ -7,7 +7,7 @@ import { showIcon, type IconName } from "./icons.js";
 import { touchTracker, touchedLast } from "./touch.js";
 
 /**
- * The bar that appears over a selection: bold, italic, strikethrough, code, link (§7.1).
+ * The bar that appears over a selection: bold, italic, strikethrough, code, link.
  *
  * What it does is not "insert markers" — that is `toggleFormat` in `@note/editor-model`, which parses
  * the source and knows how to split a span the selection sits inside, absorb spans the selection

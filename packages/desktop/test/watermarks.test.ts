@@ -7,7 +7,7 @@ import { pushedPosition, pushSince, pushWatermarkKey, rememberPush } from "../sr
  *
  * They shared a line for one release, and the failure had no symptom at the point it happened: the
  * push wrote the walk's watermark to the server's clock, the walk's next pass asked the feed what had
- * changed since *that*, was told nothing, and therefore never fetched the §5 text projections or the
+ * changed since *that*, was told nothing, and therefore never fetched the text projections or the
  * blobs for any of it. The rows were in the copy and the copy said it was complete, so offline search
  * simply did not find those containers and their pictures did not draw.
  *

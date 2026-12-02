@@ -65,7 +65,7 @@ async function openAgent(page: Page): Promise<void> {
  * else makes it search first, which is how the tool round is exercised.
  */
 /**
- * The composer is the document editor (§8.1), not a text field, so it is typed into rather than
+ * The composer is the document editor, not a text field, so it is typed into rather than
  * filled: CodeMirror's editable is a contenteditable inside the host that carries the test id.
  */
 function row(page: Page, title: string) {
@@ -278,7 +278,7 @@ test.describe("the agent", () => {
     });
 
     /**
-     * The agent is a tab and nothing else (§8.1): it opens like one, is named like one, is closed like
+     * The agent is a tab and nothing else: it opens like one, is named like one, is closed like
      * one, and pressing the button again brings it back rather than making a second of it.
      */
     /**
@@ -314,7 +314,7 @@ test.describe("the agent", () => {
             path: "/home/devbox/.vmdev/tmp/claude-1000/-home-devbox-workspace/32d746d4-ead8-4f82-a8cb-2a7cb9f47161/scratchpad/shots/20-composer.png"
         });
 
-        // And it survives being sent: a prompt is rendered by the same renderer as an answer (§8.1),
+        // And it survives being sent: a prompt is rendered by the same renderer as an answer,
         // so the reference comes out of the transcript as the badge rather than as `!embed[019ff…]`
         // in the middle of the sentence.
         await composer(page).click();
@@ -529,7 +529,7 @@ test.describe("the agent", () => {
 
         const stamp = `Fruit ${Date.now()}`;
         await composer(page).click();
-        // Shift+Enter for the line breaks: Enter sends (§8.1), and a table is three lines.
+        // Shift+Enter for the line breaks: Enter sends, and a table is three lines.
         await page.keyboard.type(`| ${stamp} | Colour |`);
         await page.keyboard.press("Shift+Enter");
         await page.keyboard.type("| --- | --- |");
@@ -604,8 +604,8 @@ test.describe("the agent", () => {
         await resetLayout(admin);
         await signIn(page);
 
-        // A fresh view group is the start page and nothing else: no tabs, and no strip above them
-        // (§6.3). The agent's button is one of the two things that can make the first tab.
+        // A fresh view group is the start page and nothing else: no tabs, and no strip above them.
+        // The agent's button is one of the two things that can make the first tab.
         await expect(page.getByTestId("start-page")).toBeVisible();
         await expect(page.getByTestId("layout-tab")).toHaveCount(0);
 

@@ -5,7 +5,7 @@ import { MarkdownView } from "@note/editor-document/render";
 import { computed, nextTick, ref, watchEffect } from "vue";
 
 /**
- * A source, printed (§5): the citation, the abstract, our comment, and the entry itself.
+ * A source, printed: the citation, the abstract, our comment, and the entry itself.
  *
  * `data-export-ready` is what the render service waits for before it takes the picture
  * (`ExportView.whenProjectionReady`); without it an export of a source spent the readiness timeout

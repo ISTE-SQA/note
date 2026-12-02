@@ -4,7 +4,7 @@ import { showScreen } from "@/state/mobile";
 import { reactive } from "vue";
 
 /**
- * What the start page opens showing (Note.md §6.3).
+ * What the start page opens showing.
  *
  * The page is a search box, and this module exists for the case where something *outside* the pane
  * has the query already: the palette's "search everything for …", and the shell's search command.

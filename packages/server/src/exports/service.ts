@@ -21,7 +21,7 @@ import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 
 /**
- * Exports (Note.md D13, ADR 0006). The platform records the request, answers the permission
+ * Exports (ADR 0006). The platform records the request, answers the permission
  * question once, and then has the file made by **the cheapest thing that can make it**:
  *
  * 1. **The bytes already stored.** A type that declares `{ from: "blob" }` — a `file` — is exported
@@ -29,7 +29,7 @@ import type { PluginRegistry } from "../plugins/registry.js";
  * 2. **The plugin's service.** A type that declares `{ from: "service", mimeType }` has its service
  *    write the file (`container.export`) — an event's iCalendar, a citation's BibTeX.
  * 3. **The render service**, a separate process holding a headless Chromium, which loads the
- *    container's exportable projection (§5) and photographs, prints, or runs the page's
+ *    container's exportable projection and photographs, prints, or runs the page's
  *    `toExportBytes`. Everything else, and anything the service could not answer.
  *
  * The render service then drives its browser with a token scoped to that one container and to reads
@@ -372,7 +372,7 @@ export interface RenderJobDetails {
     /**
      * What was asked for. The render service reads it only to decide between a screenshot and a
      * paginated print; anything it does not recognise is the export page's to answer, and it hands
-     * the bytes back rather than photographing something (§5.2).
+     * the bytes back rather than photographing something.
      */
     mimeType: string;
     /** The shell page to load, with the type and the render token already in its query string. */

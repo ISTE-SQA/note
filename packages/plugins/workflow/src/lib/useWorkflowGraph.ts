@@ -37,7 +37,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref, type Shall
 type DocumentStatus = "opening" | "ready" | "forbidden";
 
 /**
- * The seam between the graph document and the canvas (Note.md §8.2, ADR 0037).
+ * The seam between the graph document and the canvas (ADR 0037).
  *
  * A workflow's content is a CRDT like a document's, so there is **no save button and no save route**:
  * every change here is a mutation of the Loro document, which the shell's socket ships, and a second

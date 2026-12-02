@@ -14,14 +14,14 @@ import {
 import { entries, record, str, type AnyMap } from "./plain-map.js";
 
 /**
- * The `workflow@1` CRDT layout (Note.md §8.2, ADR 0037).
+ * The `workflow@1` CRDT layout (ADR 0037).
  *
  * ### Why a document rather than `container.config`
  *
  * An event's fields are configuration (ADR 0021) because they are four short values one person sets.
  * A graph is not that. It is a canvas people drag things around on, it is edited over minutes rather
  * than typed in one go, and two windows open on one is an ordinary thing rather than a mistake — so
- * the platform's own answer applies: CRDT semantics decide, and there is no conflict UI (D3). A
+ * the platform's own answer applies: CRDT semantics decide, and there is no conflict UI. A
  * config blob would have made "two people moved a node" a last-write-wins over the *entire graph*,
  * losing the other person's new node rather than the other person's position for one.
  *

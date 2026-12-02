@@ -18,10 +18,10 @@ import {
 /**
  * Milestone 3's acceptance criteria, in a real browser:
  *
- * - the line under the cursor shows raw markdown and every other line renders (§7.1, ADR 0001),
+ * - the line under the cursor shows raw markdown and every other line renders (ADR 0001),
  * - two people edit one document at once and see each other's cursors,
  * - an embed survives copy-paste into a second document,
- * - and the platform can produce the document's text projection without a browser (§5).
+ * - and the platform can produce the document's text projection without a browser.
  *
  * The document plugin is installed the same way every plugin is — by URL, through the admin API.
  */
@@ -265,7 +265,7 @@ async function centreOf(target: ReturnType<Page["locator"]>): Promise<{ x: numbe
  * one the test wants rather than which key it presses, so the assertions read as what they check.
  *
  * The **middle** of the view, deliberately: a container dropped near a pane's edge splits the layout
- * and opens it there instead (§6.3), so an aim that drifts to the border tests the shell rather than
+ * and opens it there instead, so an aim that drifts to the border tests the shell rather than
  * the editor. Playwright's `dragTo` is not usable here — the modifier has to be down *during* the
  * drag, and it presses and releases in one call.
  */
@@ -373,7 +373,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * The three surfaces a selection or a right-click brings up (§7.1). One test rather than three:
+     * The three surfaces a selection or a right-click brings up. One test rather than three:
      * they share a document, and what each of them costs is the setup, not the assertion.
      */
     test("formats a selection from the bar, and offers a menu on right-click", async ({ page }) => {
@@ -414,7 +414,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * The same drag, twice, with one key between them (§7.1).
+     * The same drag, twice, with one key between them.
      *
      * Dropping a container into a document leaves a reference: a badge in the sentence it was dropped
      * into. Held with shift it embeds — the whole thing, rendered where it lands (the default until
@@ -521,7 +521,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **The sidebar offers nothing over a row it does not own** (D3).
+     * **The sidebar offers nothing over a row it does not own**.
      *
      * A section exists because a heading was typed and is renamed by `DocumentProjection` whenever
      * that heading changes, so a rename typed into the tree survived until the next time anybody
@@ -779,7 +779,7 @@ test.describe("the document editor", () => {
         await expect(shown(page).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
 
         // The command leaves the caret on the line *under* the card it just made, in a focused
-        // editor, and an arrow key that reaches a block embed selects it (§7.1).
+        // editor, and an arrow key that reaches a block embed selects it.
         await page.keyboard.press("ArrowUp");
         await expect(wrapper).toHaveClass(/cm-note-embed-selected/, { timeout: 10_000 });
 
@@ -1144,7 +1144,7 @@ test.describe("the document editor", () => {
 
         const rings = shown(page).locator(".cm-note-embed-block.cm-note-embed-selected");
         // The card's own line is replaced by a block widget, so the `.cm-line` left in the cell is the
-        // word under it — and an arrow key from there onto a block embed selects it (§7.1).
+        // word under it — and an arrow key from there onto a block embed selects it.
         await cell.locator(".cm-line").last().click();
         await page.keyboard.press("ArrowUp");
         await expect(rings).toHaveCount(1, { timeout: 10_000 });
@@ -1317,7 +1317,7 @@ test.describe("the document editor", () => {
         await expect(row(page, dropped)).toBeVisible();
 
         // The card in the page. The middle of the view, deliberately: near a pane's edge the shell
-        // splits the layout and opens it there instead (§6.3).
+        // splits the layout and opens it there instead.
         await type(page, "Intro");
         const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
         await dragRowToPoint(page, dropped, view.x + view.width / 2, view.y + view.height / 2);
@@ -1409,7 +1409,7 @@ test.describe("the document editor", () => {
         await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(0);
 
         // And out of the cell onto the page's own text. The **last** line, well inside the pane: a
-        // drop within a tenth of an edge splits the layout instead (§6.3).
+        // drop within a tenth of an edge splits the layout instead.
         await content(page).locator("> .cm-line").last().click();
         await page.keyboard.press("End");
         await page.keyboard.type("\nTail of the page");
@@ -1801,7 +1801,7 @@ test.describe("the document editor", () => {
         await expect(content(page)).toContainText("Read the guide first.");
     });
 
-    /** `/reference` searches from inside the menu and leaves a badge, not a card (§7.1). */
+    /** `/reference` searches from inside the menu and leaves a badge, not a card. */
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();
         await seedDirectory(`Ref target ${stamp}`);
@@ -2087,7 +2087,7 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * A picture, at the size of the window (§3.3).
+     * A picture, at the size of the window.
      *
      * The wiring under this is one composed `CustomEvent` — the editor's image widget dispatches it,
      * and the shell listens for it at the document — so the assertion that matters is that a click
@@ -2131,7 +2131,7 @@ test.describe("the document editor", () => {
             const containerId = await row(page, title).getAttribute("data-container-id");
             expect(containerId, "the sidebar row must expose its container id").toBeTruthy();
 
-            // The server is a full Loro peer (D2), so this answer comes from its own copy of the
+            // The server is a full Loro peer, so this answer comes from its own copy of the
             // document — no client rendered it and no client was asked.
             await expect
                 .poll(

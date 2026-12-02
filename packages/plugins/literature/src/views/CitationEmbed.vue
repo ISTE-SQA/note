@@ -4,7 +4,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { computed } from "vue";
 
 /**
- * "the `embed` mode renders a compact citation" (§7.10), and that is all it renders.
+ * The `embed` mode renders a compact citation, and that is all it renders.
  *
  * One line, the way it would appear in a bibliography, with the DOI as the only control — because
  * what a citation in the middle of a paragraph is for is being read and followed, and a form there

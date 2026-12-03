@@ -34,6 +34,13 @@ without one (chat, directory, document, file, workflow) from an nginx image each
 Job installs each from its in-cluster URL, and the server keeps a copy of every bundle in object
 storage, so a backend that is restarting costs nobody a screen.
 
+Every bundle in a Note release is signed with Note's release key, and `plugins-sync` pins each
+installation to the key in `pluginPublisherKey`. From then on the server adopts only builds signed by
+that key and not older than the one it holds, and serves only bytes the signature covers. A plugin
+backend that is compromised can therefore not change the code users run. A fork that builds its own
+images signs them with its own key (`PLUGIN_SIGNING_KEY` for `scripts/release-images.sh`) and sets its
+public half here; images built without a key carry unsigned plugins, which `plugins-sync` refuses.
+
 Names are fixed, not derived from the release name, so a cluster migrated from OpenTofu keeps every
 name it had. **One release per namespace.**
 

@@ -7,8 +7,11 @@
 # Runtime dependencies are still installed per deployable, with `npm ci --workspace`, so sharing the
 # build does not mean sharing the tree that ships.
 #
-# It uses no BuildKit-only syntax (no `# syntax=` directive, no `RUN --mount=type=cache`), so any
-# builder takes it. The release images are built by `scripts/release-images.sh` (ADR 0129).
+# One BuildKit feature, and only one: the plugin signing key is a secret mount on the build step
+# (ADR 0233), because that is the only way into a build that leaves nothing in a layer. Docker's own
+# builder, buildx and podman take it; a builder without BuildKit secrets (Kaniko) does not. No
+# `# syntax=` directive, no cache mounts. The release images are built by `scripts/release-images.sh`
+# (ADR 0129).
 #
 # Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
 # binding per libc. A musl builder feeding a glibc runtime is the kind of mistake that only shows up
@@ -96,7 +99,15 @@ COPY scripts/ scripts/
 COPY packages/ packages/
 
 # The repo's own build: project references first, then every plugin bundle, then the shell.
-RUN npm run build
+#
+# Every plugin bundle is signed with the key in the `plugin-signing-key` secret (ADR 0233), which
+# `scripts/release-images.sh` passes when it has one. Without it the file is absent and the plugins
+# are built unsigned, loudly. A secret is not part of the cache key, so `PLUGIN_SIGNING` is: an
+# unsigned build cached here must never stand in for a signed one, or the other way round.
+ARG PLUGIN_SIGNING=unsigned
+ENV NOTE_PLUGIN_SIGNING_KEY_FILE=/run/secrets/plugin-signing-key
+RUN --mount=type=secret,id=plugin-signing-key \
+    echo "plugin bundles: ${PLUGIN_SIGNING}" && npm run build
 
 # Every plugin's bundle has its `plugin.json`, which is what `PluginRegistry.install` fetches: a
 # bundle without one is useless to the platform, and failing here beats discovering it from a 404 in

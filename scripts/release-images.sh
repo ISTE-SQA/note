@@ -11,6 +11,11 @@
 # not plugins and get no image. Naming some builds only those, e.g.
 # `scripts/release-images.sh v0.0.0-try server plugin-table`.
 #
+# The plugin bundles are signed with the Ed25519 key in PLUGIN_SIGNING_KEY (its PEM, as the release
+# environment's secret holds it), passed to the build as a BuildKit secret and never written to a layer
+# (ADR 0233). Without it they are built unsigned, loudly; `--require-signed`, which the release workflow
+# passes, refuses to build at all without it, and checks that every plugin image carries a signature.
+#
 # Each is tagged `$IMAGE_PREFIX/<image>:<tag>` and `:latest`. IMAGE_PREFIX defaults to
 # `ghcr.io/$GITHUB_REPOSITORY` in Actions and to `note-local` elsewhere, lowercased, since a
 # registry refuses capitals and the repository is `ISTE-SQA/note`.
@@ -27,16 +32,30 @@ cd "$(dirname "$0")/.."
 
 tag=""
 push=false
+require_signed=false
 only=()
 for arg in "$@"; do
     case "$arg" in
         --push) push=true ;;
-        -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --require-signed) require_signed=true ;;
+        -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option $arg" >&2; exit 2 ;;
         *) if [ -z "$tag" ]; then tag="$arg"; else only+=("$arg"); fi ;;
     esac
 done
-[ -n "$tag" ] || { echo "usage: scripts/release-images.sh <tag> [--push] [image …]" >&2; exit 2; }
+[ -n "$tag" ] || { echo "usage: scripts/release-images.sh <tag> [--push] [--require-signed] [image …]" >&2; exit 2; }
+
+if [ -n "${PLUGIN_SIGNING_KEY:-}" ]; then
+    signing=signed
+    signing_args=(--secret id=plugin-signing-key,env=PLUGIN_SIGNING_KEY --build-arg PLUGIN_SIGNING=signed)
+elif $require_signed; then
+    echo "--require-signed, and PLUGIN_SIGNING_KEY is empty: refusing to build unsigned plugins" >&2
+    exit 1
+else
+    signing=unsigned
+    signing_args=(--build-arg PLUGIN_SIGNING=unsigned)
+    echo "::warning::PLUGIN_SIGNING_KEY is not set: the plugin bundles are built UNSIGNED" >&2
+fi
 
 if [ -n "${GITHUB_REPOSITORY:-}" ]; then default_prefix="ghcr.io/$GITHUB_REPOSITORY"; else default_prefix="note-local"; fi
 prefix=$(printf '%s' "${IMAGE_PREFIX:-$default_prefix}" | tr '[:upper:]' '[:lower:]')
@@ -75,6 +94,14 @@ check() {
             inside "$ref" 'test -f /app/packages/render-service/dist/index.js' ;;
         plugin-*)
             local plugin=${name#plugin-}
+            local dist=/app/packages/plugins/$plugin/dist
+            [ -d "packages/plugins/$plugin/service" ] || dist=/usr/share/nginx/html
+            # Signed exactly when the build had the key: a signature from anywhere else is a stale layer.
+            if [ "$signing" = signed ]; then
+                inside "$ref" "test -s $dist/plugin.sig.json" || { echo "$name carries no signature" >&2; return 1; }
+            else
+                inside "$ref" "test ! -e $dist/plugin.sig.json" || { echo "$name is signed, by an unsigned build" >&2; return 1; }
+            fi
             if [ ! -d "packages/plugins/$plugin/service" ]; then
                 # A bundle without a manifest is a 404 at install time, not anything a build says.
                 inside "$ref" 'test -s /usr/share/nginx/html/plugin.json && ls /usr/share/nginx/html/assets/*.js > /dev/null'
@@ -91,7 +118,7 @@ check() {
 
 for name in "${images[@]}"; do
     ref="$prefix/$name:$tag"
-    args=(--file infra/docker/Dockerfile
+    args=(--file infra/docker/Dockerfile "${signing_args[@]}"
         --label "org.opencontainers.image.source=$source_url"
         --label "org.opencontainers.image.revision=$revision"
         --label "org.opencontainers.image.version=$tag"
@@ -116,7 +143,7 @@ if $push; then
         docker push "$prefix/$name:$tag"
         docker push "$prefix/$name:latest"
     done
-    echo "published ${#images[@]} images under $prefix, tag $tag"
+    echo "published ${#images[@]} images under $prefix, tag $tag, plugins $signing"
 else
-    echo "built and checked ${#images[@]} images under $prefix, tag $tag (not pushed)"
+    echo "built and checked ${#images[@]} images under $prefix, tag $tag, plugins $signing (not pushed)"
 fi

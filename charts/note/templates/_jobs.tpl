@@ -93,6 +93,9 @@ spec:
         # Where each plugin is installed from: its backend, or its static image (ADR 0233).
         - name: PLUGIN_URLS
           value: {{ include "note.pluginURLs" . | quote }}
+        # The only key their builds may be signed with; each installation is pinned to it.
+        - name: PLUGIN_PUBLISHER_KEY
+          value: {{ .Values.pluginPublisherKey | quote }}
         # The bundle copy (ADR 0233): what this Job adopts, it copies into the store first.
         {{- include "note.storageEnv" . | nindent 8 }}
         {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "REDIS_URL" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY")) | nindent 8 }}

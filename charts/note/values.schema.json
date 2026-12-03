@@ -264,6 +264,10 @@
             },
             "additionalProperties": false
         },
+        "pluginPublisherKey": {
+            "type": "string",
+            "pattern": "^-----BEGIN PUBLIC KEY-----"
+        },
         "pluginStatic": {
             "type": "object",
             "properties": {

@@ -1,4 +1,4 @@
-# Builds and publishes the twelve deployable images and the Helm chart on a release tag (ADR 0129).
+# Builds and publishes the sixteen deployable images and the Helm chart on a release tag (ADR 0129).
 #
 # A release is a tag `v<major>.<minor>.<patch>`, optionally with a suffix (`v1.2.3-rc.1`), pushed or
 # created with a GitHub release. A push to `main` publishes nothing: it is not a decision to deploy.
@@ -10,6 +10,9 @@
 # `scripts/release-images.sh` does the work and is the same thing run by hand: it builds every image,
 # checks that each one is usable, and pushes only once all of them are. The tests are not re-run
 # here; `check.yml` runs them on every push to `main`, which is where a tagged commit comes from.
+#
+# The plugin bundles are signed with the `PLUGIN_SIGNING_KEY` secret of the `release` environment
+# (ADR 0233), which only a `v*` tag may use; the job refuses to build without it.
 #
 # The packages (images and chart) are created private the first time. A cluster pulls them with a
 # token that has `read:packages`, or an owner makes them public under the organisation's Packages
@@ -34,8 +37,10 @@ jobs:
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Holds the plugin signing key. Its deployment rule admits `v*` tags only.
+    environment: release
     steps:
-      # Twelve images share one build stage of about 1.3 GB of node_modules plus the build, and the
+      # Sixteen images share one build stage of about 1.3 GB of node_modules plus the build, and the
       # renderer carries Chromium; the runner's free disk is not much more than that. These are the
       # preinstalled toolchains nothing here uses.
       - name: Free disk space
@@ -49,7 +54,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build, check and publish
-        run: scripts/release-images.sh "$GITHUB_REF_NAME" --push
+        run: scripts/release-images.sh "$GITHUB_REF_NAME" --push --require-signed
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
       # Only after every image is published: a chart whose default images do not exist is worse than
       # no chart.
       - uses: azure/setup-helm@v5

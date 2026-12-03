@@ -8,7 +8,8 @@
 #   - every image `scripts/release-images.sh` publishes is deployed as `ghcr.io/iste-sqa/note/<image>:<appVersion>`
 #     by default, and `image.tag` moves all of them;
 #   - every first-party plugin (a directory under packages/plugins, the two fixtures aside) is installed
-#     by the plugins-sync Job, from a URL that is a Service of that name on that port (ADR 0233).
+#     by the plugins-sync Job, from a URL that is a Service of that name on that port, pinned to the key
+#     in `pluginPublisherKey` (ADR 0233).
 #
 # Writes the rendered manifests to $OUT (default: a temporary directory) for a validator to read.
 set -euo pipefail
@@ -51,6 +52,8 @@ urls=$(grep -A1 'name: PLUGIN_URLS' "$out/default.yaml" | sed -n 's/^ *value: //
 for plugin in "${plugins[@]}"; do
     grep -q "\"$plugin\":" <<< "$urls" || { echo "the plugins-sync Job does not install $plugin" >&2; exit 1; }
 done
+grep -A1 'name: PLUGIN_PUBLISHER_KEY' "$out/default.yaml" | grep -q 'BEGIN PUBLIC KEY' ||
+    { echo "the plugins-sync Job names no key the plugins must be signed with" >&2; exit 1; }
 services=0
 while read -r name port; do
     awk -v n="$name" -v p="$port" '

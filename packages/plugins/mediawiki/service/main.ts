@@ -1,6 +1,7 @@
 import { WikiMirror, type FetchReport } from "./mirror.js";
 import {
     BulkJobs,
+    bundleBeside,
     changedContainer,
     consoleLogger,
     definePluginService,
@@ -10,7 +11,8 @@ import {
     readSearchInput,
     searchAction,
     serveRpc,
-    toTextAction
+    toTextAction,
+    waitForToken
 } from "@note/plugin-sdk-server";
 import { MediaWikiSource } from "./mediawiki.js";
 import { readSettings } from "./source.js";
@@ -32,9 +34,9 @@ import type { PluginRpcEnvelope } from "@note/protocol";
 const logger = consoleLogger("wiki");
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
-/** Per-service rather than shared; see the same line in the mail service for why. */
-const token = process.env.MEDIAWIKI_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.MEDIAWIKI_SERVICE_PORT ?? 4313);
+/** The plugin's own frontend, served beside `/rpc` so the platform can install it from here. */
+const bundle = bundleBeside(import.meta.url);
 /**
  * How often every site is re-checked. Longer than chat's thirty seconds on purpose: a wiki page is
  * edited a few times a year, and the check is cheap only because it is not constant.
@@ -57,13 +59,11 @@ const bulkPaceMs = Number(process.env.MEDIAWIKI_BULK_PACE_MS ?? 1000);
  */
 const maxCategoryMembers = 200;
 
-if (!token) {
-    logger.error(
-        "MEDIAWIKI_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.mediawiki` " +
-            "and put it in .env as MEDIAWIKI_SERVICE_TOKEN."
-    );
-    process.exit(1);
-}
+/**
+ * `MEDIAWIKI_SERVICE_TOKEN` first, then `NOTE_SERVICE_TOKEN`, then `NOTE_SERVICE_TOKEN_FILE`. Until there
+ * is one, the bundle is served and nothing else (ADR 0233).
+ */
+const token = await waitForToken({ env: "MEDIAWIKI", pluginId: "dev.note.mediawiki", port, bundle, logger });
 
 let mirror: WikiMirror | undefined;
 
@@ -174,6 +174,7 @@ function startFetch(siteId: string, withFiles: boolean): { message: string } {
 }
 
 const rpc = serveRpc({
+    bundle,
     token,
     port,
     logger,

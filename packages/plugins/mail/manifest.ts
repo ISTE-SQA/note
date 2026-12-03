@@ -24,8 +24,6 @@ export const manifest = {
     description: "IMAP and SMTP accounts, mirrored into the tree as folders, threads and messages.",
     icon: "mail",
     backend: {
-        // Overridden at build time by MAIL_SERVICE_URL; this is where `npm run dev` puts it.
-        baseUrl: process.env.MAIL_SERVICE_URL ?? "http://127.0.0.1:4311",
         // The service reconciles on connect and then follows the tree: a folder deleted here should
         // stop being polled, and an account reconfigured should be reconnected.
         events: ["container.changed"],

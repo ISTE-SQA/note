@@ -325,7 +325,7 @@ describe("text that summarises a subtree", () => {
                 continue;
             }
             expect(
-                manifest.backend?.baseUrl,
+                manifest.backend,
                 `${name} declares textSummarisesChildren but has no service to project text from, so it does nothing`
             ).toBeTruthy();
         }
@@ -363,7 +363,7 @@ describe("exports made without a browser", () => {
         for (const { name, manifest, type, entry } of declared) {
             if (entry.from === "service") {
                 expect(
-                    manifest.backend?.baseUrl,
+                    manifest.backend,
                     `${name}.${type} declares a service export but ${name} has no service to write it`
                 ).toBeTruthy();
             }

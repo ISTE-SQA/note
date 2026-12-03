@@ -258,6 +258,30 @@ describe("installing", () => {
         }
     });
 
+    it("moves an installation to a new URL only for plugins:sync, and keeps it disabled", async () => {
+        await install();
+        await app.server.pluginRegistry.setEnabled(pluginId, false);
+        // The same build at a second address — what a plugin's own service is to the shared origin it
+        // used to be served from (ADR 0233).
+        const other = createServer((request, response) => {
+            void fetch(`${originUrl}${request.url ?? "/"}`).then(async (upstream) => {
+                response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "" });
+                response.end(Buffer.from(await upstream.arrayBuffer()));
+            });
+        });
+        await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+        const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+        try {
+            const moved = await app.server.pluginRegistry.install(otherUrl, true, { move: true });
+            expect(moved.url).toBe(otherUrl);
+            expect(moved.enabled).toBe(false);
+        } finally {
+            await app.server.pluginRegistry.install(originUrl, true, { move: true });
+            await app.server.pluginRegistry.setEnabled(pluginId, true);
+            await new Promise<void>((resolve) => other.close(() => resolve()));
+        }
+    });
+
     it("refuses an origin that renames itself into a second identity", async () => {
         await install();
         const previous = fixtureManifest;

@@ -16,10 +16,8 @@ export const manifest = {
     description: "Hand-drawn diagrams, edited together, with containers embedded on the canvas.",
     icon: "pencil-ruler",
     backend: {
-        // Overridden at build time by DRAWING_SERVICE_URL; this is where `npm run dev` puts it.
         // Answers `container.toText` with the words written on the canvas and nothing else — see
         // `service/main.ts` for why a drawing's projection is deliberately only its labels.
-        baseUrl: process.env.DRAWING_SERVICE_URL ?? "http://127.0.0.1:4316",
         events: []
     },
     triggers: [],

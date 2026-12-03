@@ -62,7 +62,6 @@ export const manifest = {
     description: "RocketChat servers, mirrored into the tree as channels and messages.",
     icon: "message-circle",
     backend: {
-        baseUrl: process.env.ROCKETCHAT_SERVICE_URL ?? "http://127.0.0.1:4312",
         events: ["container.changed"],
         /**
          * Posting a message, and nothing else (ADR 0042). A message written offline and posted on

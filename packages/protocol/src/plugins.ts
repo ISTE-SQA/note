@@ -529,8 +529,11 @@ export const pluginFrontendSchema = z.object({
 });
 
 export const pluginBackendSchema = z.object({
-    /** Where the plugin's service lives. Only ever called server-side. */
-    baseUrl: z.url(),
+    /**
+     * Where the plugin's service lives. Only ever called server-side. Omitted, it is the URL the plugin
+     * was installed from — a backend that serves its own bundle has no other address (ADR 0233).
+     */
+    baseUrl: z.url().optional(),
     /** Platform events the service wants pushed to it over its authenticated WebSocket. */
     events: z.array(z.string().min(1).max(120)).default([]),
     /**

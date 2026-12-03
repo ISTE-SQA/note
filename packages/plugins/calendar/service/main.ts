@@ -1,4 +1,4 @@
-import { consoleLogger, serveTextProjection, type TextProjectionService } from "@note/plugin-sdk-server";
+import { bundleBeside, consoleLogger, serveTextProjection, type TextProjectionService } from "@note/plugin-sdk-server";
 import { TEXT_CALENDAR, containerExportRequestSchema, exportAction } from "@note/protocol";
 import type { Container } from "@note/protocol";
 import { eventAsIcs, notesUnder, type ExportReader } from "../src/lib/export.js";
@@ -49,10 +49,11 @@ if (process.env.CALENDAR_TIMEZONE) {
 /** How many entries a calendar's own projection lists before it says there are more. */
 const maxEntries = 60;
 
-const service: TextProjectionService = serveTextProjection({
+const service: TextProjectionService = await serveTextProjection({
     pluginId: "dev.note.calendar",
     env: "CALENDAR",
     defaultPort: 4317,
+    bundle: bundleBeside(import.meta.url),
     logger,
     handlers: {
         /**

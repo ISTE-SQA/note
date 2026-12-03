@@ -2,7 +2,14 @@ import { readSource, sourceToText, toBibtex } from "../src/lib/model.js";
 import { attachPdf } from "./attach.js";
 import { lookup, searchByTitle, type LookupDeps } from "./sources.js";
 import { TEXT_BIBTEX, containerExportRequestSchema, exportAction, type PluginRpcEnvelope } from "@note/protocol";
-import { consoleLogger, PluginServiceClient, serveRpc, toTextAction } from "@note/plugin-sdk-server";
+import {
+    bundleBeside,
+    consoleLogger,
+    PluginServiceClient,
+    serveRpc,
+    toTextAction,
+    waitForToken
+} from "@note/plugin-sdk-server";
 
 /**
  * The literature plugin's backend service.
@@ -25,8 +32,9 @@ import { consoleLogger, PluginServiceClient, serveRpc, toTextAction } from "@not
 const logger = consoleLogger("literature");
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
-const token = process.env.LITERATURE_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.LITERATURE_SERVICE_PORT ?? 4314);
+/** The plugin's own frontend, served beside `/rpc` so the platform can install it from here. */
+const bundle = bundleBeside(import.meta.url);
 /**
  * The largest paper this will fetch by itself.
  *
@@ -43,18 +51,17 @@ const maxPdfBytes = Number(process.env.LITERATURE_MAX_PDF_MB ?? 64) * 1_000_000;
 const contact = process.env.LITERATURE_CONTACT ?? "";
 const userAgent = `Note/0.1 (literature plugin${contact ? `; mailto:${contact}` : ""})`;
 
-if (!token) {
-    logger.error(
-        "LITERATURE_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.literature` " +
-            "and put it in .env as LITERATURE_SERVICE_TOKEN."
-    );
-    process.exit(1);
-}
+/**
+ * `LITERATURE_SERVICE_TOKEN` first, then `NOTE_SERVICE_TOKEN`, then `NOTE_SERVICE_TOKEN_FILE`. Until there
+ * is one, the bundle is served and nothing else (ADR 0233).
+ */
+const token = await waitForToken({ env: "LITERATURE", pluginId: "dev.note.literature", port, bundle, logger });
 
 const deps: LookupDeps = { fetch: globalThis.fetch, userAgent };
 const client = new PluginServiceClient({ baseUrl, token, pluginId: "dev.note.literature", logger });
 
 const rpc = serveRpc({
+    bundle,
     port,
     token,
     logger,

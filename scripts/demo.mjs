@@ -22,6 +22,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { pluginServices, serviceUrl } from "./lib/plugin-services.mjs";
 
 const ENV_FILE = ".env";
 
@@ -129,6 +130,11 @@ async function startDev(urls) {
     });
     await waitFor(`${urls.shell}/api/health/ready`, 300);
     await waitFor(`${urls.plugins}/directory/plugin.json`, 300);
+    // A plugin with a service is installed from that service (ADR 0233), which serves its bundle with
+    // or without a token, so `plugins:sync` has to wait for each of them too.
+    for (const name of Object.keys(pluginServices)) {
+        await waitFor(`${serviceUrl(name, readEnv())}/plugin.json`, 300);
+    }
 }
 
 /** Signals the stack's process group, if it runs; `stack.stopping` keeps its exit from ending the demo. */

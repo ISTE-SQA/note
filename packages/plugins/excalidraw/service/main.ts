@@ -1,4 +1,4 @@
-import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
+import { bundleBeside, consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 
 /**
@@ -57,10 +57,11 @@ function labels(elements: Record<string, StoredElement>): string {
     return lines.join("\n");
 }
 
-const service = serveTextProjection({
+const service = await serveTextProjection({
     pluginId: "dev.note.excalidraw",
     env: "DRAWING",
     defaultPort: 4316,
+    bundle: bundleBeside(import.meta.url),
     logger,
     async project({ containerId, client }) {
         const { snapshot } = await client.getContainerCrdt(containerId);

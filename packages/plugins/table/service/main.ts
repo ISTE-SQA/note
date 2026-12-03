@@ -1,4 +1,4 @@
-import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
+import { bundleBeside, consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 import { clearGrid, fillFromCells } from "../src/lib/model.js";
 
@@ -86,10 +86,11 @@ function rectangle(value: unknown): string[][] {
     });
 }
 
-const service = serveTextProjection({
+const service = await serveTextProjection({
     pluginId: "dev.note.table",
     env: "TABLE",
     defaultPort: 4315,
+    bundle: bundleBeside(import.meta.url),
     logger,
     async project({ containerId, client }) {
         const { snapshot } = await client.getContainerCrdt(containerId);

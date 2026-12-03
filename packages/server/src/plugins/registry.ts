@@ -239,16 +239,24 @@ export class PluginRegistry {
 
     // --- mutations -----------------------------------------------------------------------------------
 
-    async install(url: string, enabled = true): Promise<Plugin> {
+    /**
+     * Installs the plugin served at `url`, or re-installs one already installed from there.
+     *
+     * `move` is for `plugins:sync` and nothing else: it lets the deployment move a first-party plugin
+     * it installed to the URL that now serves it (ADR 0233), keeping whether it is enabled. The route
+     * never passes it, so through the API an id installed from elsewhere is still refused.
+     */
+    async install(url: string, enabled = true, options: { move?: boolean } = {}): Promise<Plugin> {
         const base = normaliseUrl(url);
         const manifest = await this.fetchManifest(base);
 
         const [existing] = await this.db.select().from(plugins).where(eq(plugins.id, manifest.id)).limit(1);
-        if (existing && existing.url !== base) {
+        if (existing && existing.url !== base && !options.move) {
             // Two origins claiming one id would silently take over each other's containers. Moving a
             // plugin to a new URL is an uninstall followed by an install, and that is deliberate.
             throw conflict(`Plugin ${manifest.id} is already installed from ${existing.url}`);
         }
+        const keepEnabled = options.move && existing ? existing.enabled : enabled;
         const [atUrl] = await this.db.select().from(plugins).where(eq(plugins.url, base)).limit(1);
         if (atUrl && atUrl.id !== manifest.id) {
             // The origin renamed itself. Refuse rather than let the unique index surface as a 500 —
@@ -264,12 +272,12 @@ export class PluginRegistry {
                 url: base,
                 version: versionOf(manifest),
                 manifest,
-                enabled,
+                enabled: keepEnabled,
                 settings: {}
             })
             .onConflictDoUpdate({
                 target: plugins.id,
-                set: { url: base, version: versionOf(manifest), manifest, enabled, updatedAt: new Date() }
+                set: { url: base, version: versionOf(manifest), manifest, enabled: keepEnabled, updatedAt: new Date() }
             })
             .returning();
 
@@ -546,7 +554,9 @@ export class PluginRegistry {
 
         let response: Response;
         try {
-            response = await this.fetchImpl(`${manifest.backend.baseUrl.replace(/\/$/, "")}/rpc`, {
+            // No `baseUrl` means the backend is where the plugin was installed from (ADR 0233).
+            const base = manifest.backend.baseUrl ?? row.url;
+            response = await this.fetchImpl(`${base.replace(/\/$/, "")}/rpc`, {
                 method: "POST",
                 redirect: "error",
                 headers: {

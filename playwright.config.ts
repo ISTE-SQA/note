@@ -111,10 +111,12 @@ export default defineConfig({
     projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
     webServer: [
         {
-            // The first-party plugins on their own origin, exactly as in production: the platform
-            // fetches the manifest and proxies the assets. Built here rather than assumed, so a bare
+            // The first-party plugins where production serves them — the ones with a service from
+            // that service (ADR 0233), the rest from an origin of their own — and the platform fetches
+            // the manifest and proxies the assets. Built here rather than assumed, so a bare
             // `npm run test:e2e` on a clean checkout still has something to install.
-            command: "npm run build:plugins && npm run dev:plugins",
+            command:
+                "npm run build:plugins && npm run build:services && node scripts/serve-plugins.mjs --with-services",
             url: `http://127.0.0.1:${pluginPort}/`,
             reuseExistingServer: !process.env.CI,
             timeout: 120_000

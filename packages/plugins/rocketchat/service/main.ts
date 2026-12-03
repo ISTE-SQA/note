@@ -1,5 +1,6 @@
 import {
     BulkJobs,
+    bundleBeside,
     changedContainer,
     consoleLogger,
     definePluginService,
@@ -9,7 +10,8 @@ import {
     searchAction,
     serveRpc,
     snippetAround,
-    toTextAction
+    toTextAction,
+    waitForToken
 } from "@note/plugin-sdk-server";
 import { configText, type Container, type PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror } from "./mirror.js";
@@ -40,9 +42,9 @@ const logger = consoleLogger("chat");
 watchHeap(logger);
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
-/** Per-service rather than shared; see the same line in the mail service for why. */
-const token = process.env.ROCKETCHAT_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.ROCKETCHAT_SERVICE_PORT ?? 4312);
+/** The plugin's own frontend, served beside `/rpc` so the platform can install it from here. */
+const bundle = bundleBeside(import.meta.url);
 /**
  * How often the tick runs: reconnect what needs reconnecting, and poll whatever realtime is not
  * carrying (ADR 0069).
@@ -72,13 +74,11 @@ const realtimeEnabled = (process.env.ROCKETCHAT_REALTIME ?? "on").toLowerCase() 
  */
 const bulkPaceMs = Number(process.env.ROCKETCHAT_BULK_PACE_MS ?? 1500);
 
-if (!token) {
-    logger.error(
-        "ROCKETCHAT_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.rocketchat` " +
-            "and put it in .env as ROCKETCHAT_SERVICE_TOKEN."
-    );
-    process.exit(1);
-}
+/**
+ * `ROCKETCHAT_SERVICE_TOKEN` first, then `NOTE_SERVICE_TOKEN`, then `NOTE_SERVICE_TOKEN_FILE`. Until there
+ * is one, the bundle is served and nothing else (ADR 0233).
+ */
+const token = await waitForToken({ env: "ROCKETCHAT", pluginId: "dev.note.rocketchat", port, bundle, logger });
 
 let mirror: ChatMirror | undefined;
 let realtime: ChatRealtime | undefined;
@@ -281,6 +281,7 @@ const searchConcurrency = 4;
 const forms = formHandlers({ client: service.client, logger, serverOf, connect, echo });
 
 const rpc = serveRpc({
+    bundle,
     token,
     port,
     logger,

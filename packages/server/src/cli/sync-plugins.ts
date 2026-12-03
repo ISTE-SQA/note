@@ -189,6 +189,12 @@ async function main(): Promise<void> {
     // has to put their files in the store before any browser is told about them.
     const storage = new BlobStorage(config, log);
     registry.bundleCopy = new PluginBundleCopy(storage, registry, log);
+    // A fresh checkout or CI has no bucket until something makes one, and this may run before the
+    // server ever has: the same development-only step the server takes at boot. A deployment's
+    // bucket is the ensure-bucket Job's, which this one waits for.
+    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
+        await storage.ensureBucket();
+    }
 
     const installed = await registry.list();
     // Everything already installed, exactly as the running server's own clock does it: re-read, and

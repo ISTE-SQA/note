@@ -303,16 +303,16 @@ a new Job, which Helm creates and the previous one pruned; an unchanged one is l
 idempotent. Ordering is by init containers (`files/wait-for.mjs`, run from the server image), not by
 Helm hooks, so it holds on a fresh install, an upgrade, a rollback and with `--wait`:
 
-| Step                   | Waits for                                                   |
-| ---------------------- | ----------------------------------------------------------- |
-| `ensure-bucket`        | rustfs answering on 9000                                    |
-| `ensure-backup-bucket` | rustfs (only with backups to the instance's own rustfs)     |
-| `migrate`              | Postgres answering (and CNPG's `note-pg-app` Secret)        |
-| `plugins-sync`         | every migration applied; every plugin Deployment rolled out |
-| `service-tokens`       | the `plugins-sync` Job of the same release succeeded        |
-| `seed-admin`           | every migration applied                                     |
-| **`note-server` pods** | every migration in their image applied                      |
-| `note-svc-*` pods      | nothing: they serve their bundle until their key appears    |
+| Step                   | Waits for                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `ensure-bucket`        | rustfs answering on 9000                                                               |
+| `ensure-backup-bucket` | rustfs (only with backups to the instance's own rustfs)                                |
+| `migrate`              | Postgres answering (and CNPG's `note-pg-app` Secret)                                   |
+| `plugins-sync`         | every migration applied; `ensure-bucket` succeeded; every plugin Deployment rolled out |
+| `service-tokens`       | the `plugins-sync` Job of the same release succeeded                                   |
+| `seed-admin`           | every migration applied                                                                |
+| **`note-server` pods** | every migration in their image applied                                                 |
+| `note-svc-*` pods      | nothing: they serve their bundle until their key appears                               |
 
 So the migration always runs before the server rolls: new server pods sit in `Init` (old ones keep
 serving) until `drizzle.__drizzle_migrations` holds the newest migration their image ships. The

@@ -1,0 +1,25 @@
+# CI only: Note on a shared cluster, as on SQA's (README.md, "Shared cluster"). The Gateway `public`
+# in `gateway` belongs to the cluster's own configuration; Note attaches its routes to the HTTPS
+# listener, keeps its TLS Secret in its own namespace behind a ReferenceGrant, renders the NGF
+# policies without creating the Gateway, and turns its NetworkPolicies on. Placeholder values.
+config:
+  publicHost: note.example.org
+  podCIDR: 10.233.64.0/18
+seedAdmin:
+  email: admin@example.org
+imagePullSecrets: [ghcr-pull]
+rustfs:
+  image: rustfs/rustfs:1.0.0
+gateway:
+  create: false
+  name: public
+  namespace: gateway
+  sectionName: note-https
+  className: nginx
+tls:
+  # A certificate nobody here issues: no clusterIssuer, no caSecretName.
+  secretName: note-tls
+networkPolicy:
+  enabled: true
+  gatewayPodSelector:
+    gateway.networking.k8s.io/gateway-name: public

@@ -93,7 +93,9 @@ services:
   # never sees these credentials, it only gets presigned URLs issued after an ACL check.
   rustfs:
     logging: *default-logging
-    image: rustfs/rustfs:latest
+    # Pinned with the Helm chart's rustfs.image (charts/note/values.yaml): the chart deploys what
+    # this stack tests. Move both together.
+    image: rustfs/rustfs:1.0.0
     restart: unless-stopped
     environment:
       RUSTFS_ACCESS_KEY: noteaccess

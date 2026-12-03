@@ -54,7 +54,8 @@ config:
   # Serve TLS on any host that is not localhost: the shell needs a secure context to start at all.
   publicOrigin: ""
   # The pod network. TRUSTED_PROXIES (who may set X-Forwarded-For) and RENDER_SERVICE_ALLOWED_IPS
-  # (who may call /api/internal) are both set to it. k3s/k3d: 10.42.0.0/16; kubespray:
+  # (who may call /api/internal) are both set to it, so any pod may do both unless
+  # networkPolicy.enabled narrows who can connect at all. k3s/k3d: 10.42.0.0/16; kubespray:
   # 10.233.64.0/18.
   podCIDR: 10.42.0.0/16
   # LOG_LEVEL for the server, the renderer and the plugin backends. `warn` suits a busy instance.
@@ -276,7 +277,13 @@ redis:
 
 # RustFS: S3-compatible object storage; every uploaded blob lands here.
 rustfs:
-  image: rustfs/rustfs:latest
+  # Pinned, because it holds every upload: `latest` would move the store to whatever was published
+  # last, at whichever restart happens to pull it. 1.0.0 is the build Note's development stack runs
+  # (infra/docker-compose.yaml, the same digest). To raise it, read RustFS's release notes for a
+  # change to the on-disk format, move the compose file to the new tag first and run the blob tests
+  # against it, then set the same tag here. Never lower it on a running instance. A tag can be
+  # re-pushed; `rustfs/rustfs:1.0.0@sha256:…` pins the build itself.
+  image: rustfs/rustfs:1.0.0
   storageSize: 50Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
@@ -325,13 +332,23 @@ gateway:
   # on one origin yourself.
   enabled: true
   # Off: attach the routes to a Gateway somebody else owns (name/namespace below). It must allow
-  # routes from this namespace and have a listener for publicHost.
+  # routes from this namespace and have a listener for publicHost. README.md, "Shared cluster".
   create: true
   name: note
   # Namespace of that Gateway. Empty: the release namespace (the only option when created here).
   namespace: ""
-  # traefik (k3s/k3d, once its Gateway provider is on), nginx (NGINX Gateway Fabric), cilium,
-  # envoy-gateway, …
+  # On a Gateway made elsewhere (create: false): the listener every route attaches to, e.g. the
+  # HTTPS one for publicHost. Empty: the routes name no listener and attach to every one that admits
+  # them. Must stay empty when the Gateway is created here, which names its own listeners.
+  sectionName: ""
+  # The class of the Gateway the routes attach to, whether it is made here or not: traefik (k3s/k3d,
+  # once its Gateway provider is on), nginx (NGINX Gateway Fabric), cilium, envoy-gateway, …
+  #
+  # `nginx` is also the switch for NGF's ClientSettingsPolicy and ProxySettingsPolicy on the routes,
+  # with or without create. **On somebody else's NGF Gateway set it to nginx too**: without the
+  # policies nginx refuses every body over 1 MB (413 on every larger upload) and cuts the sync socket
+  # after 60 s. It decides the route's timeouts as well (NGF refuses them), which is why it is not a
+  # second switch that could disagree with it.
   className: traefik
   # 80/443 everywhere except k3s/k3d's bundled Traefik, which needs 8000/8443 (its entryPoints);
   # otherwise the Gateway is never Accepted and the host does not answer.
@@ -351,12 +368,41 @@ gateway:
   blockInternalRoutes: true
 
 tls:
-  # Existing TLS Secret for publicHost in the Gateway's namespace. Empty: plain HTTP. Set: an HTTPS
-  # listener, and a redirect from HTTP on a Gateway created here.
+  # TLS Secret for publicHost, in the release's namespace. Empty: plain HTTP. Set: an HTTPS listener
+  # and a redirect from HTTP on a Gateway created here, and an https PUBLIC_ORIGIN either way.
+  #
+  # On a Gateway in another namespace (create: false) the Secret still lives here, and the chart
+  # renders a ReferenceGrant that lets Gateways of gateway.namespace read exactly this Secret; that
+  # Gateway's listener names it as `<secretName>` in this namespace. The release writes nothing into
+  # the Gateway's namespace. The Secret may be one nobody here issues (a bought certificate).
   secretName: ""
   # cert-manager ClusterIssuer to issue secretName from. Empty: the Secret is somebody else's.
   clusterIssuer: ""
-  # Or: a CA Secret (tls.crt/tls.key) in the Gateway's namespace, issued through a namespaced
+  # Or: a CA Secret (tls.crt/tls.key) in the release's namespace, issued through a namespaced
   # Issuer. Prefer a name-constrained CA of the instance's own when people are asked to trust it.
   # Not both.
   caSecretName: ""
+
+# ---------------------------------------------------------------------------------------------
+# NetworkPolicies (ingress only; egress stays open). Off by default, so an install that has none
+# keeps having none. On: every pod of the release, and the CNPG instances, accept connections only
+# from pods in the release's namespace, and note-server/note-client also from the Gateway's data
+# plane. Without it, any pod on the cluster can reach Redis, RustFS and Postgres directly, call
+# /api/internal (only RENDER_SERVICE_TOKEN stands in the way) and set X-Forwarded-For — both trust
+# config.podCIDR, which is every pod. README.md, "NetworkPolicies".
+#
+# Kubelet probes are not affected: traffic from a pod's own node is always admitted.
+# ---------------------------------------------------------------------------------------------
+networkPolicy:
+  enabled: false
+  # Where the Gateway's data-plane pods run. Empty: gateway.namespace, else the release namespace —
+  # right for NGINX Gateway Fabric, which runs a Gateway's data plane beside it. k3s's Traefik runs
+  # in kube-system: name it.
+  gatewayNamespace: ""
+  # Narrows that namespace to the data-plane pods, as a label selector. Empty: every pod there. For
+  # NGF: { gateway.networking.k8s.io/gateway-name: <the Gateway's name> }.
+  gatewayPodSelector: {}
+  # The CloudNativePG operator's namespace. The operator reaches every instance on 8000 (status) and
+  # 5432; the Barman Cloud plugin lives there too and only talks to the operator, while its sidecar
+  # in the instance pod connects out to the object store.
+  cnpgOperatorNamespace: cnpg-system

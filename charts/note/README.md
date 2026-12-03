@@ -27,7 +27,7 @@ chart deploys exactly the images published beside it (`.github/workflows/release
 | `note-render`        | `render`                | export renderer with Chromium; optional |
 | `note-pg`            | CloudNativePG `Cluster` | or an external database                 |
 | `note-redis`         | `redis:8-alpine`        | WS fan-out bus and BullMQ queues        |
-| `note-rustfs`        | `rustfs/rustfs`         | S3-compatible object storage            |
+| `note-rustfs`        | `rustfs/rustfs:1.0.0`   | S3-compatible object storage, pinned    |
 
 Names are fixed, not derived from the release name: the plugin images bake
 `http://note-svc-<name>:<port>` into their manifests at build time, and a cluster migrated from
@@ -43,7 +43,15 @@ installed once, by whoever owns the cluster.
 | `postgres.enabled` (default)              | CloudNativePG ≥ 1.26 (the tofu setup ran 1.30)     |
 | `backup.enabled` (default) with CNPG      | Barman Cloud plugin (v0.14.0) **and** cert-manager |
 | `gateway.enabled` (default)               | Gateway API CRDs and an implementation             |
+| `gateway.className: nginx`                | NGINX Gateway Fabric ≥ 2.4 (`ProxySettingsPolicy`) |
 | `tls.clusterIssuer` or `tls.caSecretName` | cert-manager                                       |
+| `networkPolicy.enabled`                   | a CNI that enforces NetworkPolicy (Calico, Cilium) |
+
+**The commands below are for a cluster of Note's own.** On a shared cluster the cluster's own
+configuration installs these operators and CRDs and pins their versions, and Note only uses them:
+do not run these there. `kubectl apply` of a release manifest replaces whatever version is
+installed, so running them can upgrade (or downgrade) CloudNativePG, cert-manager or the Gateway API
+under every other app on the cluster. See [Shared cluster](#shared-cluster).
 
 ```sh
 # CloudNativePG
@@ -130,6 +138,117 @@ to its entryPoints by port; on 80 the Gateway is never Accepted). Elsewhere 80/4
 Secrets nobody needs to know are generated on the first install and kept (below). Put real
 credentials (LLM key, FCM service account via `--set-file fcm.serviceAccount=…`, seed password) in a
 values file you keep out of version control, or in `secrets.existingSecret`.
+
+## Shared cluster
+
+On a cluster that runs more than Note, the cluster-wide parts belong to the cluster's own
+configuration, not to this chart: the Gateway and its data plane (for NGINX Gateway Fabric, the
+NginxProxy and its logging), the load balancer (MetalLB), the operators and CRDs, and the namespaces
+with their default-deny NetworkPolicies. Note keeps what is its own, all of it in its namespace:
+
+- its **routes**, attached to one listener of the shared Gateway (`gateway.create: false`,
+  `gateway.sectionName`);
+- the **NGF policies** on those routes (`gateway.className: nginx`), which a Gateway it does not create
+  still needs — without them every upload over 1 MB fails with 413 and the sync socket is cut after
+  60 s. `helm install` prints which way it went;
+- its **TLS Secret**, in its own namespace, with a **ReferenceGrant** that lets Gateways of
+  `gateway.namespace` read exactly that Secret. The certificate can be one nobody here issues (no
+  `tls.clusterIssuer` needed); with an issuer, the Certificate is made in Note's namespace too;
+- its **NetworkPolicies** (`networkPolicy.enabled`), below.
+
+What the shared Gateway must offer: a listener for `config.publicHost` that admits routes from Note's
+namespace and terminates TLS with `<tls.secretName>` from that namespace. Plain HTTP and its redirect
+are the Gateway's: the chart attaches nothing to them.
+
+For example, the SQA cluster, where `palladio.sqa.iste.uni-stuttgart.de` shares the address: Gateway
+`public` in namespace `gateway`, class `nginx`; listener `http` (port 80, routes from `gateway` only,
+redirecting every host to https) and listener `note-https` (port 443, `note.sqa.iste.uni-stuttgart.de`,
+routes from `note` only, certificate `note-tls` from `note`). A complete values file for Note there:
+
+```yaml
+config:
+  publicHost: note.sqa.iste.uni-stuttgart.de
+  # The cluster's pod network. Still TRUSTED_PROXIES and RENDER_SERVICE_ALLOWED_IPS; the
+  # NetworkPolicies are what narrow it to the Gateway and Note's own pods.
+  podCIDR: 10.233.64.0/18
+gateway:
+  create: false
+  name: public
+  namespace: gateway
+  sectionName: note-https
+  className: nginx # NGF: the body-size and timeout policies
+tls:
+  # The HARICA certificate, a Secret in namespace note kept by hand. No issuer.
+  secretName: note-tls
+networkPolicy:
+  enabled: true
+  # gatewayNamespace defaults to gateway.namespace, where NGF runs the Gateway's data plane.
+  gatewayPodSelector:
+    gateway.networking.k8s.io/gateway-name: public
+  cnpgOperatorNamespace: cnpg-system
+rustfs:
+  image: rustfs/rustfs:1.0.0 # never lower than what runs: see "Pinning RustFS"
+seedAdmin:
+  email: admin@example.org
+llm:
+  baseUrl: https://llm.example.org
+  apiKey: "…"
+imagePullSecrets: [ghcr-pull]
+```
+
+`podCIDR` above is kubespray's default: use the cluster's. `gateway.loadBalancerIP`, `addressPool`,
+`httpPort`, `httpsPort` and `dataPlaneReplicas` do nothing here; the address is the shared Gateway's.
+`ci/shared-gateway-values.yaml` is the same setup, rendered and validated in CI.
+
+**Moving an install from its own Gateway to the shared one** (`create: true` → `false`): the upgrade
+deletes the chart's Gateway `note`, its NginxProxy `note-proxy` and the route `note-https-redirect`,
+and with them the Service that holds the public address. The shared Gateway can take the address
+only once that Service is gone (MetalLB will not announce one address for two), so plan it as one
+short outage: upgrade Note, then let the cluster configuration claim the address. The TLS Secret
+already lives in Note's namespace and stays where it is.
+
+## NetworkPolicies
+
+`networkPolicy.enabled` (off by default) renders three ingress policies; egress stays open.
+
+| Policy                | Selects                                | Admits                                                           |
+| --------------------- | -------------------------------------- | ---------------------------------------------------------------- |
+| `note-same-namespace` | every pod of the release               | pods in the release's namespace                                  |
+| `note-from-gateway`   | `note-server`, `note-client`           | the Gateway's data-plane pods, on 8080                           |
+| `note-pg`             | the CNPG instances (`cnpg.io/cluster`) | pods in the namespace; the operator's namespace on 8000 and 5432 |
+
+Everything Note does inside itself is pod to pod in its namespace, so it all keeps working: the
+bootstrap Jobs, the WebSocket sync and uploads (through the Gateway), exports (server ↔ renderer,
+renderer → shell), the plugin backends (both ways), Postgres replication, WAL archiving and base
+backups (the Barman Cloud sidecar in the instance pod writes to RustFS or an external store — egress),
+and the nightly blob copy. The Barman Cloud plugin's own Deployment talks only to the operator in
+its namespace. Kubelet probes come from the node, which is always admitted.
+
+What they close: without them any pod on the cluster can reach Redis, RustFS and Postgres, call
+`/api/internal` (only the renderer's token protects it) and set `X-Forwarded-For`, because
+`config.podCIDR` — trusted for both — is every pod.
+
+Set `networkPolicy.gatewayNamespace` when the data plane does not run beside the Gateway (k3s's
+Traefik runs in `kube-system`). Something else that must reach Note from another namespace — a
+metrics scraper, an ACME HTTP-01 solver's challenge through the Gateway — needs a policy of its own.
+
+## Pinning RustFS
+
+`rustfs.image` is `rustfs/rustfs:1.0.0`, the build Note's development stack runs (same digest), and
+the schema refuses `latest` or no tag at all. An instance installed with `latest` runs whatever it
+pulled at its last restart, possibly newer. **Before the first upgrade to a chart that pins it**,
+check which build is running and never set a lower version:
+
+```sh
+kubectl -n note get pod note-rustfs-0 -o jsonpath='{.status.containerStatuses[0].imageID}'
+kubectl -n note exec note-rustfs-0 -- rustfs --version
+```
+
+`1.0.0` is `sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff`. If it runs
+something newer, set `rustfs.image` to that release's tag. Changing the image restarts `note-rustfs`
+once (uploads pause for its restart). To raise it later: read RustFS's release notes for on-disk
+format changes, move `infra/docker-compose.yaml` to the new tag and run the blob tests against it,
+then set the same tag here.
 
 ## Upgrading Note
 

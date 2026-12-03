@@ -1,6 +1,17 @@
 Note {{ include "note.revision" . }} is being deployed to namespace {{ .Release.Namespace }}.
 
   URL: {{ include "note.publicOrigin" . }}
+{{- $g := .Values.gateway }}
+{{- if and $g.enabled (not $g.create) }}
+
+  Routes attach to Gateway {{ $g.namespace | default .Release.Namespace }}/{{ $g.name }}{{ with $g.sectionName }}, listener {{ . }}{{ end }}, as class {{ $g.className }}.
+{{- if eq $g.className "nginx" }}
+  NGINX Gateway Fabric policies rendered: bodies up to {{ div (add (int64 .Values.config.maxUploadBytes) 1048575) 1048576 }} MiB, sync socket kept open.
+{{- else }}
+  No NGINX Gateway Fabric policies. If that Gateway is NGF, set gateway.className=nginx: without
+  them every upload over 1 MB fails with 413 and the sync socket is cut after 60 s.
+{{- end }}
+{{- end }}
 {{- if not .Values.tls.secretName }}
 
   No TLS. The shell needs a secure context and will not start on plain HTTP except on localhost.

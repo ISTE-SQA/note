@@ -1,0 +1,95 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $gwNamespace := $np.gatewayNamespace | default (.Values.gateway.namespace | default .Release.Namespace) }}
+{{- /*
+Ingress only. Three policies, and they add up: a pod selected by several accepts what any of them
+allows. Egress stays open — the plugin backends dial arbitrary IMAP and HTTP servers, the server
+the LLM gateway, the Jobs the API server, the backups an external store.
+
+Every connection inside the release is pod to pod in this namespace: plugin backends and the
+renderer to note-server (/api/internal), note-server to the backends, the renderer and the plugin
+origin, the renderer to note-client, everything to Redis, RustFS and Postgres, the Barman sidecar
+and the rclone CronJob to RustFS, the CNPG instances to each other. The first policy is that.
+*/}}
+# Every pod of this release accepts connections from pods in its own namespace, and from nowhere
+# else unless a policy below says so.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-same-namespace
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: note
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# The two workloads the Gateway routes to, from its data-plane pods. 8080 is the container port
+# behind both Services (note-client's Service maps 80 to it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-from-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: note
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [server, client]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $gwNamespace }}
+          {{- with $np.gatewayPodSelector }}
+          podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+          {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- if .Values.postgres.enabled }}
+---
+# The CNPG instances are the operator's pods, not this chart's, so they carry none of its labels.
+# From this namespace (the app, the Jobs, each other: replication), and from the operator's: it
+# reaches every instance on 8000 for status and on 5432.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-pg
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: note-pg
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.cnpgOperatorNamespace }}
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 5432
+{{- end }}
+{{- end }}

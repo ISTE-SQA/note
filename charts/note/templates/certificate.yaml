@@ -3,7 +3,10 @@
 {{- fail "Set tls.caSecretName or tls.clusterIssuer, not both: they are two answers to where the certificate comes from." }}
 {{- end }}
 {{- if and $t.secretName (or $t.caSecretName $t.clusterIssuer) }}
-{{- $ns := .Values.gateway.namespace | default .Release.Namespace }}
+{{- /* Always the release's namespace. A Gateway made here is in it too; one in another namespace
+       reads the Secret through the ReferenceGrant in gateway.yaml, so the release never writes into
+       a namespace it does not own. */}}
+{{- $ns := .Release.Namespace }}
 {{- if $t.caSecretName }}
 # The instance's own CA, through a namespaced Issuer: nothing outside this namespace should sign
 # under a CA people are asked to trust for this instance.

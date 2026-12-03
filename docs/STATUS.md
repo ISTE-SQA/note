@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-03: `check.yml`'s test job green but for its last test; the chart can join a shared cluster.**
+
+- The `test` job's first run failed 132 tests: a fresh database has no plugins, so every container
+  type but the built-in floor was unknown. It now serves the plugin dists and runs `plugins:sync`
+  first (`05165ac46`). The next run failed one test, which had been stale since `f803c6f22` and
+  skipped wherever the mail plugin was not installed (`d8cff3df3`). Not yet seen green on GitHub.
+- Two message-document tests in `agent.integration.test.ts` failed once each on this box and could
+  not be reproduced in 19 runs (fresh database, all cores busy, a filled database, plugins
+  reinstalled without Redis). The `settled()` helper there returns silently at its 15 s deadline,
+  so a slow turn would surface as a wrong-looking assertion rather than a timeout.
+- **The chart, for SQA's shared cluster** (README, "Shared cluster"): `gateway.sectionName`; the NGF
+  policies follow `gateway.className` with or without `create` (`NOTES.txt` says which way it went);
+  the TLS Secret and any Certificate are always in the release's namespace, with a ReferenceGrant
+  when the Gateway is elsewhere; `networkPolicy.enabled` (off by default); RustFS pinned to `1.0.0` in
+  the chart and in compose. With `create: true` the rendered output is unchanged but for the RustFS
+  tag. Rendered and validated (`ci/shared-gateway-values.yaml`), **never installed**: the policies
+  have not met a real Calico, and `ProxySettingsPolicy` needs NGF ≥ 2.4 on the cluster.
+- **Not released.** `ISTE-SQA/note` has no tags, so `v1.0.55` (what `Chart.yaml` names) is still the
+  first release, and these changes go out in it. Tagged locally; pushing the tag is the release.
+- A live install that ran `rustfs/rustfs:latest` may be on a newer build than `1.0.0`: check before
+  the first upgrade (README, "Pinning RustFS").
+
 **2026-12-02: GitHub Actions instead of GitLab CI, and `infra/tofu` is gone.** For the move to
 `github.com/iste-sqa/note`:
 
@@ -4445,8 +4467,9 @@ What is not working, or not known:
   never `cluster6-internal-ca`.
 - **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.
 - **Not tried by hand in a browser:** an upload, a chat with the agent, a mirror account.
-- **`rustfs/rustfs:latest` is unpinned.** It pulled `sha256:97171b3d…`, built the day before. A
-  reschedule onto a node without that copy may bring a different build.
+- ~~**`rustfs/rustfs:latest` is unpinned.**~~ Pinned to `1.0.0` in the chart and in compose
+  (2026-12-03). It pulled `sha256:97171b3d…`, built the day before. A reschedule onto a node without
+  that copy may bring a different build.
 - **The registry pull credential is a `read_registry` personal token** of GitLab user 156, not a
   deploy token, and it expires **2027-09-12**. Pulls stop then. Of the three tokens handed over, the
   first was a fine-grained token with no registry permission and the second belonged to an account

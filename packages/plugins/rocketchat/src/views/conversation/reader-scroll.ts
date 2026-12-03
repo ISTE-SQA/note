@@ -274,13 +274,14 @@ function observeReel(scroll: ReaderScroll, reel: Readonly<Ref<HTMLElement | null
     if (!element) {
         return;
     }
+    evenOut(element);
     let seen = element.getBoundingClientRect().height;
     const observer = new ResizeObserver((entries) => {
         const height = entries[0]?.contentRect.height ?? seen;
         if (height === seen) {
             return;
         }
-        seen = height;
+        seen = height + evenOut(element);
         if (scroll.pinned.value) {
             toBottom(scroll);
         } else {
@@ -289,6 +290,43 @@ function observeReel(scroll: ReaderScroll, reel: Readonly<Ref<HTMLElement | null
     });
     observer.observe(element);
     onBeforeUnmount(() => observer.disconnect());
+}
+
+/**
+ * **The transcript's height, kept to a whole number of pixels** by the sliver at its top
+ * (`[data-slot=chat-log-even]`), so that whatever is added above the reader moves nothing they see.
+ * Answers how much taller the reel became, which is what its observer will report next.
+ *
+ * A message row is not a whole number of pixels tall — rem spacing, small text and the display's
+ * scaling see to that (52.7px is typical) — so a page of history prepended above the reader is, say,
+ * 263.5px. The scroll offset can only follow in whole pixels, 263 or 264, and whatever was on
+ * screen moved by the half pixel left over, up on one page and down on the next. A room opening loads
+ * pages one after another while the reader looks at its newest messages, and those messages shook a
+ * pixel up and down for as long as that lasted (2026-12-03, "it sometimes feels for a few seconds that
+ * some stuff wiggles a few pixels up and down"). Measured on a room of 49 messages: seven such moves
+ * in the first second, each of every row on screen.
+ *
+ * With the whole always whole, every change to its height is too, and both the pin to the end and the
+ * anchor hold can follow it exactly. The sliver is at the **top** because what the reader is looking at
+ * is measured from the bottom when pinned and from a row when not, and neither has anything above it
+ * but older messages.
+ */
+function evenOut(reel: HTMLElement): number {
+    const sliver = reel.firstElementChild;
+    if (!(sliver instanceof HTMLElement) || sliver.dataset.slot !== "chat-log-even") {
+        return 0;
+    }
+    const had = sliver.getBoundingClientRect().height;
+    const natural = reel.getBoundingClientRect().height - had;
+    // Whole CSS pixels, not device pixels: Chromium scrolls in whole CSS pixels at any display scaling
+    // (measured at 1.25, where rounding to device pixels still left a 0.8px move on some pages). The
+    // 0.01 keeps a height that is whole but for layout's 1/64px units from gaining a pixel.
+    const want = Math.max(0, Math.ceil(natural - 0.01) - natural);
+    if (Math.abs(want - had) < 0.001) {
+        return 0;
+    }
+    sliver.style.height = `${want}px`;
+    return want - had;
 }
 
 /**

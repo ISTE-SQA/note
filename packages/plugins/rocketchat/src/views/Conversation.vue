@@ -1217,6 +1217,9 @@ defineExpose({
                          watched: a `ResizeObserver` on the scroller itself would report the pane,
                          which does not change when an embed inside it finishes mounting. -->
                         <div ref="reel" class="px-4 pt-3 pb-4">
+                            <!-- Less than a pixel, sized by `evenOut` (reader-scroll.ts) so the transcript
+                             is always a whole number of pixels tall. -->
+                            <div data-slot="chat-log-even" aria-hidden="true" />
                             <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
                             <!-- Nothing here while the page is read: the pill over the transcript says it
                              (`waitShown`), once, for this wait and the settling after it. -->

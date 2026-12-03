@@ -91,7 +91,10 @@ for name in "${images[@]}"; do
         --label "org.opencontainers.image.revision=$revision"
         --label "org.opencontainers.image.version=$tag"
         --tag "$ref" --tag "$prefix/$name:latest")
+    # plugin-origin first: it is a target of its own, and `plugin-*` would build it as the backend of
+    # a plugin called "origin", which does not exist (the first release run on GitHub, v0.99.0).
     case "$name" in
+        plugin-origin) args+=(--target plugin-origin) ;;
         plugin-*) args+=(--target plugin-service --build-arg "PLUGIN=${name#plugin-}" --label "note.plugin=dev.note.${name#plugin-}") ;;
         *) args+=(--target "$name") ;;
     esac

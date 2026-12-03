@@ -30,10 +30,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2 # bundles npm 11.19.1; `engines` and `deps:audit` need >= 11.10.0
+          node-version: 24.22.3 # bundles npm 11.19.1; `engines` and `deps:audit` need >= 11.10.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run build
@@ -48,10 +48,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.2
+          node-version: 24.22.3
           cache: npm
       - run: cp .env.example .env
       - run: docker compose -f infra/docker-compose.yaml up -d --wait postgres rustfs
@@ -81,13 +81,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
         with:
-          version: v3.16.4
+          version: v3.22.1
       - run: OUT=rendered scripts/check-chart.sh
       - run: |
-          docker run --rm -v "$PWD/rendered:/rendered:ro" ghcr.io/yannh/kubeconform:v0.6.7 \
+          docker run --rm -v "$PWD/rendered:/rendered:ro" ghcr.io/yannh/kubeconform:v0.8.0 \
             -strict -summary -ignore-missing-schemas -kubernetes-version 1.31.0 \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \

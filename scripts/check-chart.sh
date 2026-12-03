@@ -2,7 +2,7 @@
 # Lints and renders the Helm chart (charts/note) and checks what it must agree on with the rest of the
 # repository. `.github/workflows/check.yml` runs it; by hand, without helm installed:
 #
-#   HELM="docker run --rm -v $PWD:/apps -w /apps alpine/helm:3.16.4" scripts/check-chart.sh
+#   HELM="docker run --rm -v $PWD:/apps -w /apps alpine/helm:3.22.1" scripts/check-chart.sh
 #
 # The contract, read from where it is decided rather than from a second list:
 #   - every image `scripts/release-images.sh` publishes is deployed as `ghcr.io/iste-sqa/note/<image>:<appVersion>`

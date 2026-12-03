@@ -432,8 +432,8 @@ default values and with every file in `ci/`, checks the rendered image reference
 The same by hand, from the repository root:
 
 ```sh
-docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.16.4 lint --strict charts/note
-docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.16.4 template note charts/note -n note \
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 lint --strict charts/note
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 template note charts/note -n note \
   -f charts/note/ci/all-features-values.yaml
 ```
 

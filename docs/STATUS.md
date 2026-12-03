@@ -23,6 +23,14 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   first release, and these changes go out in it. Tagged locally; pushing the tag is the release.
 - A live install that ran `rustfs/rustfs:latest` may be on a newer build than `1.0.0`: check before
   the first upgrade (README, "Pinning RustFS").
+- **The first release run (`v0.99.0`) failed at its third image**, published nothing:
+  `release-images.sh` built `plugin-origin` as the backend of a plugin called `origin`. Fixed; checked
+  with a stub `docker` (all twelve targets right), not by building: render and the eight plugin
+  backends have still never been built on GitHub.
+- Workflow actions moved to their Node 24 majors (checkout 7, setup-node 7, setup-helm 5,
+  login-action 4; no breaking change applies), Helm 3.16.4 → 3.22.1 and kubeconform 0.6.7 → 0.8.0 (the
+  chart renders byte-identical; Helm 4.3.2 too, but for blank lines), Node 24.22.2 → 24.22.3 (security
+  release, same npm). The devbox's nvm default is still 24.22.2.
 
 **2026-12-02: GitHub Actions instead of GitLab CI, and `infra/tofu` is gone.** For the move to
 `github.com/iste-sqa/note`:

@@ -117,6 +117,7 @@ Nothing outstanding.
 | [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md) | A plugin's version is its build, the platform adopts it unasked, and the copy fetches all of it        |
 | [0121](0121-a-stored-config-is-not-text.md)                                   | A stored config is not text, and a mirror that writes on every pass never stops                        |
 | [0221](0221-a-dropped-file-becomes-the-type-that-can-read-it.md)              | A dropped file becomes the type that can read it, and a folder becomes a directory                     |
+| [0233](0233-a-plugin-serves-its-own-bundle-and-the-platform-keeps-a-copy.md)  | A plugin serves its own bundle, and the platform keeps a copy of it                                    |
 
 ### The assistant and workflows
 

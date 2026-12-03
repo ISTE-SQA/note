@@ -92,7 +92,9 @@ spec:
         {{- include "note.dataEnv" . | nindent 8 }}
         - name: PLUGIN_ORIGIN_URL
           value: {{ include "note.pluginOriginURL" . | quote }}
-        {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "REDIS_URL")) | nindent 8 }}
+        # The bundle copy (ADR 0233): what this Job adopts, it copies into the store first.
+        {{- include "note.storageEnv" . | nindent 8 }}
+        {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "REDIS_URL" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY")) | nindent 8 }}
       volumeMounts:
         - name: tmp
           mountPath: /tmp

@@ -4,6 +4,7 @@ import {
     GetObjectCommand,
     HeadBucketCommand,
     HeadObjectCommand,
+    ListObjectsV2Command,
     PutObjectCommand,
     S3Client
 } from "@aws-sdk/client-s3";
@@ -168,6 +169,20 @@ export class BlobStorage {
 
     async delete(key: string): Promise<void> {
         await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    }
+
+    /** Every key under a prefix, following continuation tokens to the end. */
+    async list(prefix: string): Promise<string[]> {
+        const keys: string[] = [];
+        let token: string | undefined;
+        do {
+            const page = await this.client.send(
+                new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token })
+            );
+            keys.push(...(page.Contents ?? []).flatMap((object) => (object.Key ? [object.Key] : [])));
+            token = page.IsTruncated ? page.NextContinuationToken : undefined;
+        } while (token);
+        return keys;
     }
 
     close(): void {

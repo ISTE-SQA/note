@@ -22,6 +22,7 @@ import { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { ExportService } from "../exports/service.js";
 import { BullJobs, type Jobs } from "../jobs/queue.js";
+import { PluginBundleCopy } from "../plugins/bundle-copy.js";
 import { PluginRegistry } from "../plugins/registry.js";
 import { ReleaseService } from "../releases/service.js";
 import { ApiTokenService } from "../tokens/service.js";
@@ -93,6 +94,7 @@ export async function buildDataServices(server: FastifyInstance, config: Config,
     );
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
+    pluginRegistry.bundleCopy = new PluginBundleCopy(storage, pluginRegistry, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
     return {
         crdt,

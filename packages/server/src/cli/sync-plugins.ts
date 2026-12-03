@@ -1,6 +1,8 @@
 import pino from "pino";
+import { BlobStorage } from "../blobs/storage.js";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db/index.js";
+import { PluginBundleCopy } from "../plugins/bundle-copy.js";
 import { PluginRegistry } from "../plugins/registry.js";
 import { RedisBus } from "../ws/bus.js";
 
@@ -100,6 +102,10 @@ async function main(): Promise<void> {
     const { db, close } = createDatabase(config);
     const log = pino({ level: "warn" });
     const registry = new PluginRegistry(db, log);
+    // The copy is filled here too (ADR 0233): this is what adopts a deploy's builds first, so it is what
+    // has to put their files in the store before any browser is told about them.
+    const storage = new BlobStorage(config, log);
+    registry.bundleCopy = new PluginBundleCopy(storage, registry, log);
 
     const origin = process.env.PLUGIN_ORIGIN_URL ?? `http://127.0.0.1:${process.env.PLUGIN_ORIGIN_PORT ?? 4310}`;
     let failed = false;
@@ -143,6 +149,7 @@ async function main(): Promise<void> {
     if (changed > 0) {
         await announce(config, log, await registry.registryVersion());
     }
+    storage.close();
     await close();
     if (failed) {
         process.exitCode = 1;

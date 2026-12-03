@@ -19,6 +19,7 @@ import { pluginUserSettings, plugins, type PluginRow } from "../db/schema.js";
 import type { SecretBox } from "../crypto/secretbox.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import type { PluginBundleCopy } from "./bundle-copy.js";
 import { manifestOf } from "./manifest.js";
 import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
 
@@ -63,6 +64,12 @@ export interface PluginChangeEvent {
 export class PluginRegistry {
     /** Set by the app once the WebSocket gateway exists, mirroring `ContainerService.onChange`. */
     onChange: ((event: PluginChangeEvent) => void) | undefined;
+
+    /**
+     * The platform's copy of every bundle (ADR 0233), set by whoever owns the object store. Absent in
+     * tests that have none, where the proxy serves from the origin as it always did.
+     */
+    bundleCopy: PluginBundleCopy | undefined;
 
     /**
      * The sweep in flight, so a burst of stale-asset 404s costs one pass over the origins rather than
@@ -249,6 +256,7 @@ export class PluginRegistry {
             throw conflict(`${base} is already installed as ${atUrl.id}, which now calls itself ${manifest.id}`);
         }
 
+        await this.bundleCopy?.keep(manifest.id, base, manifest, versionOf(manifest));
         const [row] = await this.db
             .insert(plugins)
             .values({
@@ -266,6 +274,9 @@ export class PluginRegistry {
             .returning();
 
         this.log.info({ pluginId: manifest.id, url: base, version: versionOf(manifest) }, "installed a plugin");
+        if (existing) {
+            await this.bundleCopy?.prune(manifest.id, [manifestOf(existing), manifest]);
+        }
         return this.announce(row!, existing ? "upgraded" : "installed");
     }
 
@@ -340,9 +351,14 @@ export class PluginRegistry {
             return false;
         }
         if (isDeepStrictEqual(manifest, manifestOf(row))) {
+            // Unchanged, and still the moment to check the copy: an installation that predates it, or
+            // whose last fill failed, is filled here on the first sweep that can.
+            await this.bundleCopy?.keep(row.id, row.url, manifest, row.version);
             return false;
         }
 
+        // Copied before the row names it, so no browser is ever sent to a file only the origin has.
+        await this.bundleCopy?.keep(row.id, row.url, manifest, versionOf(manifest));
         const [updated] = await this.db
             .update(plugins)
             .set({ version: versionOf(manifest), manifest, updatedAt: new Date() })
@@ -352,6 +368,8 @@ export class PluginRegistry {
             { pluginId: row.id, from: row.version, to: versionOf(manifest) },
             "a plugin origin had a newer build"
         );
+        // The previous generation stays: a browser that loaded its entry may still import its chunks.
+        await this.bundleCopy?.prune(row.id, [manifestOf(row), manifest]);
         await this.announce(updated!, "upgraded");
         return true;
     }
@@ -430,6 +448,7 @@ export class PluginRegistry {
         // Containers created by this plugin are deliberately left alone: uninstalling a viewer must
         // not destroy the data it was viewing. They render as "unknown type" until it comes back.
         this.log.info({ pluginId: id }, "uninstalled a plugin");
+        await this.bundleCopy?.prune(id, []);
         await this.announce(row, "removed");
     }
 

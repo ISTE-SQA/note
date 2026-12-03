@@ -351,10 +351,23 @@ namespace. Take a backup and know where it is before starting.
 1. **Write values that reproduce the tofu variables**: `config.publicHost`, `publicOrigin`,
    `podCIDR`, `gateway.*` (class, ports, address, pool), `tls.*`, `postgres.instances`/`storageSize`/
    `imageName`, storage sizes and `storageClassName`, `backup.*`, the plugin selection and allowlists,
-   `llm.*`. **Leave `secrets.*` empty**: the chart reads the existing `note-app` and keeps every
-   generated value (a tofu Secret has no rotation annotation, so nothing rotates). Carry
-   `auth_secret`/`secrets_key` only if you want them in values; they are in `note-app` already.
-   Set `image.tag` to the release that is running.
+   `llm.*`. Set `image.tag` to the release that is running.
+
+   **Four values are not optional, and leaving them out is silent, unrecoverable data loss.**
+   The chart keeps `AUTH_SECRET`, the S3 pair, `RENDER_SERVICE_TOKEN` and the Redis password from
+   the existing `note-app` by itself (a `lookup`, and a tofu Secret has no rotation annotation, so
+   nothing rotates). But `secrets.secretsKey`, `llm.apiKey`, `fcm.serviceAccount` and
+   `seedAdmin.email`/`password` are only ever taken from values: with them empty the rendered
+   `note-app` does not contain `SECRETS_KEY`, `LLM_API_KEY`, `FCM_SERVICE_ACCOUNT` or
+   `SEED_ADMIN_*`, and the patch **deletes** them. `SECRETS_KEY` is the key that seals stored
+   credentials, so losing it makes every configured mirror account unreadable while the database is
+   perfectly intact and nothing anywhere reports an error. Read the four out of the live Secret and
+   put them in a values file that is not in a repository, then diff the rendered `note-app` against
+   the live one before installing: a server-side dry run can `lookup`, so
+   `helm install --dry-run=server` renders the real thing.
+
+   `secrets.authSecret` and the S3 pair may be carried too, and are worth carrying for exactly that
+   diff — with them set, every key of the rendered Secret can be compared, not just the four.
 
 2. **Compare before touching anything**: `helm template note charts/note -n note -f values.yaml`
    against `kubectl -n note get <kind> <name> -o yaml`, especially the Cluster spec, the StatefulSets'
@@ -383,7 +396,26 @@ namespace. Take a backup and know where it is before starting.
    chart renders that exists without these is refused with "invalid ownership metadata", and nothing is
    changed — that is the safe failure.
 
-4. `helm install note charts/note -n note -f values.yaml`. Pods roll once (their labels change).
+4. `helm install note charts/note -n note -f values.yaml --force-conflicts`. Pods roll once (their
+   labels change).
+
+   **`--force-conflicts` is required from Helm 4 on.** Helm 3 sent a client-side merge patch; Helm 4
+   applies server-side, and every field the old tool ever set is still owned by its field manager —
+   `HashiCorp` for OpenTofu's `kubernetes` and `kubectl` providers. Without the flag the install
+   fails with a list of `conflict with "HashiCorp" using apps/v1: .spec.template…`: the bootstrap
+   Role's rules, every Deployment's image and `secretKeyRef`s, the HTTPRoutes' rules. It is a
+   different mechanism from step 3 — those annotations are Helm's own metadata and say nothing about
+   SSA field managers — so **both are needed**, and an install with only one of them half-applies.
+
+   A half-applied install is worth knowing the shape of, because it bites twice. The objects without
+   conflicts are created, the bootstrap Jobs among them, and a Job whose init container needs a
+   permission from the Role that _did_ conflict fails with a 403 that `wait-for.mjs` treats as fatal.
+   With `restartPolicy: OnFailure` the container restarts count against `backoffLimit`, so it is
+   `BackoffLimitExceeded` within about ninety seconds and the pod is gone before its log can be read.
+   A Job's name is a hash of its pod spec, so applying the same spec over a failed one is a no-op:
+   the only way to retry is `kubectl -n note delete job <name>` and apply again. Every step is
+   idempotent, and service tokens are only minted for keys missing from the Secret, so retrying is
+   safe.
    If a StatefulSet is refused with "updates to statefulset spec for fields other than … are
    forbidden", its `volumeClaimTemplates` differ from what tofu wrote: delete **only the StatefulSet
    object**, keeping its pods and PVCs, and upgrade again — the new StatefulSet finds `data-note-redis-0`
@@ -398,7 +430,10 @@ namespace. Take a backup and know where it is before starting.
 
 5. **Detach OpenTofu without destroying anything**: `tofu state rm` every resource (or remove the
    state file), so no later `apply` or `destroy` acts on objects Helm now owns. Do not run
-   `tofu destroy`. The old `note-*-<tag>` Jobs and `note-registry-pull` (GitLab credentials) are
+   `tofu destroy`. **Every** state in the directory, found by listing it rather than by name: a
+   working directory that has been used for a while can hold a second one (`terraform-*.tfstate`,
+   a `-state=` run from months ago) that still lists the Cluster, and `tofu destroy -state=` that
+   one would delete the database. The old `note-*-<tag>` Jobs and `note-registry-pull` (GitLab credentials) are
    tofu leftovers the chart does not render; delete them once Helm is working.
 
 ## What changed from the OpenTofu configuration

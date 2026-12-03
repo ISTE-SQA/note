@@ -2,6 +2,67 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-03 — cluster6 is deployed by Helm, not OpenTofu, and runs `v0.99.1` from GHCR.** The chart
+in `charts/note` has now been installed on a real cluster, which it never had been. Release `note`
+revision 3, `deployed`: twelve workloads on `ghcr.io/iste-sqa/note/*:v0.99.1` with 0 restarts,
+`note-rustfs` on `1.0.6`, five bootstrap Jobs `Complete`, `note-pg` healthy 3/3 with `note-pg-1`
+still primary, the same five PVCs at the same sizes, 13/13 plugin entries and 13/13 stylesheets
+answering 200 through the public address, zero server errors since the rollout. The cluster's shared
+parts (Gateway, namespaces, policies, operator versions) now live in a repository of their own on
+the internal GitLab, with the runbook and four PowerShell scripts;
+`~/note-premigration-2026-12-03/` holds a `pg_dump` and the Secrets from before. Note is still on
+its **own** Gateway — the cutover to the shared `public` is the next step, and Palladio is blocked on
+its certificate.
+
+- **`v0.99.1` is behaviourally the build it replaced.** GHCR has no `v1.0.55` — that tag was cut on
+  GitLab — and `v0.99.1` is revision `e698f180`, 11 commits on from the running `ba8d27b1`. Every
+  source change between them is a comment (478 files, 1018 lines, all comment or doc text; no
+  drizzle migration), so this was a registry move and not an upgrade. It showed: the plugin bundles
+  hash identically, because the minifier strips comments, so `plugins-sync` wrote the same versions
+  and a half-applied release never served a stale asset.
+- **The chart's README migration section is right but incomplete, because Helm 4 applies
+  server-side.** Helm 3 sent a client-side merge patch; Helm 4.3 uses SSA, and every field OpenTofu
+  ever set is still owned by the field manager `HashiCorp`. The first install was refused on 15
+  objects — the Role's rules, all twelve Deployments' images and `secretKeyRef`s, two HTTPRoutes'
+  rules. **`--force-conflicts` is required**, and it is a different mechanism from the ownership
+  annotations the README's loop writes: those are Helm's own metadata and say nothing about SSA field
+  managers. Both are needed. Worth a line in `charts/note/README.md`.
+- **A bootstrap Job that fails keeps its name for ever.** The Role blocked above is the one granting
+  `get` on the bootstrap Jobs, so `note-service-tokens`' `wait-plugins-sync` asked for a Job it was
+  no longer allowed to read, got a 403 and treated it as fatal — which `wait-for.mjs` is right to do.
+  With `restartPolicy: OnFailure` container restarts count against `backoffLimit`, so it was
+  `BackoffLimitExceeded` in ninety seconds with no pod left to read logs from. Since the name is a
+  hash of the pod spec, applying the same spec over it is a no-op: the only retry is to delete the
+  Job and apply again.
+- **`SECRETS_KEY`, `LLM_API_KEY`, `FCM_SERVICE_ACCOUNT` and `SEED_ADMIN_*` are taken only from
+  values**, unlike `AUTH_SECRET`, the S3 pair, `RENDER_SERVICE_TOKEN` and the Redis password, which
+  the chart keeps from the existing Secret by `lookup`. An upgrade run without them renders a
+  `note-app` without those keys and the patch deletes them — and `SECRETS_KEY` is what seals stored
+  credentials, so that is silent, unrecoverable data loss with the database perfectly intact. The
+  README says "carry `auth_secret`/`secrets_key` only if you want them in values; they are in
+  `note-app` already", which is true of the first and **wrong of the second**. Fix that sentence.
+- **`rustfs.image` must be checked against what runs before the first pinned upgrade**, and here it
+  mattered: the instance was installed with `latest` and was running **1.0.6**, so the chart's
+  default of `1.0.0` would have been a downgrade of the store holding every blob. The README's
+  "Pinning RustFS" section exists for exactly this and was right.
+- **Two OpenTofu states were in `infra/tofu`, not one.** Besides the 66-address `terraform.tfstate`
+  there was `terraform-nkc.tfstate` from 2026-09-18 with 44 addresses, 40 in namespace `note`,
+  including `kubectl_manifest.postgres`. Both archived and renamed; nothing in that directory ends
+  in `.tfstate` now. Detaching means every state in the directory, found by listing it.
+- **There are no backups on that cluster and never were** (`enable_backups = false`, and the Barman
+  Cloud plugin is not installed, so there is no `ObjectStore` CRD at all). `backup.enabled: false` in
+  the values. The only point-in-time copy of the database is the `pg_dump` taken by hand before the
+  migration. Two things are needed and neither is done: the plugin, and a destination that is not
+  that cluster.
+- **Pod Security on `note` can be `baseline` and not `restricted`**, because `note-redis` and
+  `note-rustfs` run their upstream images with no container `securityContext`
+  (`allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true,
+  seccompProfile`). Everything else in the namespace already satisfies `restricted`. Giving those two
+  a `securityContext` in the chart is a small change that would let the namespace be `restricted`.
+- **`disableHTTP2: true` on the NGF data plane is set by hand and recorded in no repository.** It is
+  carried into the shared Gateway's proxy now, but nobody knows why it is off. Helm's merge patch
+  nulls a field like that, so the scripts re-apply it.
+
 **2026-12-03: `check.yml`'s test job green but for its last test; the chart can join a shared cluster.**
 
 - The `test` job's first run failed 132 tests: a fresh database has no plugins, so every container

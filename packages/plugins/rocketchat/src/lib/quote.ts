@@ -1,5 +1,5 @@
 /**
- * Quoting, in both directions — RocketChat's quote is our embed (§7.7, D13).
+ * Quoting, in both directions — RocketChat's quote is our embed.
  *
  * RocketChat has no quote *object*. A quote is a **link to a message** at the front of the reply, with
  * a single space for its label so that no link text shows; the server recognises it on the way in and
@@ -120,7 +120,7 @@ export function quoteBlock(quote: { author: string; text: string; files: string[
  * **Outbound**: the message embeds in something being sent, turned back into quote links.
  *
  * `link` answers with the message id for a container, or nothing when the embed is of something else
- * — a table, a diagram, a page — which is left alone for the picture renderer to deal with (D13).
+ * — a table, a diagram, a page — which is left alone for the picture renderer to deal with.
  * That split is the reason this takes a lookup rather than a map of everything: the composer knows
  * only what it holds, and asking about each embed is one request it was going to make anyway.
  *

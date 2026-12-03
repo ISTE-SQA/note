@@ -164,7 +164,7 @@ describe("the projection", () => {
     });
 
     it("keeps the platform's own text projection, which nothing here could recompute", async () => {
-        // A mail's §5 projection is composed by the plugin that owns the type, server-side, under a
+        // A mail's text projection is composed by the plugin that owns the type, server-side, under a
         // budget (ADR 0036). This machine holds no such thing and cannot make one.
         projection.absorb(
             "application/json",

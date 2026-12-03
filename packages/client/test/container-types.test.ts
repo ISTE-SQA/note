@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
 /**
- * The client's copy of the containment rule (§2.3), and the state it is in before it knows anything.
+ * The client's copy of the containment rule, and the state it is in before it knows anything.
  *
  * The rule itself is two lines; what these are about is the registry underneath it. Both halves read
  * the listing, so an empty listing answers "yes" to everything — and the listing is a fetch, missing

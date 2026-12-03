@@ -82,7 +82,7 @@ const isUser = computed(() => node.value.role === "user");
 const body = computed(() => messageBody(node.value.containerId) || node.value.content);
 
 /**
- * Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1).
+ * Both halves of a turn are markdown now: a prompt is written in the same editor.
  *
  * While the answer is arriving it is cut back to what is finished — see `asFarAsItIsWritten`. The
  * only thing that costs is that a reference appears a token after the id does, and what it buys is
@@ -243,7 +243,7 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
 
         <template v-else>
             <!--
-                Rendered, not printed. A prompt is written in the document editor (§8.1), so it is
+                Rendered, not printed. A prompt is written in the document editor, so it is
                 markdown like everything else — and a container dropped into a question arrives as a
                 reference, which has to come out the other end as the chip naming it rather than as
                 `!embed[019ff…]{mode=link}` in the middle of somebody's sentence.

@@ -9,7 +9,7 @@ import { blankEntry, key, type Entry } from "./replica.js";
 export type DocKind = "content" | "tree";
 
 /**
- * The server is a **full CRDT peer**, not a relay (Note.md §3.2). It applies every update into a real
+ * The server is a **full CRDT peer**, not a relay. It applies every update into a real
  * Loro document, which is what makes it possible to maintain the denormalised title, the search index,
  * the agent's text projection and server-side export without a browser being open anywhere.
  *
@@ -469,7 +469,7 @@ export class CrdtService {
     /**
      * Runs `listener` once a document has gone quiet after a burst of updates, and returns a function
      * that unregisters it. This is the seam everything derived from a document hangs off — the title,
-     * the reference mirror, and the search index when it lands (Note.md D2).
+     * the reference mirror, and the search index when it lands.
      *
      * Debounced rather than per-update because deriving parses the whole document: doing it on every
      * keystroke would parse a page per character typed. Debounced rather than polled because a poll

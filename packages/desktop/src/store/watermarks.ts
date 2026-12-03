@@ -7,7 +7,7 @@ import { watermarkKey } from "./backfill.js";
  * The push and the walk both advance through the same monotonic `rev` clock, and for one release they
  * shared the same line in `meta` for how far they had got. That looked like a saving and was a hole:
  *
- * - `backfill.watermark` means **"every container up to here is here in full"** — its row, its §5
+ * - `backfill.watermark` means **"every container up to here is here in full"** — its row, its
  *   text projection, its blob listing, its blob bytes. The walk writes it after fetching all of that.
  * - The push copies **rows**, and adopts documents so the CRDT arrives over the socket. It does not
  *   fetch a projection or a blob and was never meant to.

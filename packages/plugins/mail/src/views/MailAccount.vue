@@ -23,13 +23,13 @@ import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A mail account, as the thing you open to do mail: the folders on the left, the list beside them, and
- * the conversation beside that (§7.6).
+ * the conversation beside that.
  *
  * The account used to be `structural` — a row in the tree that expands and cannot be opened — on the
  * grounds that its whole content is the folders under it. That is true of the *tree* and false of the
  * product: a mailbox is a place you go, and going there meant picking a folder out of the sidebar and
  * opening it on its own, with no way back to the rest of the account and nowhere at all to write a new
- * mail from. This is the same move the RocketChat server made (§7.7), for the same reason.
+ * mail from. This is the same move the RocketChat server made, for the same reason.
  *
  * **The third column is the list's own.** `MailList` has drawn a folder beside the conversation being
  * read since it was written, and it draws it here unchanged — this view adds the rail and hands it a
@@ -331,7 +331,7 @@ const WRITE_TILE =
         data-slot="mail-account"
     >
         <!--
-            An icon rail, the shape the shell's own is (§6.1): a strip of tiles, a tooltip each, the
+            An icon rail, the shape the shell's own is: a strip of tiles, a tooltip each, the
             one you are in wearing the brand tint. Names are what the tooltip is for — a column wide
             enough for "Gesendete Objekte" is a column of mostly nothing, and the folders anybody
             visits are the three at the top, which have glyphs. The rest carry their initial, which is

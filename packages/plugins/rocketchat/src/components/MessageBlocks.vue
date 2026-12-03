@@ -198,7 +198,7 @@ function markdown(text: UiText): string {
                     @error="emit('shown')"
                 />
             </button>
-            <!-- Not loaded: plugin code may fetch pictures from this origin only (D4). The link is a
+            <!-- Not loaded: plugin code may fetch pictures from this origin only. The link is a
                  person choosing to go there, which is a different thing from the page doing it. -->
             <div
                 v-else-if="block.type === 'image'"

@@ -15,7 +15,7 @@ import { toast } from "vue-sonner";
 import { useRouter } from "vue-router";
 
 /**
- * Who you are signed in as, what you sign in *with*, and the way out (Note.md §6.4).
+ * Who you are signed in as, what you sign in *with*, and the way out.
  *
  * The four cards below were "Milestone 5" stubs for long enough that the label had stopped being
  * true; they are the credentials half of this dialog, closed in M13. The facts stay at the top —

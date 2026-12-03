@@ -1,0 +1,280 @@
+{{- if .Values.gateway.enabled }}
+{{- $g := .Values.gateway }}
+{{- $gwNamespace := $g.namespace | default .Release.Namespace }}
+{{- $tls := ne .Values.tls.secretName "" }}
+{{- $isIP := eq (include "note.publicHostIsIP" .) "true" }}
+{{- $nginx := eq $g.className "nginx" }}
+{{- /* Which listener the app's routes attach to. On a Gateway made here, the chart's own: with both
+       listeners, an unqualified parentRef would attach to plain HTTP too and serve the app there
+       instead of redirecting. On somebody else's Gateway the listener names are theirs, so it is
+       gateway.sectionName, or none. */}}
+{{- $parent := dict "group" "gateway.networking.k8s.io" "kind" "Gateway" "name" $g.name "namespace" $gwNamespace }}
+{{- if $g.create }}{{- $_ := set $parent "sectionName" (ternary "https" "http" $tls) }}
+{{- else if $g.sectionName }}{{- $_ := set $parent "sectionName" $g.sectionName }}{{- end }}
+{{- if and $g.create (ne $gwNamespace .Release.Namespace) }}
+{{- fail "gateway.namespace must be empty (the release namespace) when gateway.create is true." }}
+{{- end }}
+{{- if and $g.create $g.sectionName }}
+{{- fail "gateway.sectionName is for a Gateway the chart does not create; a Gateway made here names its own listeners (http, https)." }}
+{{- end }}
+{{- if and $g.create $g.loadBalancerIP $g.checkLoadBalancerIP }}
+{{- /* MetalLB happily announces one address for two Services, and on a cluster whose API server is
+       published from the same small pool that takes the control plane off the network. Refuse an
+       address any other Service holds. (OpenTofu also refused the kubeconfig's API server host;
+       Helm cannot see the kubeconfig.) Empty under `helm template`, which cannot read the cluster. */}}
+{{- $holders := list }}
+{{- $ip := $g.loadBalancerIP }}
+{{- range (lookup "v1" "Service" "" "").items | default list }}
+{{- if ne .metadata.namespace $.Release.Namespace }}
+{{- $ann := .metadata.annotations | default dict }}
+{{- $held := list }}
+{{- range ((.status | default dict).loadBalancer | default dict).ingress | default list }}{{- $held = append $held (.ip | default "") }}{{- end }}
+{{- range (index $ann "metallb.universe.tf/loadBalancerIPs" | default "" | splitList ",") }}{{- $held = append $held (trim .) }}{{- end }}
+{{- range (index $ann "metallb.io/loadBalancerIPs" | default "" | splitList ",") }}{{- $held = append $held (trim .) }}{{- end }}
+{{- $held = append $held (.spec.loadBalancerIP | default "") }}
+{{- $held = concat $held (.spec.externalIPs | default list) }}
+{{- if has $ip $held }}{{- $holders = append $holders (printf "%s/%s" .metadata.namespace .metadata.name) }}{{- end }}
+{{- end }}
+{{- end }}
+{{- if $holders }}
+{{- fail (printf "gateway.loadBalancerIP %s is already held by %s. Two Services announcing one address break both; pick a free one (or set gateway.checkLoadBalancerIP=false if this is wrong)." $ip (join ", " $holders)) }}
+{{- end }}
+{{- end }}
+{{- if and $g.create $nginx }}
+# NGINX Gateway Fabric runs a data plane per Gateway, shaped by an NginxProxy. This one exists for
+# two replicas on different nodes, so a drain does not take the address off the network. Fields are
+# restated rather than inherited from the class's NginxProxy; the image is left to NGF.
+apiVersion: gateway.nginx.org/v1alpha2
+kind: NginxProxy
+metadata:
+  name: {{ printf "%s-proxy" $g.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  ipFamily: dual
+  kubernetes:
+    deployment:
+      replicas: {{ $g.dataPlaneReplicas }}
+      pod:
+        # Required, not preferred: two pods on one node are one pod to a drain. No PDB on purpose
+        # — at one replica it would block every drain.
+        affinity:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    gateway.networking.k8s.io/gateway-name: {{ $g.name }}
+    # Local keeps the client address; MetalLB then announces only from nodes with a ready endpoint.
+    service:
+      type: LoadBalancer
+      externalTrafficPolicy: Local
+---
+{{- end }}
+{{- if $g.create }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $g.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ $g.className | quote }}
+  {{- $annotations := dict }}
+  {{- with $g.loadBalancerIP }}{{- $_ := set $annotations "metallb.universe.tf/loadBalancerIPs" . }}{{- end }}
+  {{- with $g.addressPool }}{{- $_ := set $annotations "metallb.universe.tf/address-pool" . }}{{- end }}
+  {{- if or $annotations $nginx }}
+  infrastructure:
+    {{- with $annotations }}
+    # The annotation, never spec.loadBalancerIP as well: MetalLB refuses a Service with both.
+    annotations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- if $nginx }}
+    # Only for NGF: another implementation does not accept a Gateway naming this kind.
+    parametersRef:
+      group: gateway.nginx.org
+      kind: NginxProxy
+      name: {{ printf "%s-proxy" $g.name }}
+    {{- end }}
+  {{- end }}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: {{ $g.httpPort }}
+      {{- if not $isIP }}
+      hostname: {{ .Values.config.publicHost | quote }}
+      {{- end }}
+      # Same namespace only: a route attached here shares the origin the CSP trusts.
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- if $tls }}
+    - name: https
+      protocol: HTTPS
+      port: {{ $g.httpsPort }}
+      {{- if not $isIP }}
+      hostname: {{ .Values.config.publicHost | quote }}
+      {{- end }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ .Values.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+---
+{{- end }}
+# `/api` to the server (REST and the WebSocket upgrade), everything else to the shell. The longest
+# prefix wins by specification, whatever the order.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: note
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - {{- toYaml $parent | nindent 6 }}
+  {{- if not $isIP }}
+  hostnames:
+    - {{ .Values.config.publicHost | quote }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: note-server
+          port: 8080
+      {{- if not $nginx }}
+      # The sync socket stays open as long as the shell is on screen; 0s means no timeout. NGF
+      # rejects route timeouts, so there a ProxySettingsPolicy says the same.
+      timeouts:
+        request: 0s
+      {{- end }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: note-client
+          port: 80
+{{- if and $tls $g.create }}
+---
+# HTTP → HTTPS, only on a Gateway made here. The refresh cookie is Secure, and the shell needs a
+# secure context, so plain HTTP cannot work anyway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: note-https-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - {{- toYaml (merge (dict "sectionName" "http") (omit $parent "sectionName")) | nindent 6 }}
+  {{- if not $isIP }}
+  hostnames:
+    - {{ .Values.config.publicHost | quote }}
+  {{- end }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+{{- end }}
+{{- if $g.blockInternalRoutes }}
+---
+# `/api/internal` is the renderer's callback surface; it calls the server in-cluster, so nothing
+# legitimate arrives here. A rule with no backend is a refusal (404, 503 on Traefik, 500 on NGF)
+# that no proxy rewriting the source address can get past, unlike the old ipAllowList.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: note-internal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - {{- toYaml $parent | nindent 6 }}
+  {{- if not $isIP }}
+  hostnames:
+    - {{ .Values.config.publicHost | quote }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/internal
+{{- end }}
+{{- if and (not $g.create) $tls (ne $gwNamespace .Release.Namespace) }}
+---
+# The certificate stays in the release's namespace, where its owner can rotate it, and the Gateway in
+# gateway.namespace may read exactly this Secret: a listener's certificateRef across namespaces is
+# refused without a grant in the Secret's namespace.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: note-tls-for-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      namespace: {{ $gwNamespace }}
+  to:
+    - group: ""
+      kind: Secret
+      name: {{ .Values.tls.secretName }}
+{{- end }}
+{{- if $nginx }}
+---
+# NGF: nginx's 1 MB default body limit would 413 every larger upload; the server's own limit,
+# rounded up, keeps the server the one that decides. Rendered whether or not the Gateway is made
+# here: the policies attach to the route, which is always the release's.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: note
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: note
+  body:
+    maxSize: {{ printf "%dm" (div (add (int64 .Values.config.maxUploadBytes) 1048575) 1048576) | quote }}
+    timeout: 300s
+---
+# NGF: proxy_read_timeout defaults to 60s; an hour stands in for the route's 0s.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: note
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: note
+  timeout:
+    read: 3600s
+    send: 3600s
+{{- end }}
+{{- end }}

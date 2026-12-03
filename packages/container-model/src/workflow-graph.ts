@@ -180,7 +180,7 @@ export function configuredInstead(node: WorkflowNode, portId: string): boolean {
 /**
  * Placements a graph is wrong about **before anything runs** (ADR 0037).
  *
- * The tree has rules about what may live inside what (Note.md §2.3), the server checks them on every
+ * The tree has rules about what may live inside what, the server checks them on every
  * create and every move, and until now a workflow could only discover them by failing: the run got as
  * far as the step, `assertCreatableIn` refused it, and somebody read "A Calendar event cannot be put
  * inside a Document" in a run history at seven the next morning.

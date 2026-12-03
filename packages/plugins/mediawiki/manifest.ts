@@ -1,14 +1,14 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * MediaWiki (`Note.md` §7.8): an internal wiki the user adds, and its pages, mirrored for reading.
+ * MediaWiki: an internal wiki the user adds, and its pages, mirrored for reading.
  *
  * The third integration and the shape is by now familiar (ADR 0010) — a site is an account container
  * with a `configSchema` and a secret, a page is a mirrored container nobody creates by hand, and a
  * page's content is declared `document@1` so the platform can search it, the agent can read it and a
  * document can embed it without this plugin running.
  *
- * **It is read-only, and that is a design decision rather than an unfinished half.** §7.8 asks for a
+ * **It is read-only, and that is a design decision rather than an unfinished half.** This is a
  * mirror of an internal wiki, and the wiki stays the place where wiki pages are written. There is no
  * write path anywhere in this plugin: no edit action, no `save` RPC, no capability that mutates, and
  * the credential is optional because a wiki that allows anonymous read needs none. What a reader
@@ -257,7 +257,7 @@ mode, and not through any action here.`
             offered: false,
             referencable: true,
             // Copying a mirrored page would make a second one that no longer tracks the wiki. Reading
-            // it and pasting from it is what §7.8 asks for, and that is the renderer's job, not a copy.
+            // it and pasting from it is what is wanted, and that is the renderer's job, not a copy.
             copyable: false,
             /**
              * The two the page view already calls — declared, and declared at `view`.
@@ -272,7 +272,7 @@ mode, and not through any action here.`
              * `view` is what these cost, and — since the RPC body's `permission` stopped defaulting to
              * `edit` over the top of every declaration — saying so is what makes it true. Nothing is
              * loosened by it. Both are pulls, in the
-             * direction §7.8's mirror runs — one page, or the page list — and neither can put anything
+             * direction the mirror runs — one page, or the page list — and neither can put anything
              * on the wiki or anything of the caller's into the tree: what arrives is what the wiki
              * says, translated, in a container whose content is by definition the wiki's. A reader who
              * may see the page may fill it in; a reader who may not, still may not.
@@ -308,7 +308,7 @@ mode, and not through any action here.`
             // describe the wiki wrongly. They go here, once, and pages embed them by id.
             //
             // A picture is mirrored at all rather than linked because a plugin's page may not fetch
-            // from another origin (`connect-src 'self'`, D9): an `<img>` pointed at the wiki is a
+            // from another origin (`connect-src 'self'`): an `<img>` pointed at the wiki is a
             // broken image in every reader's browser.
             type: "mediawiki-media",
             // A drawer the mirror makes to put the wiki's uploads in, named by it.
@@ -344,7 +344,7 @@ mode, and not through any action here.`
              * **Links, not the pages themselves.** A page belongs to as many categories as it names
              * and a container has one parent, so a category that *held* its members would have to
              * take them away from the site — and from the other categories they are also in. A `link`
-             * is the platform's own answer to exactly this (§2.3): a place in the tree and nothing
+             * is the platform's own answer to exactly this: a place in the tree and nothing
              * else, resolving its title, icon and content from what it points at. So a page is in the
              * tree once, under its site, and appears in every category that files it.
              *

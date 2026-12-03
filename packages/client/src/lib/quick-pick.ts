@@ -1,5 +1,5 @@
 /**
- * How the container quick pick orders what it found (§3.6).
+ * How the container quick pick orders what it found.
  *
  * The picker asks two questions at once — "the one called X", which is search, and "which of these",
  * which is browsing — and the answer has to be a single list, because there is only one field and one

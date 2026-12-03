@@ -59,7 +59,7 @@ test("asks which server to use, and remembers the answer", async () => {
     await expect(window.locator("h1")).toHaveText("Connect to Note");
 
     // Everything the window loads comes from the app's own origin, which is what keeps the shell's
-    // `connect-src 'self'` (D4) true in the desktop app.
+    // `connect-src 'self'` true in the desktop app.
     expect(new URL(window.url()).hostname).toBe("127.0.0.1");
 
     await window.fill("#url", server);

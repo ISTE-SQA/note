@@ -300,14 +300,20 @@ describe("the tree", () => {
         const fromBob = await mail("Quarterly numbers", { from: "bob@example.com", fromName: "Bob Builder", to: [] });
         const toBob = await mail("Lunch?", { from: "carol@example.com", to: ["dave@example.com", "bob@example.com"] });
         const aboutBob = await mail("Bob's birthday", { from: "dave@example.com", to: [] });
-        await mail("Unrelated", { from: "erin@example.com", to: [], preview: "bob" });
+        // The opening of a mail and its cc are the row's too (`f803c6f22`), so they match as well.
+        const copiedBob = await mail("Minutes", { from: "frank@example.com", to: [], cc: ["bob@example.com"] });
+        const mentionsBob = await mail("Agenda", { from: "frank@example.com", to: [], preview: "ask bob first" });
+        // What the row does not show does not match: the message id is not a filter field.
+        await mail("Unrelated", { from: "erin@example.com", to: [], messageId: "<bob.1@mail.example.com>" });
 
         const filterText = async (id: string) =>
             (await db.select().from(containers).where(eq(containers.id, id)))[0]!.filterText;
         expect(await filterText(fromBob)).toBe("Quarterly numbers\nbob@example.com\nBob Builder");
 
         const bob = await service.children(owner.id, folder.id, { limit: 100, includeDeleted: false, query: "BOB" });
-        expect(new Set(bob.items.map((item) => item.id))).toEqual(new Set([fromBob, toBob, aboutBob]));
+        expect(new Set(bob.items.map((item) => item.id))).toEqual(
+            new Set([fromBob, toBob, aboutBob, copiedBob, mentionsBob])
+        );
         // A match cannot run from the subject into the sender: they are on lines of their own.
         const across = await service.children(owner.id, folder.id, {
             limit: 100,
@@ -1017,7 +1023,7 @@ describe("query parsing", () => {
 
 describe("containment", () => {
     /**
-     * The rules of §2.3, from both ends. Only the built-in types are used: an integration app has no
+     * The containment rules, from both ends. Only the built-in types are used: an integration app has no
      * plugins installed, and these four — directory, chats, chat, link — are the floor every instance
      * has, which is also where the interesting one-sided cases live.
      */

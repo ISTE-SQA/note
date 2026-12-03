@@ -1,7 +1,7 @@
 import { formatBibtex, parseBibtex, suggestKey, type BibtexEntry } from "./bibtex.js";
 
 /**
- * What a literature source is (`Note.md` §7.10) — "roughly JabRef's model", which is to say: a type,
+ * What a literature source is — "roughly JabRef's model", which is to say: a type,
  * a citation key, and a bag of named fields.
  *
  * **The bag is the model.** A schema of its own would have to name every field BibTeX has, and then
@@ -368,7 +368,7 @@ export function sourceUrl(source: SourceFields): string {
     return url && /^https?:\/\//i.test(url) ? url : "";
 }
 
-/** The text projection (§5): the citation, then the abstract, then the keywords. */
+/** The text projection: the citation, then the abstract, then the keywords. */
 export function sourceToText(source: SourceFields, title: string): string {
     const lines = [formatCitation(source, title)];
     const url = sourceUrl(source);

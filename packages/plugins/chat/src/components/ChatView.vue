@@ -107,7 +107,7 @@ watch(
     }
 );
 
-/** The containers this view group has open (§8.1), minus this conversation itself. */
+/** The containers this view group has open, minus this conversation itself. */
 function currentContext(): string[] {
     return agentContext({ without: props.chatId });
 }

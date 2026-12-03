@@ -4,7 +4,7 @@ import { approvalTitle, asRecord, named, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
 /**
- * The two operations that reach a plugin's own verbs (ADR 0035, §2.5, ADR 0023).
+ * The two operations that reach a plugin's own verbs (ADRs 0035 and 0023).
  *
  * Until now the agent's whole authority was platform-generic — six operations that knew about
  * containers and nothing about mail, wikis or calendars. These are the door to the rest, and the
@@ -12,12 +12,12 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
  * that" stops being the answer to "why can the assistant not send this", and something has to decide.
  * That something is the manifest, read through `resolveRisk`.
  *
- * **Both go to the plugin's service, over `/rpc`.** A capability's *browser* implementation (§2.5) is
+ * **Both go to the plugin's service, over `/rpc`.** A capability's *browser* implementation is
  * not reachable from here and never will be — the capability registry is a thing that exists in a
  * page, and the server has no page. So a capability whose only implementation is a Vue component
  * answers "that plugin's service does not implement it", which is a true and actionable sentence. The
  * ones that matter here — the ones with side effects worth classifying — are service-side anyway,
- * because a side effect that reaches outside this deployment has to be (D4).
+ * because a side effect that reaches outside this deployment has to be.
  *
  * **Both spend from the turn's pull budget, and the ninth asks.** ADR 0035 gives a turn eight bounded
  * pulls "after which the ninth is `confirm` and says why", because `history` in a loop is `fetchAll`

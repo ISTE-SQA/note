@@ -12,7 +12,7 @@ import type {
 import type { Edge, Node } from "@vue-flow/core";
 
 /**
- * The graph as vue-flow wants it (Note.md §8.2, ADR 0037).
+ * The graph as vue-flow wants it (ADR 0037).
  *
  * This is the projection of a `workflow@1` document onto the library's `nodes`/`edges` props, and it
  * lives here because there are now **two** canvases: the editor (`WorkflowView.vue`) and the one the

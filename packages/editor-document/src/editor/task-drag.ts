@@ -5,7 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { acceptLineMove, listenInOrder, markLineDrag, moveLines, type LineDragClasses } from "./move-lines.js";
 
 /**
- * Reordering a task list by dragging its items (`Note.md` §7.1).
+ * Reordering a task list by dragging its items.
  *
  * ## Why this is not `@github/task-lists-element`
  *

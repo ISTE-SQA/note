@@ -23,7 +23,7 @@ import { conversationToSend } from "./runtime/compaction.js";
 import { describe, runningStep, seconds, ToolCalls } from "./runtime/tool-calls.js";
 
 /**
- * One turn, from the user's message to the settled answer (Note.md §8.1).
+ * One turn, from the user's message to the settled answer.
  *
  * The loop is the classical one — ask the model, run whatever tools it asked for, ask again with the
  * results — with three properties that are worth naming because they are what makes it usable rather

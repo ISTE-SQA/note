@@ -8,7 +8,7 @@ import { computed, useTemplateRef } from "vue";
 
 /**
  * One node of the pane tree, recursive in its children: a leaf is a pane, anything else is a split
- * laid out along its own axis (Note.md §6.3).
+ * laid out along its own axis.
  *
  * The document stores sizes as *relative weights* — the number a divider drag produced, whatever it
  * was — while the box model wants a share of the group. Converting here rather than storing shares

@@ -5,7 +5,7 @@ import type { Container } from "@note/protocol";
 import { computed, ref, watch, type ComputedRef } from "vue";
 
 /**
- * Favourites: the containers pinned to the top of the sidebar (§6.4, the last of Milestone 5's
+ * Favourites: the containers pinned to the top of the sidebar (the last of Milestone 5's
  * settings stubs).
  *
  * They are a **user setting**, not a container of links, and the difference is deliberate. A link is
@@ -78,7 +78,7 @@ export async function removeFavourite(id: string): Promise<void> {
 /**
  * Adds a container to the favourites at a position, or moves it there if it is already one.
  *
- * The drop half of "drag something into the favourites" (§6.4). It is one function rather than an add
+ * The drop half of "drag something into the favourites". It is one function rather than an add
  * and a move because a drop cannot know which it is and should not have to: dragging a favourite
  * within the section reorders it, dragging anything else pins it, and both are "this belongs here".
  *

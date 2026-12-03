@@ -9,7 +9,7 @@
  * ```
  *
  * Written through `maintenance/edit.php` in the container rather than over the API, because the wiki
- * is configured for anonymous *read* and nothing else (that is the whole point of §7.8 — Note never
+ * is configured for anonymous *read* and nothing else (that is the whole point of a mirror — Note never
  * writes to it), so there is no writing account for a script on the host to log in as. `edit.php`
  * runs inside, as the maintenance user, and does not care.
  *
@@ -17,8 +17,8 @@
  * extra revision. That is useful on purpose — the second run is how the update check gets something
  * to notice.
  *
- * The pages are chosen to exercise one thing each of core wikitext (§7.8: core only, extensions are
- * explicitly out of scope):
+ * The pages are chosen to exercise one thing each of core wikitext (core only, extensions are
+ * out of scope):
  *
  * - headings at several depths, which become the document outline;
  * - `'''bold'''`, `''italic'''`, and the five-quote both, which is the rule people get wrong;

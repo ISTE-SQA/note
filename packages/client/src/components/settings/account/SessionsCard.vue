@@ -11,7 +11,7 @@ import { computed, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * The devices this account is signed in on (§6.4; the third of Milestone 5's stubs).
+ * The devices this account is signed in on (the third of Milestone 5's stubs).
  *
  * A row is a refresh-token *family*, not a token: rotation replaces the token on every refresh, so a
  * list of tokens would be a list of the same laptop over and over. Revoking one ends that chain, and

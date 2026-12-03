@@ -16,7 +16,7 @@ import type { AclService } from "./acl.js";
 import type { ContainerService } from "./service.js";
 
 /**
- * Sharing, as the product presents it (Note.md §3.5, ADR 0112).
+ * Sharing, as the product presents it (ADR 0112).
  *
  * `AclService` is the enforcement — one guard, grants, inheritance — and this is the **view of it a
  * person is shown and the rules about who may change it**. The two are deliberately separate: the

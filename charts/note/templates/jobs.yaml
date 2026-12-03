@@ -1,0 +1,31 @@
+{{- /*
+The bootstrap, as ordinary Jobs (not Helm hooks): ensure-bucket, migrate, plugins-sync,
+service-tokens and, with seedAdmin.email, seed-admin. Each name carries the release tag and a hash
+of its pod template, so a new release or a changed spec is a new Job (a Job's template cannot be
+updated) and Helm prunes the previous one. Order comes from the init containers in _jobs.tpl and on
+the server; see README.md.
+*/ -}}
+{{- $jobs := list
+  (list "ensure-bucket" "note.job.ensureBucket.pod" 6 true)
+  (list "migrate" "note.job.migrate.pod" 4 true)
+  (list "plugins-sync" "note.job.pluginsSync.pod" 4 true)
+  (list "service-tokens" "note.job.serviceTokens.pod" 4 (gt (len (include "note.enabledPluginBackends" . | fromJson)) 0))
+  (list "seed-admin" "note.job.seedAdmin.pod" 2 (ne .Values.seedAdmin.email ""))
+}}
+{{- range $jobs }}
+{{- if index . 3 }}
+{{- $pod := include (index . 1) $ }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "note.jobName" (list $ (index . 0) $pod) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" $ | nindent 4 }}
+spec:
+  {{- include "note.jobSpec" (dict "root" $ "backoffLimit" (index . 2)) | nindent 2 }}
+  template:
+    {{- $pod | nindent 4 }}
+{{- end }}
+{{- end }}

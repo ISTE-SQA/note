@@ -66,13 +66,13 @@ const firstParty = [
  * The two fixtures, which are **not** first-party plugins and must never reach a real instance.
  *
  * `probe` reaches for an external origin and ships `* { color: red !important }` on purpose, so that
- * the end-to-end suite can prove the two isolation claims in Note.md §2.4 against something that
+ * the end-to-end suite can prove the two plugin isolation claims against something that
  * fights back; `disposable` is one container type drawing one line, so that "this plugin is
  * disabled" is a sentence a test can read on screen. Both say so in their own manifests, and
  * `probe`'s has said "must never be installed on a real instance" since it was written.
  *
  * It said it to nobody. This list was one list, `probe` was in it, and the deployment's
- * `note-plugins-sync-*` Job runs this file — so every instance the OpenTofu configuration has ever
+ * `note-plugins-sync-*` Job runs this file — so every instance the deployment had ever
  * brought up installed the hostile fixture as its fourteenth plugin, offered its container type in
  * the creation menu, and let it make its blocked cross-origin request on every mount. The CSP and
  * the shadow root held, which is why nothing ever looked wrong.

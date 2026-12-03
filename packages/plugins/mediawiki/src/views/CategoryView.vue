@@ -11,7 +11,7 @@ import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
- * One wiki category (§7.8): what the wiki says it is for, and what is filed under it.
+ * One wiki category: what the wiki says it is for, and what is filed under it.
  *
  * **A category is a page as well as a folder**, which is the thing the mirror used to drop. It exists
  * the moment some page names it — most categories are nothing but filing — but a wiki that is looked
@@ -24,7 +24,7 @@ import { computed, onMounted, ref, shallowRef } from "vue";
  * What is this plugin's is the `lead`: the prose, its links resolved to the containers mirroring
  * them, and the chips for the categories this category is itself filed under.
  *
- * The members are `link` containers, and the listing draws each one as what it points at (`§2.3`), so
+ * The members are `link` containers, and the listing draws each one as what it points at, so
  * a row here is the page it names — with the chain badge that says it is a link, exactly as in the
  * tree.
  */

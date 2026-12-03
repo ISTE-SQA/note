@@ -32,7 +32,7 @@ import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Full-text search (Note.md §3.6, D6). One `search_document` row per container, maintained by a
+ * Full-text search. One `search_document` row per container, maintained by a
  * background job whenever a container's CRDT settles, it is renamed, or a blob's text extraction
  * finishes; queried with `websearch_to_tsquery` and filtered by the same ACL walk as every other read.
  */
@@ -300,7 +300,7 @@ export class SearchService {
      */
     async search(userId: string, query: SearchQuery): Promise<SearchResponse> {
         // Parsed rather than trusted: the route has already validated its querystring, but the agent
-        // (§8) will call this directly, and the defaults for `limit` and `offset` live in the schema.
+        // will call this directly, and the defaults for `limit` and `offset` live in the schema.
         const { q, type, container, from, to, createdFrom, createdTo, limit, offset } = searchQuerySchema.parse(query);
 
         const words = q.trim();

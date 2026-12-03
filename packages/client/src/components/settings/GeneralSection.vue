@@ -10,8 +10,7 @@ import { ChevronDown, ChevronUp, X } from "@lucide/vue";
 import { onMounted } from "vue";
 
 /**
- * General settings. Theme and the keyboard shortcuts, which is everything §6.4 promises here that
- * exists yet.
+ * General settings: the theme and the keyboard shortcuts.
  *
  * The theme is `lib/theme.ts`'s single preference — the same one the rail's toggle flips and the same
  * class the plugin runtime hands out. Two of them, no "match the system": see the note there.

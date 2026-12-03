@@ -278,7 +278,7 @@ export interface ChatInteraction {
  * fourth word for "busy" would make two clients disagree about the same person.
  *
  * `email` is here because a person is one person: the same human is a handle in a chat and an address
- * in a mail, and an invitation has to be able to reach them either way (§7.9).
+ * in a mail, and an invitation has to be able to reach them either way.
  */
 export interface ChatUser {
     /** RocketChat's user id. Stable across renames, which usernames are not. */
@@ -385,13 +385,13 @@ export interface ChatSource {
      * room this account has since left. That is a fact to report rather than an error to raise.
      */
     fetchMessage(messageId: string): Promise<ChatMessage | undefined>;
-    /** The bytes of one uploaded file. Undefined when the server no longer has it — retention (§7.7). */
+    /** The bytes of one uploaded file. Undefined when the server no longer has it — retention. */
     fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined>;
     /**
      * Somebody's profile picture, as the server has it.
      *
      * Fetched here rather than in the browser because the browser cannot: plugin code is held to
-     * `img-src 'self'` (D4, ADR 0005), so an avatar from a chat server on another host is not a
+     * `img-src 'self'` (ADR 0005), so an avatar from a chat server on another host is not a
      * request it is able to make. Mirrored to a blob, it is same-origin like every other image.
      */
     fetchAvatar(username: string): Promise<ChatAttachment | undefined>;
@@ -561,11 +561,11 @@ export interface ChatAccountSettings {
      *
      * Not "how much of this server to mirror": there is no setting for that, because the answer is
      * "what somebody has looked at". A company's RocketChat has years in it and adding the account
-     * must not read them (§7.7).
+     * must not read them.
      */
     recent: number;
     /**
-     * Whether this server's files and pictures are shown without asking (§3.4). On unless somebody
+     * Whether this server's files and pictures are shown without asking. On unless somebody
      * turns it off: a company's own RocketChat is somewhere people already open everything that is
      * posted, and a "Mark it safe" in front of every screenshot was a click that protected nobody.
      */

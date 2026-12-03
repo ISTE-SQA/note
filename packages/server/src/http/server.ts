@@ -63,7 +63,7 @@ export async function registerHttpPlugins(server: FastifyInstance, config: Confi
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
         // development and a static bundle in production. The strict CSP that governs plugin code
-        // (D4) is set on the client's own responses in Milestone 2, not here.
+        // is set on the client's own responses in Milestone 2, not here.
         contentSecurityPolicy: false,
         crossOriginResourcePolicy: { policy: "same-site" }
     });

@@ -6,7 +6,7 @@ import { readMessage, type MessageInfo } from "./config";
 /**
  * Searching the mail server itself, past what has been mirrored (ADR 0062).
  *
- * The mirror keeps the most recent `recent` per folder on purpose — §7.7's "never a sync-all path" —
+ * The mirror keeps the most recent `recent` per folder on purpose — a mirror never has a sync-all path —
  * so the platform's index holds a window and the rest of somebody's mail is upstream. IMAP has had a
  * server-side `SEARCH` since 1988 that finds it in one round trip per mailbox, and this is how the
  * panel reaches it: `ctx.containers.searchUpstream` goes to the platform, which forwards to this

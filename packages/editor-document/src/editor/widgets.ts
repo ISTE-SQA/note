@@ -526,7 +526,7 @@ interface Drawing {
 const drawings = new WeakMap<HTMLElement, Drawing>();
 
 /**
- * An embedded container (§3.3), mounted by the shell.
+ * An embedded container, mounted by the shell.
  *
  * An `!embed[…]` drawn as the container itself (a block card) or as a badge in the line, mounted through
  * the host's {@link EmbedRenderer}. Equal regardless of width, so a resize does not remount it.
@@ -633,7 +633,7 @@ export class EmbedWidget extends WidgetType {
         // way down and never a grant: nobody edits a container they may not edit.
         //
         // `link` mode asks for a **reference** instead: the shell draws the container as a badge, and
-        // nothing of the container itself is mounted (§7.1).
+        // nothing of the container itself is mounted.
         drawing.dispose = this.render(this.ref.containerId, host, {
             mode: this.ref.mode === "link" ? "reference" : "embed",
             readonly: view.state.readOnly

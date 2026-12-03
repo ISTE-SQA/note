@@ -1,0 +1,442 @@
+# Note Helm chart
+
+Deploys [Note](https://github.com/iste-sqa/note) to Kubernetes: the API server, the shell, the plugin
+origin, the export renderer and eight plugin backends, with PostgreSQL (CloudNativePG), Redis and
+RustFS beside them, published through the Gateway API. It replaces the OpenTofu configuration that
+lived in Note's `infra/tofu` until 2026-12-02 and keeps its resource names, behaviour and safeguards.
+
+```
+Chart.yaml               version and appVersion: the Note release the chart was published with
+values.yaml              every input, documented inline
+values.schema.json       types, enums and the checks that used to be tofu validations
+files/wait-for.mjs       the init-container script that orders the bootstrap
+templates/               one file per concern (server.yaml, plugin-services.yaml, jobs.yaml, …)
+ci/*-values.yaml         CI-only values: everything on, and the alternative branches
+```
+
+The chart is released with Note: a release tag `v1.2.3` publishes the images and this chart, as
+`oci://ghcr.io/iste-sqa/note/charts/note` version `1.2.3` with `appVersion` `v1.2.3`, so the published
+chart deploys exactly the images published beside it (`.github/workflows/release.yml`).
+
+| Workload             | Image                   | Notes                                   |
+| -------------------- | ----------------------- | --------------------------------------- |
+| `note-server`        | `server`                | Fastify API and WebSocket gateway       |
+| `note-client`        | `client`                | the shell, static files behind nginx    |
+| `note-plugin-origin` | `plugin-origin`         | every plugin bundle; never routed       |
+| `note-svc-<name>`    | `plugin-<name>`         | eight plugin backends, ports 4311–4318  |
+| `note-render`        | `render`                | export renderer with Chromium; optional |
+| `note-pg`            | CloudNativePG `Cluster` | or an external database                 |
+| `note-redis`         | `redis:8-alpine`        | WS fan-out bus and BullMQ queues        |
+| `note-rustfs`        | `rustfs/rustfs:1.0.0`   | S3-compatible object storage, pinned    |
+
+Names are fixed, not derived from the release name: the plugin images bake
+`http://note-svc-<name>:<port>` into their manifests at build time, and a cluster migrated from
+OpenTofu keeps every name it had. **One release per namespace.**
+
+## Prerequisites
+
+The chart creates resources for these operators and never installs them. Each is cluster-wide and
+installed once, by whoever owns the cluster.
+
+| Needed for                                | Operator                                           |
+| ----------------------------------------- | -------------------------------------------------- |
+| `postgres.enabled` (default)              | CloudNativePG ≥ 1.26 (the tofu setup ran 1.30)     |
+| `backup.enabled` (default) with CNPG      | Barman Cloud plugin (v0.14.0) **and** cert-manager |
+| `gateway.enabled` (default)               | Gateway API CRDs and an implementation             |
+| `gateway.className: nginx`                | NGINX Gateway Fabric ≥ 2.4 (`ProxySettingsPolicy`) |
+| `tls.clusterIssuer` or `tls.caSecretName` | cert-manager                                       |
+| `networkPolicy.enabled`                   | a CNI that enforces NetworkPolicy (Calico, Cilium) |
+
+**The commands below are for a cluster of Note's own.** On a shared cluster the cluster's own
+configuration installs these operators and CRDs and pins their versions, and Note only uses them:
+do not run these there. `kubectl apply` of a release manifest replaces whatever version is
+installed, so running them can upgrade (or downgrade) CloudNativePG, cert-manager or the Gateway API
+under every other app on the cluster. See [Shared cluster](#shared-cluster).
+
+```sh
+# CloudNativePG
+kubectl apply --server-side -f \
+  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.0.yaml
+kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
+
+# cert-manager, then the Barman Cloud plugin (must live in cnpg-system)
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml
+kubectl -n cert-manager rollout status deploy/cert-manager-webhook
+kubectl apply -f https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.14.0/manifest.yaml
+kubectl -n cnpg-system rollout status deploy/barman-cloud
+
+# Gateway API CRDs (recent k3s ships them already)
+kubectl get crd gateways.gateway.networking.k8s.io ||
+  kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/standard-install.yaml
+```
+
+CRDs are not an implementation. **k3s ships Traefik with its Gateway provider off**; turn it on (and
+keep client addresses, without which the login rate limit is one bucket for the whole world):
+
+```yaml
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: { name: traefik, namespace: kube-system }
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesGateway:
+        enabled: true
+    gateway:
+      enabled: false          # the chart creates its own
+    service:
+      spec:
+        externalTrafficPolicy: Local
+```
+
+On k3s/k3d also set `gateway.httpPort=8000` and `gateway.httpsPort=8443` (Traefik matches listeners
+to its entryPoints by port; on 80 the Gateway is never Accepted). Elsewhere 80/443 are right.
+
+## Installing
+
+1. **A pull secret, unless the GHCR packages are public.** They are created private on the first
+   release. Use a GitHub token with only `read:packages` (a fine-grained or classic PAT of a machine
+   account), either as an existing Secret:
+
+   ```sh
+   kubectl create namespace note
+   kubectl -n note create secret docker-registry ghcr-pull \
+     --docker-server=ghcr.io --docker-username=<github user> --docker-password=<token>
+   ```
+
+   and `--set imagePullSecrets[0]=ghcr-pull`, or let the chart create one
+   (`registryCredentials.create=true`, `.username`, `.password`). The key is the host alone,
+   `ghcr.io`: containerd matches it as a string, so a scheme or a path is a 401 on a correct image.
+
+2. **Values.** A minimal production file:
+
+   ```yaml
+   config:
+     publicHost: note.example.org
+     podCIDR: 10.42.0.0/16 # your cluster's pod network
+   tls:
+     secretName: note-tls # effectively required: the shell needs a secure context
+   seedAdmin:
+     email: admin@example.org # password empty: generated, printed once in the Job's log
+   llm:
+     baseUrl: https://llm.example.org
+     apiKey: "…"
+   imagePullSecrets: [ghcr-pull]
+   ```
+
+3. **Install**, from the published chart or a checkout:
+
+   ```sh
+   helm install note oci://ghcr.io/iste-sqa/note/charts/note --version 1.0.55 -n note -f values.yaml
+   # or: helm install note charts/note -n note -f values.yaml
+   kubectl -n note get jobs,pods -w
+   ```
+
+   `--wait` works (nothing waits on a hook). A first install is a few minutes, mostly image pulls
+   and the database's initdb.
+
+Secrets nobody needs to know are generated on the first install and kept (below). Put real
+credentials (LLM key, FCM service account via `--set-file fcm.serviceAccount=…`, seed password) in a
+values file you keep out of version control, or in `secrets.existingSecret`.
+
+## Shared cluster
+
+On a cluster that runs more than Note, the cluster-wide parts belong to the cluster's own
+configuration, not to this chart: the Gateway and its data plane (for NGINX Gateway Fabric, the
+NginxProxy and its logging), the load balancer (MetalLB), the operators and CRDs, and the namespaces
+with their default-deny NetworkPolicies. Note keeps what is its own, all of it in its namespace:
+
+- its **routes**, attached to one listener of the shared Gateway (`gateway.create: false`,
+  `gateway.sectionName`);
+- the **NGF policies** on those routes (`gateway.className: nginx`), which a Gateway it does not create
+  still needs — without them every upload over 1 MB fails with 413 and the sync socket is cut after
+  60 s. `helm install` prints which way it went;
+- its **TLS Secret**, in its own namespace, with a **ReferenceGrant** that lets Gateways of
+  `gateway.namespace` read exactly that Secret. The certificate can be one nobody here issues (no
+  `tls.clusterIssuer` needed); with an issuer, the Certificate is made in Note's namespace too;
+- its **NetworkPolicies** (`networkPolicy.enabled`), below.
+
+What the shared Gateway must offer: a listener for `config.publicHost` that admits routes from Note's
+namespace and terminates TLS with `<tls.secretName>` from that namespace. Plain HTTP and its redirect
+are the Gateway's: the chart attaches nothing to them.
+
+For example, the SQA cluster, where `palladio.sqa.iste.uni-stuttgart.de` shares the address: Gateway
+`public` in namespace `gateway`, class `nginx`; listener `http` (port 80, routes from `gateway` only,
+redirecting every host to https) and listener `note-https` (port 443, `note.sqa.iste.uni-stuttgart.de`,
+routes from `note` only, certificate `note-tls` from `note`). A complete values file for Note there:
+
+```yaml
+config:
+  publicHost: note.sqa.iste.uni-stuttgart.de
+  # The cluster's pod network. Still TRUSTED_PROXIES and RENDER_SERVICE_ALLOWED_IPS; the
+  # NetworkPolicies are what narrow it to the Gateway and Note's own pods.
+  podCIDR: 10.233.64.0/18
+gateway:
+  create: false
+  name: public
+  namespace: gateway
+  sectionName: note-https
+  className: nginx # NGF: the body-size and timeout policies
+tls:
+  # The HARICA certificate, a Secret in namespace note kept by hand. No issuer.
+  secretName: note-tls
+networkPolicy:
+  enabled: true
+  # gatewayNamespace defaults to gateway.namespace, where NGF runs the Gateway's data plane.
+  gatewayPodSelector:
+    gateway.networking.k8s.io/gateway-name: public
+  cnpgOperatorNamespace: cnpg-system
+rustfs:
+  image: rustfs/rustfs:1.0.0 # never lower than what runs: see "Pinning RustFS"
+seedAdmin:
+  email: admin@example.org
+llm:
+  baseUrl: https://llm.example.org
+  apiKey: "…"
+imagePullSecrets: [ghcr-pull]
+```
+
+`podCIDR` above is kubespray's default: use the cluster's. `gateway.loadBalancerIP`, `addressPool`,
+`httpPort`, `httpsPort` and `dataPlaneReplicas` do nothing here; the address is the shared Gateway's.
+`ci/shared-gateway-values.yaml` is the same setup, rendered and validated in CI.
+
+**Moving an install from its own Gateway to the shared one** (`create: true` → `false`): the upgrade
+deletes the chart's Gateway `note`, its NginxProxy `note-proxy` and the route `note-https-redirect`,
+and with them the Service that holds the public address. The shared Gateway can take the address
+only once that Service is gone (MetalLB will not announce one address for two), so plan it as one
+short outage: upgrade Note, then let the cluster configuration claim the address. The TLS Secret
+already lives in Note's namespace and stays where it is.
+
+## NetworkPolicies
+
+`networkPolicy.enabled` (off by default) renders three ingress policies; egress stays open.
+
+| Policy                | Selects                                | Admits                                                           |
+| --------------------- | -------------------------------------- | ---------------------------------------------------------------- |
+| `note-same-namespace` | every pod of the release               | pods in the release's namespace                                  |
+| `note-from-gateway`   | `note-server`, `note-client`           | the Gateway's data-plane pods, on 8080                           |
+| `note-pg`             | the CNPG instances (`cnpg.io/cluster`) | pods in the namespace; the operator's namespace on 8000 and 5432 |
+
+Everything Note does inside itself is pod to pod in its namespace, so it all keeps working: the
+bootstrap Jobs, the WebSocket sync and uploads (through the Gateway), exports (server ↔ renderer,
+renderer → shell), the plugin backends (both ways), Postgres replication, WAL archiving and base
+backups (the Barman Cloud sidecar in the instance pod writes to RustFS or an external store — egress),
+and the nightly blob copy. The Barman Cloud plugin's own Deployment talks only to the operator in
+its namespace. Kubelet probes come from the node, which is always admitted.
+
+What they close: without them any pod on the cluster can reach Redis, RustFS and Postgres, call
+`/api/internal` (only the renderer's token protects it) and set `X-Forwarded-For`, because
+`config.podCIDR` — trusted for both — is every pod.
+
+Set `networkPolicy.gatewayNamespace` when the data plane does not run beside the Gateway (k3s's
+Traefik runs in `kube-system`). Something else that must reach Note from another namespace — a
+metrics scraper, an ACME HTTP-01 solver's challenge through the Gateway — needs a policy of its own.
+
+## Pinning RustFS
+
+`rustfs.image` is `rustfs/rustfs:1.0.0`, the build Note's development stack runs (same digest), and
+the schema refuses `latest` or no tag at all. An instance installed with `latest` runs whatever it
+pulled at its last restart, possibly newer. **Before the first upgrade to a chart that pins it**,
+check which build is running and never set a lower version:
+
+```sh
+kubectl -n note get pod note-rustfs-0 -o jsonpath='{.status.containerStatuses[0].imageID}'
+kubectl -n note exec note-rustfs-0 -- rustfs --version
+```
+
+`1.0.0` is `sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff`. If it runs
+something newer, set `rustfs.image` to that release's tag. Changing the image restarts `note-rustfs`
+once (uploads pause for its restart). To raise it later: read RustFS's release notes for on-disk
+format changes, move `infra/docker-compose.yaml` to the new tag and run the blob tests against it,
+then set the same tag here.
+
+## Upgrading Note
+
+The chart's `appVersion` is the Note release it deploys by default; `image.tag` overrides it for
+every image at once:
+
+```sh
+helm upgrade note oci://ghcr.io/iste-sqa/note/charts/note --version 1.0.55 -n note --reuse-values \
+  --set image.tag=v1.0.56
+```
+
+or take the chart of the new release (`--version 1.0.56`), which carries the new `appVersion`. Tags are exactly the git tag,
+leading `v` included. Rolling back is `helm rollback note`, or naming the previous tag. One image can
+be pinned on its own, by tag or digest: `--set images.server.digest=sha256:…`.
+
+A tag must never be re-pushed: with `IfNotPresent` a node that already pulled it keeps serving the old
+copy. If one is, pin the digest.
+
+### How the bootstrap is ordered
+
+Five steps run as ordinary Jobs, named `note-<step>-<tag>-<hash>`: a new release or a changed spec is
+a new Job, which Helm creates and the previous one pruned; an unchanged one is left alone. Each is
+idempotent. Ordering is by init containers (`files/wait-for.mjs`, run from the server image), not by
+Helm hooks, so it holds on a fresh install, an upgrade, a rollback and with `--wait`:
+
+| Step                   | Waits for                                                |
+| ---------------------- | -------------------------------------------------------- |
+| `ensure-bucket`        | rustfs answering on 9000                                 |
+| `ensure-backup-bucket` | rustfs (only with backups to the instance's own rustfs)  |
+| `migrate`              | Postgres answering (and CNPG's `note-pg-app` Secret)     |
+| `plugins-sync`         | every migration applied; `note-plugin-origin` rolled out |
+| `service-tokens`       | the `plugins-sync` Job of the same release succeeded     |
+| `seed-admin`           | every migration applied                                  |
+| **`note-server` pods** | every migration in their image applied                   |
+| `note-svc-*` pods      | their key in `note-plugin-service-tokens`                |
+
+So the migration always runs before the server rolls: new server pods sit in `Init` (old ones keep
+serving) until `drizzle.__drizzle_migrations` holds the newest migration their image ships. The
+service-token Job only mints tokens for keys missing from the Secret; re-issuing would invalidate the
+tokens running backends hold. Hooks were not used because plugin backends cannot become ready before
+their tokens exist, which deadlocks `helm install --wait` with post-install hooks.
+
+`kubectl -n note logs <pod> -c wait-migrations` (or `wait-postgres`, `wait-plugin-origin`, …) says
+what a waiting pod is waiting for. Jobs are deleted `bootstrap.ttlSecondsAfterFinished` (1 h) after
+finishing; the next upgrade re-creates and re-runs them, which is harmless.
+
+## Secrets
+
+`note-app` holds `AUTH_SECRET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `RENDER_SERVICE_TOKEN`,
+`REDIS_PASSWORD` and `REDIS_URL`, and when configured `SECRETS_KEY`, `LLM_API_KEY`,
+`FCM_SERVICE_ACCOUNT` and `SEED_ADMIN_*`.
+
+- **Generated once and kept.** Each render reads the live Secret (`lookup`) and reuses what is there;
+  a value in values.yaml wins. `helm template` and client-side `--dry-run` cannot read the cluster and
+  show fresh random values; `--dry-run=server` shows the real ones.
+- **Rotation** of the generated S3 pair or Redis password: change `secrets.s3CredentialRotation` or
+  `secrets.redisCredentialRotation` to any other string. The Secret records the lever it was made
+  under; a changed lever regenerates, and the `note/secrets` checksum on every pod that holds the
+  values restarts both sides in the same upgrade (a Secret reaches a pod only at start).
+- **`SECRETS_KEY` is never generated.** Empty means the server derives it from `AUTH_SECRET`. Setting
+  it later makes every credential sealed under the derived key unreadable; decide before the first
+  install.
+- `secrets.existingSecret` replaces `note-app` with your own Secret (keys listed in values.yaml).
+- `note-app`, `note-plugin-service-tokens` and the CNPG `Cluster` carry
+  `helm.sh/resource-policy: keep`: `helm uninstall` leaves them, because the database without its
+  `AUTH_SECRET` cannot decrypt what it stores. Delete them by hand when you mean it.
+- **Service tokens** are written by the `service-tokens` Job, not by Helm. Helm's three-way merge
+  leaves the keys alone; `helm upgrade --force` (which replaces objects) or deleting the Secret loses
+  them. To rotate one: `kubectl -n note patch secret note-plugin-service-tokens --type=json -p
+'[{"op":"remove","path":"/data/mail"}]'`, run `helm upgrade` (the Job re-runs once its TTL has
+  removed the old one, or delete the Job), then `kubectl -n note rollout restart deploy/note-svc-mail`.
+
+## Backups
+
+On by default. Postgres is continuous through the Barman Cloud plugin (`ObjectStore note-backups`,
+`ScheduledBackup note-pg-nightly` at `backup.schedule`, **six** cron fields, seconds first); blobs by
+`CronJob note-rustfs-backup` running `rclone copy` (never `sync`). The default destination is the
+instance's own rustfs, bucket `note-backups`: it covers mistakes in the software and **nothing that
+happens to the node or disk**. Point `backup.endpointURL` and credentials elsewhere for an instance
+that matters.
+
+```sh
+kubectl -n note get scheduledbackup,backup
+kubectl -n note get cluster note-pg -o jsonpath='{.status.conditions}' | tr ',' '\n' | grep -i archiv
+kubectl -n note get cronjob note-rustfs-backup
+```
+
+`ContinuousArchiving` is the condition to watch: if archiving fails, `pg_wal` grows until the
+database stops. Restoring is a new CNPG Cluster bootstrapped from the archive (`bootstrap.recovery`
+with `database: note`, `owner: note`, `externalClusters[].plugin` naming `note-backups` and
+`serverName: note-pg`); read Note's ADR 0122 first, since connected clients heal the server forward.
+
+## Migrating a cluster that OpenTofu manages
+
+Read this whole section first. **The CNPG `Cluster note-pg`, its PVCs, and the PVCs of `note-redis`
+and `note-rustfs` hold all the data. Nothing below deletes them, and nothing you improvise should.**
+Deleting the `Cluster` object deletes its PVCs; `tofu destroy` would delete the Cluster and the
+namespace. Take a backup and know where it is before starting.
+
+1. **Write values that reproduce the tofu variables**: `config.publicHost`, `publicOrigin`,
+   `podCIDR`, `gateway.*` (class, ports, address, pool), `tls.*`, `postgres.instances`/`storageSize`/
+   `imageName`, storage sizes and `storageClassName`, `backup.*`, the plugin selection and allowlists,
+   `llm.*`. **Leave `secrets.*` empty**: the chart reads the existing `note-app` and keeps every
+   generated value (a tofu Secret has no rotation annotation, so nothing rotates). Carry
+   `auth_secret`/`secrets_key` only if you want them in values; they are in `note-app` already.
+   Set `image.tag` to the release that is running.
+
+2. **Compare before touching anything**: `helm template note charts/note -n note -f values.yaml`
+   against `kubectl -n note get <kind> <name> -o yaml`, especially the Cluster spec, the StatefulSets'
+   `volumeClaimTemplates`, Service ports and the Gateway. Selectors are identical by design.
+
+3. **Hand the objects to Helm.** Helm adopts an existing object only if it carries the release's
+   ownership metadata. For every object the chart renders (`helm template … | grep -E '^kind|^  name'`
+   lists them):
+
+   ```sh
+   for r in secret/note-app secret/note-plugin-service-tokens secret/note-backup \
+            deploy/note-server deploy/note-client deploy/note-plugin-origin deploy/note-render \
+            sts/note-redis sts/note-rustfs svc/note-server svc/note-client svc/note-plugin-origin \
+            svc/note-redis svc/note-rustfs cronjob/note-rustfs-backup \
+            sa/note-bootstrap role/note-bootstrap rolebinding/note-bootstrap \
+            cluster.postgresql.cnpg.io/note-pg objectstore.barmancloud.cnpg.io/note-backups \
+            scheduledbackup.postgresql.cnpg.io/note-pg-nightly \
+            gateway.gateway.networking.k8s.io/note httproute.gateway.networking.k8s.io/note \
+            httproute.gateway.networking.k8s.io/note-internal; do   # + note-svc-*, certificates, …
+     kubectl -n note label "$r" app.kubernetes.io/managed-by=Helm --overwrite
+     kubectl -n note annotate "$r" meta.helm.sh/release-name=note meta.helm.sh/release-namespace=note --overwrite
+   done
+   ```
+
+   (Helm ≥ 3.17 can do this itself with `helm install --take-ownership`; 3.16 cannot.) An object the
+   chart renders that exists without these is refused with "invalid ownership metadata", and nothing is
+   changed — that is the safe failure.
+
+4. `helm install note charts/note -n note -f values.yaml`. Pods roll once (their labels change).
+   If a StatefulSet is refused with "updates to statefulset spec for fields other than … are
+   forbidden", its `volumeClaimTemplates` differ from what tofu wrote: delete **only the StatefulSet
+   object**, keeping its pods and PVCs, and upgrade again — the new StatefulSet finds `data-note-redis-0`
+   / `data-note-rustfs-0` by name:
+
+   ```sh
+   kubectl -n note delete sts note-rustfs --cascade=orphan
+   ```
+
+   Never `kubectl delete pvc`, and never delete `cluster/note-pg` (no `--cascade=orphan` makes that
+   safe: CNPG owns its PVCs).
+
+5. **Detach OpenTofu without destroying anything**: `tofu state rm` every resource (or remove the
+   state file), so no later `apply` or `destroy` acts on objects Helm now owns. Do not run
+   `tofu destroy`. The old `note-*-<tag>` Jobs and `note-registry-pull` (GitLab credentials) are
+   tofu leftovers the chart does not render; delete them once Helm is working.
+
+## What changed from the OpenTofu configuration
+
+- **Images** come from GHCR (`ghcr.io/iste-sqa/note/<image>`); no digest resolution at deploy time
+  (Helm cannot query a registry). Pin a digest per image when you need it.
+- **Ordering** is init containers instead of `depends_on`; the server additionally gates itself on
+  the migrations. `DATABASE_URL` is now a `secretKeyRef` to `note-pg-app` everywhere instead of a
+  literal in the pod templates (the gap tofu's comments admitted).
+- **Generated secrets** are kept by `lookup` instead of tofu state; `AUTH_SECRET` is generated when
+  not given (tofu required it). The rotation levers work the same way.
+- **The address check** on `gateway.loadBalancerIP` still scans every Service (via `lookup`, needs
+  cluster-wide list on Services; `gateway.checkLoadBalancerIP=false` turns it off). The check that the
+  address is not the kubeconfig's API server cannot be ported: Helm does not see the kubeconfig.
+- **Backup bucket**: tofu created it before the Cluster existed. Here the Cluster and the bucket Job
+  start together; until the Job has run (seconds after rustfs is up) a few WAL archive attempts fail
+  and are retried, and the first `immediate` base backup can fail and is retaken on schedule. Nothing
+  is lost.
+- **New knobs**: an external database (`postgres.enabled=false`), `gateway.enabled=false`,
+  `secrets.existingSecret`, `backup.existingSecret`, per-workload resources, `extraEnv`,
+  `nodeSelector`/`tolerations`, `commonLabels`.
+- **Dropped**: `kubeconfig_path`, `kube_context`, `namespace` (use `-n`), the GitLab registry
+  variables and `pin_digests`, `image_path_prefix`, `fcm_service_account_file` (use `--set-file`).
+  The constrained-CA script stays in Note (`scripts/constrained-ca.sh`).
+
+## Development
+
+`.github/workflows/check.yml` lints and renders the chart on every push and pull request, with the
+default values and with every file in `ci/`, checks the rendered image references and the
+`note-svc-*` Services against `infra/docker/Dockerfile`, and validates the output with kubeconform.
+The same by hand, from the repository root:
+
+```sh
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 lint --strict charts/note
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 template note charts/note -n note \
+  -f charts/note/ci/all-features-values.yaml
+```
+
+Releasing it needs nothing of its own: the release workflow packages it with the tag's version. Bump
+`version` and `appVersion` in `Chart.yaml` in the release commit as well, so that a checkout's
+default is the release it is at.

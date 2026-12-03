@@ -57,7 +57,7 @@ const EXPORT_TIMEOUT_MS = 120_000;
 
 const exportApi: ExportApi = {
     /**
-     * What this container can become, asked of its own type (§5.2).
+     * What this container can become, asked of its own type.
      *
      * Answered here rather than by the server, because the answer lives in a plugin's browser bundle
      * and no server has ever run one. It is also why this is the only part of the export path that is

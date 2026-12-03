@@ -114,7 +114,7 @@ import {
 } from "./selection";
 
 /**
- * One line of the hierarchical sidebar (Note.md §6.2).
+ * One line of the hierarchical sidebar.
  *
  * It used to render its own children, which made the component tree the containment tree and made a
  * large level unaffordable — see `flatten.ts`. It now draws exactly one line, at the depth it is
@@ -144,7 +144,7 @@ const props = defineProps<{
      */
     placeholder?: "empty" | "pending";
     /**
-     * Which of the sidebar's three trees this row is in (§6.2). It decides two things and nothing
+     * Which of the sidebar's three trees this row is in. It decides two things and nothing
      * else: what "open" is keyed by — a folder expanded in the favourites must not open the same
      * folder in the tree — and what dropping *between* two of these rows means, which in the
      * favourites is an ordering of somebody's shortcuts rather than a move in the containment tree.
@@ -172,7 +172,7 @@ const openKey = computed(() => rowKey(scope.value, props.container.id));
 const isFavouriteRoot = computed(() => scope.value === "favourites" && props.depth === 0);
 
 /**
- * A **link** row (§2.3): a second name for a container that lives somewhere else. Its place in the
+ * A **link** row: a second name for a container that lives somewhere else. Its place in the
  * tree is its own; everything else about it — the title, the icon, the children, what a click opens —
  * belongs to the container it points at, which is what {@link subject} resolves to.
  */
@@ -415,7 +415,7 @@ function open(event: MouseEvent): void {
     // under the pointer — to bring it fully into view if it is clipped by the edge. That moves it out
     // from under a double-click in progress. See `noteTreeClick`.
     noteTreeClick(treeId.value);
-    // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
+    // A **preview** tab: clicking down the tree is how a person looks for something, and it
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
     //
@@ -1312,7 +1312,7 @@ const {
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <!--
-                    Sharing, on every row (§3.5). The item is the same door whoever opens it and the
+                    Sharing, on every row. The item is the same door whoever opens it and the
                     dialog decides what it shows: the owner edits the list, everybody else reads it —
                     which is worth having on a row you do not own, because "who else can see this"
                     is a question about something you are looking at.

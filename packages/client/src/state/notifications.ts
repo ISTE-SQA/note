@@ -18,7 +18,7 @@ import type { Notification, NotificationAction, NotificationMute, ServerMessage 
 import { computed, watch, type ComputedRef, type Ref } from "vue";
 
 /**
- * The notification centre's state (Note.md §9), as a module-scope singleton in the same style as
+ * The notification centre's state, as a module-scope singleton in the same style as
  * `state/containers.ts`: plain refs, no store framework. One list per tab, read by the rail's badge,
  * by the centre and by the settings dialog's mute section.
  *
@@ -150,7 +150,7 @@ function receive(core: StoreCore, notification: Notification, unreadCount: numbe
     core.items.value = [...core.items.value.filter((item) => item.id !== notification.id), notification].sort(byNewest);
     core.unread.value = unreadCount;
     if (notification.readAt === null) {
-        // A re-raise announces again, because that is what a re-raise *is* (§9): the same thing
+        // A re-raise announces again, because that is what a re-raise *is*: the same thing
         // said a second time, marked unread again. One that arrives already read is a row the
         // server is correcting, not news.
         core.options.announce?.(notification, { centreOpen: core.centreOpen.value });

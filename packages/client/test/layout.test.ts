@@ -28,7 +28,7 @@ import { emptyLayout, validateLayout, type Layout, type LayoutTab } from "@note/
 import { describe, expect, it } from "vitest";
 
 /**
- * The pane tree (Note.md §6.3). Everything interesting about the layout engine is in these pure
+ * The pane tree. Everything interesting about the layout engine is in these pure
  * functions, so this is where it is tested — the components on top of them do nothing but render
  * what comes out and hand gestures back in.
  *

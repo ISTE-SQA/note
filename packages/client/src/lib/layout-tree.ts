@@ -1,7 +1,7 @@
 import { emptyLayout, type Layout, type LayoutNode, type LayoutTab } from "@note/protocol";
 
 /**
- * The pane tree, as pure functions (Note.md §6.3).
+ * The pane tree, as pure functions.
  *
  * Every export here takes a {@link Layout} and returns a new one; nothing is mutated, nothing is
  * reactive and nothing does I/O. That is what makes the interesting half of the layout engine —
@@ -68,7 +68,7 @@ export interface OpenTabOptions {
      * The id of a tab this one takes the place of, whatever kind it is.
      *
      * For the case where the thing in the tab has *become* something else: answering a mail that was
-     * sitting on its own in a folder turns it into a conversation (§7.6), and the reader has to be
+     * sitting on its own in a folder turns it into a conversation, and the reader has to be
      * moved to the conversation because the message they were looking at is now one level inside it.
      * Opening it as a new tab leaves the old one behind showing the same mail under a second copy of
      * the same title, which reads as the shell having lost track of what is on screen.
@@ -288,7 +288,7 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     return activated(draft, pane, tab.id);
 }
 
-/** What an empty tab is: the start page (§6.3), or a conversation with no first message yet (§8.1). */
+/** What an empty tab is: the start page, or a conversation with no first message yet. */
 export type BlankKind = LayoutTab["kind"];
 
 /** The kind of an empty tab, or `undefined` for a tab that has a container to show. */
@@ -570,7 +570,7 @@ export function splitPane(layout: Layout, paneId: string, direction: SplitDirect
  * Puts `tab` in a pane of its own at the **edge of the whole layout** — a full-height column beside
  * everything that is open, rather than a division of one pane.
  *
- * This is what the agent's button asks for (§8.1). {@link splitPane} could not answer it: it halves
+ * This is what the agent's button asks for. {@link splitPane} could not answer it: it halves
  * the pane it is given, so an agent summoned while the window is already a row of two would land
  * inside one of them, half as tall as the thing it is being asked about and stacked in a corner.
  *

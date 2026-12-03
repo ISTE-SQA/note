@@ -4,7 +4,7 @@ import type { ContainerService } from "../containers/service.js";
 import type { LlmMessage } from "./provider.js";
 
 /**
- * What the model is told before it is asked anything (Note.md §8.1).
+ * What the model is told before it is asked anything.
  *
  * Two halves. The **instructions** are fixed and describe the world the agent lives in: it acts as
  * one person, inside their containers, with a fixed set of tools and two hard limits. The **context**
@@ -21,7 +21,7 @@ import type { LlmMessage } from "./provider.js";
  * third. They are skills now (ADR 0057): {@link skillsBlock} lists what there is, and `read_skill`
  * hands over the page. What stays here is what is true of every turn.
  *
- * §8's "no internet access" is **restated** since ADR 0035, because it stopped being true in the
+ * "No internet access" is **restated** since ADR 0035, because it stopped being true in the
  * shape it was written: the agent may now fetch a wiki page or another screenful of a room's history
  * — from a system the user has already connected, into their own tree. A model told it has no
  * internet and then handed an operation that fetches one will use neither well, so the limit is

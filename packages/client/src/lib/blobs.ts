@@ -3,7 +3,7 @@ import type { Blob as BlobRecord, BlobSafety, BlobSource, CreateUploadRequest, U
 import { sha256Hex } from "@note/ui/lib/sha256";
 
 /**
- * The client half of the upload protocol (ADR 0005, Note.md §3.4).
+ * The client half of the upload protocol (ADR 0005).
  *
  * Two steps, both to this origin:
  *

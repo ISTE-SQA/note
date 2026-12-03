@@ -132,7 +132,7 @@ const offline: Record<RouteName, OfflineAnswer> = {
     blobContent: "copy",
     /**
      * Which container these bytes were exported from — what draws an attachment as the thing it is
-     * rather than as a filename (§7.7).
+     * rather than as a filename.
      *
      * **The server's answer, kept; never one derived here.** This was `model` for a while, answered
      * from `container_blob` — but that table records which container *lists* a blob, and the
@@ -155,7 +155,7 @@ const offline: Record<RouteName, OfflineAnswer> = {
     blobContentSet: "outbox",
     blobCreate: "outbox",
     /**
-     * **The safe/unsafe flag, changed here and delivered later** (§7.2). It was `server`, which put
+     * **The safe/unsafe flag, changed here and delivered later**. It was `server`, which put
      * "This needs the server" in front of a PDF this machine held in full, over a decision that is
      * the person's own. The flag is a field of a row the copy holds, so `safetyOffline` (origin/blob-safety.ts)
      * changes it there and queues the `PATCH`, the way a saved workspace's patch is.

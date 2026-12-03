@@ -15,7 +15,7 @@ import { parse, WalkRequests, type WalkPass } from "./backfill/requests.js";
  *
  * ### What it asks for
  *
- * Per container: its row, its children (every page), its §5 text projection, the blobs it references,
+ * Per container: its row, its children (every page), its text projection, the blobs it references,
  * and its CRDT snapshot — which is not cached but **applied into the local peer**, because that is
  * what makes a document readable offline rather than a row nothing reads. Plus the plugin registry.
  *
@@ -1233,7 +1233,7 @@ export class Backfill {
         this.reportCurrent(chunk);
         const [children] = await Promise.all([
             this.parts.children(chunk.map((container) => container.id)),
-            // The §5 projection, which is also what the offline index reads (ADR 0041). It is the one
+            // The text projection, which is also what the offline index reads (ADR 0041). It is the one
             // request here a plugin service answers, and `toText` is defined not to fetch upstream.
             this.parts.texts(chunk.map((container) => container.id)),
             this.parts.blobs(chunk.map((container) => container.id)),

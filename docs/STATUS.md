@@ -2,6 +2,59 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-03: `check.yml`'s test job green but for its last test; the chart can join a shared cluster.**
+
+- The `test` job's first run failed 132 tests: a fresh database has no plugins, so every container
+  type but the built-in floor was unknown. It now serves the plugin dists and runs `plugins:sync`
+  first (`05165ac46`). The next run failed one test, which had been stale since `f803c6f22` and
+  skipped wherever the mail plugin was not installed (`d8cff3df3`). Not yet seen green on GitHub.
+- Two message-document tests in `agent.integration.test.ts` failed once each on this box and could
+  not be reproduced in 19 runs (fresh database, all cores busy, a filled database, plugins
+  reinstalled without Redis). The `settled()` helper there returns silently at its 15 s deadline,
+  so a slow turn would surface as a wrong-looking assertion rather than a timeout.
+- **The chart, for SQA's shared cluster** (README, "Shared cluster"): `gateway.sectionName`; the NGF
+  policies follow `gateway.className` with or without `create` (`NOTES.txt` says which way it went);
+  the TLS Secret and any Certificate are always in the release's namespace, with a ReferenceGrant
+  when the Gateway is elsewhere; `networkPolicy.enabled` (off by default); RustFS pinned to `1.0.0` in
+  the chart and in compose. With `create: true` the rendered output is unchanged but for the RustFS
+  tag. Rendered and validated (`ci/shared-gateway-values.yaml`), **never installed**: the policies
+  have not met a real Calico, and `ProxySettingsPolicy` needs NGF ≥ 2.4 on the cluster.
+- **Not released.** `ISTE-SQA/note` has no tags, so `v1.0.55` (what `Chart.yaml` names) is still the
+  first release, and these changes go out in it. Tagged locally; pushing the tag is the release.
+- A live install that ran `rustfs/rustfs:latest` may be on a newer build than `1.0.0`: check before
+  the first upgrade (README, "Pinning RustFS").
+- **The first release run (`v0.99.0`) failed at its third image**, published nothing:
+  `release-images.sh` built `plugin-origin` as the backend of a plugin called `origin`. Fixed; checked
+  with a stub `docker` (all twelve targets right), not by building: render and the eight plugin
+  backends have still never been built on GitHub.
+- Workflow actions moved to their Node 24 majors (checkout 7, setup-node 7, setup-helm 5,
+  login-action 4; no breaking change applies), Helm 3.16.4 → 3.22.1 and kubeconform 0.6.7 → 0.8.0 (the
+  chart renders byte-identical; Helm 4.3.2 too, but for blank lines), Node 24.22.2 → 24.22.3 (security
+  release, same npm). The devbox's nvm default is still 24.22.2.
+
+**2026-12-02: GitHub Actions instead of GitLab CI, and `infra/tofu` is gone.** For the move to
+`github.com/iste-sqa/note`:
+
+- `check.yml` now runs on every push to `main` and every pull request. Its `static` job was green on a
+  fresh clone; its `test` job (`npm test` against compose Postgres and RustFS, two workers) has never
+  run, so the first push is its first run.
+- `release.yml` builds the twelve images on a `v*` tag and publishes them to
+  `ghcr.io/iste-sqa/note/<image>:<tag>` through `scripts/release-images.sh`, which checks every image
+  before pushing any (ADR 0129). Never run on GitHub yet. The packages start private.
+- `infra/tofu` and `.gitlab-ci.yml` are deleted; nothing of GitLab remains but history. The deployment
+  is the Helm chart in `charts/note`, ported from it and published with every release
+  (`oci://ghcr.io/iste-sqa/note/charts/note`). It defaults to `ghcr.io/iste-sqa/note` and to `v1.0.55`,
+  the first tag to cut on GitHub (`image.tag` overrides it); the tags up to `v1.0.54` were GitLab's and
+  are not on GHCR. **It has been linted, rendered and validated, never installed**: migrating cluster6
+  from tofu (its README) is untested and must be rehearsed on a scratch cluster first.
+  `scripts/constrained-ca.sh` moved out of `infra/tofu/scripts`. `/infra/tofu/` stays ignored, so a
+  checkout that applied it keeps its state and keys out of commits.
+- The `dupes:check` baseline was stale since `666c426d2` (removing comment lines re-fingerprinted 11 of
+  the 192 look-alikes; same count), so `check.yml`'s static job would have failed; rebaselined.
+- **The Android signing key moved to `infra/signing/`** (`android-signing.jks`,
+  `android-signing.properties`). `npm run android:build` refuses to build while the key is still in
+  `infra/tofu/`, rather than building the debug variant.
+
 **2026-11-28 — cluster6 on `v1.0.55`; desktop 1.0.40 and android 1.0.22 published.** Apply was
 5 added, 12 changed, nothing destroyed; all twelve workloads carry the v1.0.55 digests, the five
 bootstrap Jobs completed, every rolled pod has 0 restarts, and the data services were untouched.
@@ -4524,8 +4577,9 @@ What is not working, or not known:
   never `cluster6-internal-ca`.
 - **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.
 - **Not tried by hand in a browser:** an upload, a chat with the agent, a mirror account.
-- **`rustfs/rustfs:latest` is unpinned.** It pulled `sha256:97171b3d…`, built the day before. A
-  reschedule onto a node without that copy may bring a different build.
+- ~~**`rustfs/rustfs:latest` is unpinned.**~~ Pinned to `1.0.0` in the chart and in compose
+  (2026-12-03). It pulled `sha256:97171b3d…`, built the day before. A reschedule onto a node without
+  that copy may bring a different build.
 - **The registry pull credential is a `read_registry` personal token** of GitLab user 156, not a
   deploy token, and it expires **2027-09-12**. Pulls stop then. Of the three tokens handed over, the
   first was a fine-grained token with no registry permission and the second belonged to an account

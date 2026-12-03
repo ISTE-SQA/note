@@ -4,7 +4,7 @@ import { FRAGMENT_MIME, createFragment, fragmentFlavours, readFragment } from ".
 import { astToHtml, htmlToMarkdown } from "../src/html.js";
 
 /**
- * PLAN.md calls copy/paste "the requirement most likely to be quietly broken later", so these run
+ * Copy/paste is the requirement most likely to be quietly broken later, so these run
  * first and over a corpus rather than over one hand-picked document.
  */
 

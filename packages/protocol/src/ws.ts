@@ -36,7 +36,7 @@ import {
 } from "./sync.js";
 
 /**
- * One multiplexed WebSocket carries everything (Note.md D16). Messages are envelopes tagged with a
+ * One multiplexed WebSocket carries everything. Messages are envelopes tagged with a
  * channel; each channel owns its own payload union. Keeping it to a single socket means one auth
  * handshake, one reconnect/backoff path and one place where ordering is reasoned about.
  *

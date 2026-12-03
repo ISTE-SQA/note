@@ -4,7 +4,7 @@ import { typedContact } from "../src/lib/invitations";
 import { describe, expect, it } from "vitest";
 
 /**
- * The invitation half of §7.9: what goes out on the wire, and what a guest list tolerates coming
+ * Invitations: what goes out on the wire, and what a guest list tolerates coming
  * back off a `config` somebody else wrote.
  */
 
@@ -142,7 +142,7 @@ describe("typing somebody who is not in any book", () => {
 });
 
 /**
- * **An export is not an invitation** (ADR 0006, §5.2).
+ * **An export is not an invitation** (ADR 0006).
  *
  * The same writer produces both, over the same `UID` space, and the difference between them is the
  * whole of whether a recipient is being *told* about an appointment or *asked* to one. These pin the

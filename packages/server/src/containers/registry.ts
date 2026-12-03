@@ -13,7 +13,7 @@ import type {
 } from "@note/protocol";
 
 /**
- * What container types exist, and where each may be created (Note.md §2.3).
+ * What container types exist, and where each may be created.
  *
  * The set is assembled from the installed, enabled plugins plus a small built-in floor, and resolution
  * is **by type, never by plugin id**. A container records the plugin that created it for provenance,
@@ -140,7 +140,7 @@ export interface ContainerTypeDescriptor {
      */
     actions: ContainerAction[];
     /**
-     * Capabilities the owning plugin publishes for this type (§2.5). Carried here so that the server
+     * Capabilities the owning plugin publishes for this type. Carried here so that the server
      * can read them at all: the capability registry is browser-side, and until ADR 0035 nothing on
      * this side had a reason to know a plugin verb existed. `invoke_capability` is that reason.
      */
@@ -151,7 +151,7 @@ export interface ContainerTypeDescriptor {
      */
     exports: ContainerExportDeclaration[];
     /**
-     * JSON Schemas for what the **agent** may write when it creates or edits one of these (§5.4).
+     * JSON Schemas for what the **agent** may write when it creates or edits one of these.
      *
      * This is the agent's only door into a type's own content and configuration, and what a schema
      * omits the agent cannot write — which is a design tool rather than an oversight. `calendar-event`
@@ -166,7 +166,7 @@ export interface ContainerTypeDescriptor {
  * instance with no plugins installed at all.
  *
  * A `directory` is what the tree is made of — the seed script creates one before any plugin exists. A
- * `chat` is the AI agent (§8), which the spec makes a core platform feature rather than a plugin: its
+ * `chat` is the AI agent, which is a core platform feature rather than a plugin: its
  * content is a message tree the server owns, its tools are the platform's own API, and a plugin could
  * not be given the one thing it would need (the user's whole ACL) without breaking the rule that no
  * plugin ever gets it. `link` is a second name for a container that lives somewhere else, and is core
@@ -205,7 +205,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         icon: "sparkles",
         // The transcript is a CRDT the platform owns and reads (`chat-document.ts`), which is the
         // third such layout after `document@1` and `workflow@1`. It used to be `chat` and
-        // `chat_message` rows — §3.2's one exception to D2, and no longer an exception.
+        // `chat_message` rows — the one exception to content living in a CRDT, and no longer an exception.
         crdtSchema: "chat@1",
         // ...and the platform is its only writer. See `serverAuthored` for why that has to be a rule
         // on the wire rather than a consequence of there being no route.
@@ -318,10 +318,10 @@ const builtIn: ContainerTypeDescriptor[] = [
     },
     {
         /**
-         * A workflow (Note.md §8.2, ADR 0037) — core for the same reason the chat is.
+         * A workflow (ADR 0037) — core for the same reason the chat is.
          *
          * Its runner calls the operation registry as the person who owns it, which is the user's whole
-         * ACL: the one thing §2.4 says no plugin may ever be handed. A workflow plugin would need it
+         * ACL: the one thing no plugin may ever be handed. A workflow plugin would need it
          * to do anything at all, so there is no version of this that lives outside the platform. The
          * canvas is in the shell for the same reason the chat's composer is (`core-views.ts`).
          */
@@ -654,7 +654,7 @@ export class ContainerTypeRegistry {
     }
 
     /**
-     * Both halves of the containment rule (§2.3), which is `container-model`'s since ADR 0037: the
+     * Both halves of the containment rule, which is `container-model`'s since ADR 0037: the
      * child says where it goes, the parent says what it takes, and a placement needs both. The shell
      * and the workflow planner ask the same function, so what the canvas underlines in red before a
      * run is what this refuses during one.

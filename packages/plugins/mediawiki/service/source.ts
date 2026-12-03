@@ -6,7 +6,7 @@
  * fake implementation of this interface is what the mirror is tested against, with no wiki anywhere.
  *
  * Note what is **not** here. There is no `edit`, no `create`, no `delete` and no `login` that grants
- * any of them. §7.8 asks for a mirror of an internal wiki, and a mirror that can write is a fork with
+ * any of them. This is a mirror of an internal wiki, and a mirror that can write is a fork with
  * extra steps. The interface is the boundary where that is enforced: a plugin cannot call what its
  * source cannot do.
  */
@@ -206,7 +206,7 @@ export interface WikiSource {
     /**
      * Which of these categories have a `Category:` page, and which revision each is at.
      *
-     * The description half of a category (§7.8): the prose somebody wrote about what belongs in it,
+     * The description half of a category: the prose somebody wrote about what belongs in it,
      * which the tree had no room for while a category was a folder and nothing else. Asked for the
      * whole window in one batch of fifty titles, with no text — a category whose page has not been
      * edited is never read, exactly as a page whose revision has not moved is not.

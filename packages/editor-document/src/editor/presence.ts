@@ -14,7 +14,7 @@ import type { PresenceHandle, PresencePeer } from "@note/plugin-api";
 import { watch } from "vue";
 
 /**
- * Other people's carets, over the platform's `presence` channel (§4).
+ * Other people's carets, over the platform's `presence` channel.
  *
  * ### Why this is ours rather than `loro-codemirror`'s
  *

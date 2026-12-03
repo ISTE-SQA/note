@@ -3,7 +3,7 @@ import type { ExportOffer } from "@note/protocol";
 
 /**
  * **This editor is a composer**: what is written in it is going to leave the product, and every embed
- * in it will be exported on the way out (§7.6, §5.2).
+ * in it will be exported on the way out.
  *
  * A facet rather than a constructor argument, because the thing that needs it is a button inside a
  * widget and a widget's identity is its `eq`. Threading a configuration object through `EmbedWidget`

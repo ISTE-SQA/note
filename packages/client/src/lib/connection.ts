@@ -16,7 +16,7 @@ import {
 import { ref, type Ref } from "vue";
 
 /**
- * The client half of the single multiplexed socket (D16). JSON frames are the control plane and reach
+ * The client half of the single multiplexed socket. JSON frames are the control plane and reach
  * {@link Connection.on}; binary frames carry CRDT payloads and reach {@link Connection.onBinary}. The
  * `sync`, `presence`, `notify` and `agent` channels all ride this one connection.
  *

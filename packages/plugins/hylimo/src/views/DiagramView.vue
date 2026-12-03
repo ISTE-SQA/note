@@ -40,7 +40,7 @@ const props = withDefaults(
     defineProps<{
         ctx: ContainerContext;
         /**
-         * Drawn for the render service rather than for a person (D13): no source pane, and the two
+         * Drawn for the render service rather than for a person: no source pane, and the two
          * `data-export-*` attributes it waits on. Set by `DiagramExport.vue` and by nothing else.
          */
         forExport?: boolean;

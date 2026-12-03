@@ -3,7 +3,7 @@ import { desktopBridge } from "@/lib/desktop-update";
 import { logger } from "@/lib/logger";
 
 /**
- * Registration and the one message the page ever sends the service worker (D7).
+ * Registration and the one message the page ever sends the service worker.
  *
  * The worker itself is `public/sw.js` — a plain file, for the reasons set out at the top of it. Two
  * things it cannot know about itself are passed in its URL:

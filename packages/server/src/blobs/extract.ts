@@ -8,10 +8,10 @@ import { Worker } from "node:worker_threads";
 import type { Logger } from "../logger.js";
 
 /**
- * The §5 text projection of bytes (Note.md §3.6): what the search index tokenises for a file that is
+ * The text projection of bytes: what the search index tokenises for a file that is
  * not text to begin with.
  *
- * PDFs are parsed with `pdfjs-dist` rather than the `pdftotext` binary the spec names, so an instance
+ * PDFs are parsed with `pdfjs-dist` rather than the `pdftotext` binary, so an instance
  * needs no system package and the same library parses a PDF here and in the file plugin's viewer
  * (ADR 0006). Images go through whatever `OCR_COMMAND` names, which is empty by default: tesseract is
  * a sidecar, and an instance without one indexes an image by its title rather than failing.

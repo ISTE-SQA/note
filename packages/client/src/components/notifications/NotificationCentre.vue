@@ -20,7 +20,7 @@ import { useIntersectionObserver } from "@vueuse/core";
 import { computed, onMounted, useTemplateRef, type ComponentPublicInstance } from "vue";
 
 /**
- * The in-app notification centre (Note.md §9): the tray behind the side rail's bell.
+ * The in-app notification centre: the tray behind the side rail's bell.
  *
  * It is only the panel. The bell, and the `Popover` that anchors this to it, are
  * {@link NotificationBell} — which is what makes the button and the thing it opens one component

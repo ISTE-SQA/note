@@ -23,7 +23,7 @@ import { StoredObjects } from "./stored-object.js";
 import { BlobUploads } from "./uploads.js";
 
 /**
- * Blobs (Note.md §3.4, §7.2): content-addressed bytes in object storage, reference-counted by the
+ * Blobs: content-addressed bytes in object storage, reference-counted by the
  * containers that hold them.
  *
  * Access is always asked *through a container*. A blob has no ACL of its own — deduplication means the
@@ -112,7 +112,7 @@ export class BlobService {
     /**
      * The container these bytes are an **export of**, when they are one and the caller may see it.
      *
-     * This exists because of the round trip (§7.7, ADR 0025). A diagram put into a chat message leaves
+     * This exists because of the round trip (ADR 0025). A diagram put into a chat message leaves
      * as a picture, and the copy that comes back through the mirror is a file: the same bytes, so —
      * blobs being content-addressed — *the same blob*, now referenced a second time by the attachment.
      * The `export` reference written when the render finished is therefore still on it, and it is the
@@ -211,7 +211,7 @@ export class BlobService {
      *
      * `filterReadable` is that one walk and is the same rule `requireActor(actor, id, "view")`
      * applies: a container the reader cannot see produces no entry, which is how absence works
-     * everywhere else here. Users only — a service principal's reach is by container **type** (D9)
+     * everywhere else here. Users only — a service principal's reach is by container **type**
      * and has nothing to do with an ACL, and nothing pushes files to a service.
      *
      * A container with no files is absent rather than present and empty: the caller sends what it is
@@ -319,7 +319,7 @@ export class BlobService {
 
         // The name the file is saved under comes from the container the caller asked through, so the
         // same object downloaded from two containers arrives with each one's name. `safety` is not
-        // consulted: §7.2 governs whether a client *previews* a file unasked, not whether a person who
+        // consulted: it governs whether a client *previews* a file unasked, not whether a person who
         // has asked for it may have it.
         const [container] = await this.db
             .select({ title: containers.title })
@@ -368,7 +368,7 @@ export class BlobService {
         };
     }
 
-    /** The `safe`/`unsafe` override (§7.2). */
+    /** The `safe`/`unsafe` override. */
     async setSafety(actor: Actor, named: string, containerId: string, safety: BlobSafety): Promise<Blob> {
         const blobId = await this.ledger.canonical(named);
         await this.reachable(actor, blobId, containerId, "edit");
@@ -813,7 +813,7 @@ export class BlobService {
         this.log.debug({ blobId: row.id, reused: Boolean(intact) }, "restored a compacted blob");
     }
 
-    /** The §5 text projection of a blob's bytes, for the search index. Empty until extraction runs. */
+    /** The text projection of a blob's bytes, for the search index. Empty until extraction runs. */
     async text(blobId: string): Promise<string> {
         const row = await this.ledger.byId(await this.ledger.canonical(blobId));
         return row?.extractedText ?? "";

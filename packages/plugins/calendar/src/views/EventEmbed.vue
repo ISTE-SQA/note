@@ -11,7 +11,7 @@ import { computed } from "vue";
  * have, which is what an embedded event is for. Editing it means opening it; the fields are a form
  * and a form in the middle of a paragraph is a trap for the caret.
  *
- * **A click goes to the calendar** (§7.9, ADR 0028), and the appointment's card opens there, on the
+ * **A click goes to the calendar** (ADR 0028), and the appointment's card opens there, on the
  * week it is in. It used to open that card *here* — and a popover the width of the whole form, drawn
  * over the document or the conversation somebody is reading, covers what they were reading in order
  * to answer a question they asked about it. The week is where an appointment has room, and where the
@@ -35,7 +35,7 @@ const day = computed(() => new Intl.DateTimeFormat(locale, { day: "numeric" }).f
 const month = computed(() => new Intl.DateTimeFormat(locale, { month: "short" }).format(startsAt(fields.value)));
 
 /**
- * Called off, said in both of the ways a row can say it (§7.9).
+ * Called off, said in both of the ways a row can say it.
  *
  * **Grey and struck through**, which is the drawing the grids use, so the appointment reads the same
  * in a chat message as it does in the week it is missing from — and **the word**, because out here

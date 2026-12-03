@@ -24,7 +24,7 @@ import { compareSiblings } from "@note/container-model";
 import type { ChildrenSort, Container, ContainerPage, SortDirection } from "@note/protocol";
 
 /**
- * Listing levels (Note.md §6.2, ADR 0135): the roots and the level under this account's own root, a
+ * Listing levels (ADR 0135): the roots and the level under this account's own root, a
  * level's first page and the pages after it, and one page of a level the way a view asks for it.
  *
  * A module of its own because paging is a protocol with state of its own — the listing in flight per
@@ -38,7 +38,7 @@ import type { ChildrenSort, Container, ContainerPage, SortDirection } from "@not
  * The roots, and the one level under this account's own root.
  *
  * The private root is never drawn, so nobody will ever expand it — and an unexpanded root is an empty
- * sidebar. Its one level is fetched here instead, which keeps every *other* level lazy (§6.2).
+ * sidebar. Its one level is fetched here instead, which keeps every *other* level lazy.
  *
  * The sidebar and the picker both call this on mount; once the roots are in, a second call is nothing.
  * `force` is the reconnect, which is the one moment the answer may have changed underneath us.

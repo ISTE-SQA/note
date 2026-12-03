@@ -10,7 +10,7 @@ import type { FileId } from "@excalidraw/excalidraw/element/types";
  * Excalidraw keeps an image as a base64 data URL in its scene, keyed by a file id the element points
  * at. Storing that in the CRDT would put a megabyte of base64 into a document that every peer holds in
  * memory, re-sends on every reconnect and keeps a history of — for a picture that never changes after
- * it is dropped. So the bytes go where every other byte in this product goes (§3.4): object storage,
+ * it is dropped. So the bytes go where every other byte in this product goes: object storage,
  * through the platform, as a blob. The document holds `fileId -> blobId`, which is fifty characters.
  *
  * The two directions are deliberately not symmetrical in cost. {@link absorb} runs on every change and
@@ -127,7 +127,7 @@ export async function loadFiles(
  * `data:<mime>;base64,<...>` to bytes, by hand.
  *
  * `fetch(dataUrl)` is the one-liner for this and it is not available: a `data:` URL is a fetch like
- * any other as far as CSP is concerned, and `connect-src 'self'` (D4) does not name it.
+ * any other as far as CSP is concerned, and `connect-src 'self'` does not name it.
  */
 export function decodeDataUrl(dataUrl: string, mimeType: string): Blob {
     const comma = dataUrl.indexOf(",");

@@ -1,7 +1,7 @@
 import { backoffDelay, defaultBackoff, sleep, type Logger } from "@note/plugin-sdk-server";
 
 /**
- * RocketChat's realtime protocol — the one its own clients use (§7.7).
+ * RocketChat's realtime protocol — the one its own clients use.
  *
  * RocketChat is a Meteor application, and Meteor's wire protocol is **DDP**: a JSON message stream
  * over a single WebSocket at `/websocket`. The web client, the desktop app and both mobile apps all

@@ -4,7 +4,7 @@ import { agentModels, agentProvider, defaultModel, ensureAgentModelsLoaded } fro
 import { computed, onMounted } from "vue";
 
 /**
- * Which model answers (Note.md §8.1 asks for a model selector).
+ * Which model answers: the chat's model selector.
  *
  * The list comes from the server, which asks LiteLLM what this instance's key is scoped to — the
  * shell never holds a list of vendors or a key. A chat remembers its own choice, so a conversation

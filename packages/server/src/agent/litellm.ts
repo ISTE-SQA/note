@@ -4,7 +4,7 @@ import type { Logger } from "../logger.js";
 import { ProviderError, type LlmProvider, type LlmRequest, type LlmToolCall, type ProviderEvent } from "./provider.js";
 
 /**
- * The LiteLLM client (D-less, but PLAN M6.1): one OpenAI-compatible endpoint in front of every model
+ * The LiteLLM client (M6.1): one OpenAI-compatible endpoint in front of every model
  * the instance is allowed to use, with the key management, budgets and routing on its side of the
  * wire. The platform holds one base URL and one key and never learns which vendor answered.
  *

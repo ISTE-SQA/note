@@ -19,8 +19,8 @@ const maxThreadMessages = 50;
  *
  * A `mail-message` is `document@1`, so the platform reads its body directly and never asks this
  * service about it; the headers live in `container.config` and were therefore in nothing anybody
- * could read. That is fine for "what does this thread say" and wrong for the one job §8 gives the
- * assistant here: asked to reply to a mail on 2026-08-24 it wrote a good draft and left the To field
+ * could read. That is fine for "what does this thread say" and wrong for the one job the
+ * assistant may do here: asked to reply to a mail on 2026-08-24 it wrote a good draft and left the To field
  * empty, because there was no address anywhere in what it had been shown.
  *
  * A thread is the only place this can be added — it is the one part of mail whose text this service

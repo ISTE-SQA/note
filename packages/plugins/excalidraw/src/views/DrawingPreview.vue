@@ -30,7 +30,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
  * in, it costs no interaction — and editing it means opening it, which is one click on the card's
  * title.
  *
- * The same component is the export projection (§5). A PDF of a drawing and a drawing in a page are
+ * The same component is the export projection. A PDF of a drawing and a drawing in a page are
  * the same question with the same answer, and `data-export-ready` is the only thing that differs: the
  * render service waits for it before it screenshots the page.
  */
@@ -74,7 +74,7 @@ async function exportSvg(
     /*
      * **The page's fonts, not copies inlined into the picture.** By default the export embeds every
      * font the drawing uses, cut down to the glyphs it needs — and the cutting is Emscripten code
-     * that builds functions with `new Function`, which the shell's CSP refuses (D4, no
+     * that builds functions with `new Function`, which the shell's CSP refuses (no
      * `'unsafe-eval'`, ever). Each preview then waited a second for a subsetting worker that could
      * not start, logged two errors, and inlined the whole font anyway. The picture is only ever shown
      * in this page, so the fonts are loaded into the page instead — from this plugin's own assets

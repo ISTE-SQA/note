@@ -275,7 +275,7 @@ async function answerWithoutForwarding(
         return true;
     }
 
-    // A file marked safe, or unsafe again, with no server (§7.2, ADR 0042). The same shape once
+    // A file marked safe, or unsafe again, with no server (ADR 0042). The same shape once
     // more: the server when there is one, and otherwise the copy's row changed and the call queued.
     if (await safetyOffline(ctx, request, url, response, true)) {
         return true;

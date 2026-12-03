@@ -47,7 +47,7 @@ const props = withDefaults(
         commands?: SlashCommand[];
         /**
          * This editor is a **composer** — what is written here leaves the product, and each embed in
-         * it is exported on the way (§7.6). Set by the mail and chat composers; absent everywhere
+         * it is exported on the way. Set by the mail and chat composers; absent everywhere
          * else, which is what keeps "send this one as…" off the ⋯ menu of a page that is not going
          * anywhere.
          */

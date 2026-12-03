@@ -1,0 +1,48 @@
+{{- if .Values.postgres.enabled }}
+{{- /*
+PostgreSQL through CloudNativePG. The operator is cluster-wide and installed separately; this chart
+never installs it. ICU collation because full-text search follows the collation, and development
+initialises its database the same way.
+*/ -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: note-pg
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+  {{- if .Values.postgres.keep }}
+  annotations:
+    # Deleting the Cluster deletes its PVCs. An uninstall leaves it alone.
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  instances: {{ .Values.postgres.instances }}
+  imageName: {{ .Values.postgres.imageName | quote }}
+  bootstrap:
+    initdb:
+      database: note
+      owner: note
+      encoding: UTF8
+      localeProvider: {{ .Values.postgres.localeProvider | quote }}
+      icuLocale: {{ .Values.postgres.icuLocale | quote }}
+  storage:
+    size: {{ .Values.postgres.storageSize | quote }}
+    {{- with .Values.storageClassName }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  postgresql:
+    parameters:
+      # The CRDT update log is append-heavy and read in bulk on document open.
+      max_connections: {{ .Values.postgres.maxConnections | toString | quote }}
+  enableSuperuserAccess: false
+  {{- if .Values.backup.enabled }}
+  # The Barman Cloud plugin owns archive_command. Removed with backup.enabled=false, so Postgres
+  # never archives into a store nothing maintains.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: note-backups
+  {{- end }}
+{{- end }}

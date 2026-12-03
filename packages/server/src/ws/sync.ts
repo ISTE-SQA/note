@@ -605,7 +605,7 @@ export class SyncHub {
     }
 
     /**
-     * The service fan-out (D9). Deliberately a separate path from {@link sendToPermitted}: a service
+     * The service fan-out. Deliberately a separate path from {@link sendToPermitted}: a service
      * has no user and must never be run through a per-user ACL walk. It gets a frame only if its
      * manifest asked for the event *and* {@link AclService.resolveService} says the container's type
      * is one it owns.
@@ -634,7 +634,7 @@ export class SyncHub {
     }
 
     /**
-     * A registry change (Note.md §2.3) goes to every signed-in user: the shell has to reload the
+     * A registry change goes to every signed-in user: the shell has to reload the
      * affected plugin and the service worker has to drop its asset cache, and neither is a secret.
      */
     async announcePluginChange(event: PluginChangeEvent): Promise<void> {
@@ -719,7 +719,7 @@ export class SyncHub {
 
     /**
      * A change the **server itself** made to a document (`CrdtService.mutate`) on its way to everyone
-     * watching it — the agent writing a summary into a document is the first caller (§8.1).
+     * watching it — the agent writing a summary into a document is the first caller.
      *
      * It takes the same two steps a client update does: the local subscribers, then the bus for the
      * other instances. The `origin` is this instance rather than a client id, which is what stops a

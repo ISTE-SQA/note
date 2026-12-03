@@ -4,7 +4,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { nextTick, ref, shallowRef } from "vue";
 
 /**
- * The printable projection (§5) — a plain `<table>`, no controls, no fields.
+ * The printable projection — a plain `<table>`, no controls, no fields.
  *
  * It is the grid and its text and nothing else, which is all a cell holds: the render service mounts
  * this in a browser carrying a render token rather than a session, so anything that needed a second

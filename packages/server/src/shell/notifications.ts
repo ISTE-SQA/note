@@ -15,7 +15,7 @@ import { internal, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Notifications (Note.md §9): stored, listed, read, muted, and handed to whoever is listening on the
+ * Notifications: stored, listed, read, muted, and handed to whoever is listening on the
  * `notify` channel.
  *
  * **A workflow's `notify` step is the only thing that emits one, and it does so in-process** (ADR 0053,

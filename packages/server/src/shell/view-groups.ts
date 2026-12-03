@@ -14,7 +14,7 @@ import { viewGroups, type ViewGroupRow } from "../db/schema.js";
 import { badRequest, internal, notFound } from "../http/errors.js";
 
 /**
- * View groups (Note.md §6.1) and the pane layout inside each (§6.3), stored per user.
+ * View groups and the pane layout inside each, stored per user.
  *
  * There is no ACL here and that is not an omission: a view group belongs to exactly one account and
  * is never shared, so "whose is it" is the whole of the access question and `user_id` answers it in

@@ -1,0 +1,66 @@
+{{- /* The shell, as static files behind nginx. */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: note-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "client") | nindent 4 }}
+spec:
+  replicas: {{ .Values.client.replicas }}
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "client" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "client") | nindent 8 }}
+      annotations:
+        note/revision: {{ include "note.revision" . | quote }}
+    spec:
+      {{- include "note.imagePullSecrets" . | nindent 6 }}
+      {{- include "note.scheduling" . | nindent 6 }}
+      containers:
+        - name: nginx
+          {{- include "note.imageFields" (list . "client") | nindent 10 }}
+          # nginx-unprivileged: uid 101; its pid file and temp paths are all under /tmp.
+          {{- include "note.containerSecurityContext" 101 | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.client.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "client") | nindent 4 }}
+spec:
+  selector:
+    {{- include "note.selectorLabels" "client" | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

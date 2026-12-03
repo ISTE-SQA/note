@@ -4,7 +4,7 @@ import type { PluginRpcEnvelope, UpstreamHit } from "@note/protocol";
  * The two actions a **mirror** answers so that searching it means searching the whole thing
  * (ADR 0062).
  *
- * A mirror is bounded on purpose — `Note.md` §7.7 says there is never a sync-all path — so the
+ * A mirror is bounded on purpose — there is never a sync-all path — so the
  * platform's index holds the recent slice and somebody else's server holds the rest. These are how
  * the rest is reached:
  *

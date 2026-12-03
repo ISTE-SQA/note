@@ -11,7 +11,7 @@ import { Copy, ExternalLink, FileDown, FileText, Pencil } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
- * A source, read (§7.10).
+ * A source, read.
  *
  * **What a record is for, most of the time.** A citation's fields are typed once, on import, and then
  * looked up for years — so the page opens on the paper rather than on twelve input boxes: the title,

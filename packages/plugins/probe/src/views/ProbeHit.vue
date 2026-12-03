@@ -3,7 +3,7 @@ import type { ContainerSearchHit, HitLocation } from "@note/plugin-api";
 
 /**
  * **A test fixture, like the rest of this plugin.** It is the search panel's half of the isolation
- * claim in Note.md §2.4, for the surface ADR 0059 added.
+ * claim, for the surface ADR 0059 added.
  *
  * A hit's row is drawn by whoever declared the hit's *type* — so a search under a folder that
  * contains a probe container puts this component into a list otherwise drawn by the shell, beside

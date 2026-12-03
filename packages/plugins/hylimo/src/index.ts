@@ -52,7 +52,7 @@ const diagram: ContainerTypeImpl = {
      *
      * The server's answer is the one that counts — `GET /api/containers/:id/text` goes to this
      * plugin's service (ADR 0036), which reads the same container out of the same document. This is
-     * here because the contract in `Note.md` §5 asks a declared type for one, and because the two
+     * here because the container contract asks a declared type for one, and because the two
      * agreeing is worth being able to check: they are the same function, over the same schema, in
      * `lib/source.ts`.
      */
@@ -79,7 +79,7 @@ const diagram: ContainerTypeImpl = {
      * A rendered diagram is what an export should contain, so the exportable is the view itself —
      * wrapped, so that it closes the source pane and reports readiness (`DiagramExport.vue`).
      *
-     * The render service mounts this in a real browser (D13), which is what it takes: laying a
+     * The render service mounts this in a real browser, which is what it takes: laying a
      * diagram out is the language server's job and the language server runs in a worker. A static
      * projection would mean a second layout engine that could disagree with the first.
      */
@@ -88,7 +88,7 @@ const diagram: ContainerTypeImpl = {
     },
 
     /**
-     * **SVG, and then the two the render service makes** (§5.2).
+     * **SVG, and then the two the render service makes**.
      *
      * The SVG was refused for months, everywhere, by `render-service/src/renderer.ts` — Chromium
      * rasterises or paginates and has no third mode, and digging an `<svg>` out of a page where every

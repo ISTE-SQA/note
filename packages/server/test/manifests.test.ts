@@ -386,7 +386,7 @@ describe("exports made without a browser", () => {
  * which are the ones that ship with every deployment.
  */
 /**
- * The rows whose name and place are decided somewhere else (D3).
+ * The rows whose name and place are decided somewhere else.
  *
  * The sidebar used to offer rename, the appearance dialog, cut and delete over every container in the
  * tree, which on these was between useless and untrue: a renamed wiki page was put back by the next

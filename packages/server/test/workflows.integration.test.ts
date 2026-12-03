@@ -25,7 +25,7 @@ import { build } from "../src/workflows/authoring.js";
 import { nextDue } from "../src/workflows/index.js";
 
 /**
- * Workflows against a real Postgres (Note.md §8.2, ADR 0037).
+ * Workflows against a real Postgres (ADR 0037).
  *
  * The centrepiece is the request that prompted the whole design: **a mail arrives, a model summarises
  * it, and the summary is filed in the document for the day it was received — creating that document

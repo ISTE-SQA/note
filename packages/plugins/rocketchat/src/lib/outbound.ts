@@ -1,5 +1,5 @@
 /**
- * Turning what somebody wrote in the document editor into what RocketChat can carry (§7.7).
+ * Turning what somebody wrote in the document editor into what RocketChat can carry.
  *
  * The composer is the platform's editor, so a message is written in the platform's markdown — which
  * is a superset of RocketChat's in two ways that matter:
@@ -8,8 +8,8 @@
  *   is `**bold**`, `*italic*`, `~~strike~~`. Posted unconverted, a reply reads as literal asterisks in
  *   every RocketChat client there is, which is what this file exists to prevent.
  * - **some things are not text at all.** A container embedded in a message — a table, a diagram, a
- *   document — has nothing to become in a chat message. §7.7 answers that: it is *rendered* and sent
- *   as an attachment (D13), with a link back to the thing itself, because the copy in the chat is a
+ *   document — has nothing to become in a chat message. So it is *rendered* and sent
+ *   as an attachment, with a link back to the thing itself, because the copy in the chat is a
  *   record of what was sent and the container is where the work continues. That half is the editor's
  *   now (`exportEmbeds`), because a mail reply needs exactly the same thing; what is left here is the
  *   part that is about RocketChat.

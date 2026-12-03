@@ -44,7 +44,7 @@ export async function attachFile(
         ...(size ?? {}),
         ...(video ?? {})
     };
-    // The title is the file name (§7.2). Renaming the container afterwards is allowed and does not
+    // The title is the file name. Renaming the container afterwards is allowed and does not
     // change `filename`, so a download keeps its extension.
     await target.containers.update(target.containerId, { title: file.name, config: { ...config } });
     return config;
@@ -89,7 +89,7 @@ async function posterFor(
  *
  * This exists so that the shell's sidebar — and later a mail plugin saving an attachment — can turn a
  * dropped file into a container without knowing that this plugin exists, let alone how a file
- * container is put together. It is the platform's cross-plugin call (§2.5), not an import.
+ * container is put together. It is the platform's cross-plugin call, not an import.
  */
 export async function createFileContainer(
     ctx: ContainerContext,

@@ -53,7 +53,7 @@ import { useRoomChanges } from "./conversation/room-changes";
 import { useMessageMenu } from "./conversation/message-menu";
 
 /**
- * One room: its transcript, its threads and the box you write in (§7.7).
+ * One room: its transcript, its threads and the box you write in.
  *
  * The transcript is the channel's messages in order, grouped into runs and broken by day — and it
  * holds only what was said *in the room*. A threaded reply is not in it, because in RocketChat it is
@@ -783,7 +783,7 @@ async function refresh(): Promise<void> {
 }
 
 /**
- * Reading a room is what marks it read (§7.7's badge, and every chat client there is).
+ * Reading a room is what marks it read and clears its unread badge, as in every chat client there is.
  *
  * The service does both halves — it tells RocketChat, then zeroes `config.unread` — because the count
  * is the server's and not ours: zeroing it here alone would last until the next mirror pass read the

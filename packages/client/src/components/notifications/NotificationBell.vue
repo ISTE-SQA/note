@@ -8,7 +8,7 @@ import { Bell } from "@lucide/vue";
 import { computed, onMounted } from "vue";
 
 /**
- * The rail's bell, and the tray it opens (Note.md §9).
+ * The rail's bell, and the tray it opens.
  *
  * The two are one component because a popover needs its trigger. The centre used to be mounted in
  * `App.vue`, next to the shell's dialogs, with the bell a separate button in `SideRail` that toggled

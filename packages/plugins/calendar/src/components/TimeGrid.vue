@@ -30,7 +30,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 /**
- * The week and the day (§7.9) — the same grid with one column or seven, because they differ in
+ * The week and the day — the same grid with one column or seven, because they differ in
  * nothing else and two components would drift apart within a milestone.
  *
  * All-day entries sit in a band above the hours rather than being stretched down the column: an

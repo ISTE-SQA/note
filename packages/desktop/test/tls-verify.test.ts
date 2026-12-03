@@ -11,7 +11,7 @@ import { settle, verifyChain } from "../src/tls/verify.js";
  * The check the app finishes when BoringSSL gives up on a chain (`src/tls/verify.ts`).
  *
  * BoringSSL — Electron's TLS — stops at an IP name constraint, which is what every instance CA made by
- * `infra/tofu/scripts/constrained-ca.sh` for a bare IP carries. Plain Node is OpenSSL and accepts the
+ * `scripts/constrained-ca.sh` for a bare IP carries. Plain Node is OpenSSL and accepts the
  * same chain, so this cannot be reached through a real handshake here: the verifier is driven directly,
  * with a CA made the way the script makes one. Most of what follows is refusals, because a verifier
  * that only ever said yes would pass a suite of successes.

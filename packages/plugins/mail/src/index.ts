@@ -27,7 +27,7 @@ import type { Component } from "vue";
 import "./style.css";
 
 /**
- * Mail in the browser (§7.6). The five types the manifest declares, every one of which has a view.
+ * Mail in the browser. The five types the manifest declares, every one of which has a view.
  *
  * An **account** is the mail client: the rail of folders, the list, and the conversation beside it. A
  * **folder** is a searchable list of threads — the middle column of that account view, and a place of

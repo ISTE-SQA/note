@@ -20,7 +20,7 @@ import { onBeforeUnmount, onMounted } from "vue";
 /**
  * The global keybinding layer is installed here rather than in the shell view, because the shortcuts
  * it carries are not the shell's alone: Ctrl-K and the settings shortcut have to work over the search
- * view too, and every binding already guards itself on there being a session (§2.4.4).
+ * view too, and every binding already guards itself on there being a session.
  */
 let disposeBindings: (() => void) | undefined;
 /**

@@ -5,7 +5,7 @@ import { idSchema } from "./ids.js";
 import { queryBoolean } from "./query.js";
 
 /**
- * Containers are the only content unit in Note (Note.md §3.1). A document, a mail message, a
+ * Containers are the only content unit in Note. A document, a mail message, a
  * directory and a diagram differ in their `type` and in which plugin manages them — not in kind.
  */
 
@@ -36,7 +36,7 @@ export function permissionAtLeast(actual: PermissionLevel | undefined, required:
  * names on everything under it, and `admin` is the one level that reads as authority over the thing
  * rather than access to it — so an `admin` grant is the shape somebody would reach for when they
  * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
- * what runs a subtree, ownership never changes hands (§3.5).
+ * what runs a subtree, ownership never changes hands.
  *
  * So a share says `view` or `edit`, and that is the whole of it. `admin` is still read back and
  * enforced where it appears — {@link aclGrantSchema} knows every level in the ladder, and the dialog
@@ -442,7 +442,7 @@ export const childrenQuerySchema = z.object({
      * somebody had got. The one place that knows the whole level is the one that pages it.
      *
      * "Displayed" rather than "stored" is the part with teeth: a `link` holds no title of its own and
-     * takes the one it shows from its target (§2.3), so a wiki category — which is a folder of links
+     * takes the one it shows from its target, so a wiki category — which is a folder of links
      * and nothing else — would match nothing at all on a naive column filter.
      *
      * Ordering is unchanged. This is a filter on a listing, not a relevance ranking; the index is
@@ -616,7 +616,7 @@ export type ShareEntry = z.infer<typeof shareEntrySchema>;
 export const containerSharingSchema = z.object({
     containerId: idSchema,
     owner: userSummarySchema,
-    /** True when this account owns the container and may therefore change the grants below (§3.5). */
+    /** True when this account owns the container and may therefore change the grants below. */
     mayManage: z.boolean(),
     /** Grants on the container itself, which an owner may edit. */
     direct: z.array(shareEntrySchema),
@@ -665,7 +665,7 @@ export type ContainerReference = z.infer<typeof containerReferenceSchema>;
 // --- content, written server-side (ADR 0010) ---------------------------------------------------------
 
 /**
- * A write into a container's `content` CRDT document, performed by the **server** as a full peer (D2).
+ * A write into a container's `content` CRDT document, performed by the **server** as a full peer.
  *
  * This exists because a plugin service has no other way to put anything in a container: it holds no
  * CRDT documents, and the WebSocket gateway refuses binary frames from a service on purpose. It is
@@ -693,7 +693,7 @@ export type WriteContentResponse = z.infer<typeof writeContentResponseSchema>;
 /**
  * The markdown *source* of a container, read back from the server's own copy of the document.
  *
- * The counterpart of the write above, and not the same thing as `/text`: that one is the §5 plain-text
+ * The counterpart of the write above, and not the same thing as `/text`: that one is the plain-text
  * projection, with the syntax taken out for search and for the agent. This is what was written, marks
  * and all, which is what a renderer needs.
  *
@@ -773,7 +773,7 @@ export const containerCrdtQuerySchema = z.object({
  *
  * The read above has existed since ADR 0036 and the write did not, which meant a layout the platform
  * does not own could be read by anything and written by **a browser only**. A `table@1` is the case
- * that showed what that costs: `table.fromCells` is registered in a page (§2.5), so the assistant —
+ * that showed what that costs: `table.fromCells` is registered in a page, so the assistant —
  * which has no page — could create a table of the right size and never put a number in it. Measured
  * on 2026-08-24: it made the grid, called the capability, was refused, tried `edit_container`, was
  * refused, and printed the table it could not write into its answer.
@@ -781,7 +781,7 @@ export const containerCrdtQuerySchema = z.object({
  * An **update**, not a snapshot. A snapshot is the whole document as one peer believes it to be, and
  * applying one as though it were a change is how a concurrent edit gets overwritten by a service that
  * read the document a second earlier. An update carries only what the writer did, so it merges with
- * whatever else happened — which is the entire reason the content is a CRDT (ADR 0001, D2).
+ * whatever else happened — which is the entire reason the content is a CRDT (ADR 0001).
  *
  * Base64, for the reason the read gives: the one thing a service has to get right is `btoa`.
  */
@@ -891,7 +891,7 @@ export const containerIdsQuerySchema = z.object({
 });
 
 /**
- * The §5 text projection, for many containers at once.
+ * The text projection, for many containers at once.
  *
  * The one batched read whose per-item cost is not the platform's: a type whose layout the platform
  * does not own answers this from its plugin's service (ADR 0036), so this is a hundred service calls

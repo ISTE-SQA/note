@@ -7,7 +7,7 @@ import { parse, type WalkPass, type WalkRequests } from "./requests.js";
  *
  * The walk in `backfill.ts` decides *which* containers to copy — the first copy, the change feed, a
  * share that appeared. This is the other half, the same whichever way they were found: a chunk's
- * rows, its children, its §5 texts, its blobs and their bytes, and its documents, each written into
+ * rows, its children, its text projections, its blobs and their bytes, and its documents, each written into
  * the copy under the **per-container** URLs the shell asks with, or applied into the local peer.
  */
 

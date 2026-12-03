@@ -1,7 +1,7 @@
 import { platform } from "./context.js";
 
 /**
- * What the agent is shown: the containers the active view group has open (Note.md §8.1).
+ * What the agent is shown: the containers the active view group has open.
  *
  * Read at send time rather than held, because tabs open and close between turns and the context of a
  * question is what was on screen when it was asked. It lives here rather than in `ChatView` because

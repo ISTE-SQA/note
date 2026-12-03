@@ -1,7 +1,7 @@
 import type { PluginManifestInput } from "@note/protocol";
 
 /**
- * The file container type (`Note.md` §7.2) — one uploaded file per container, viewed in the browser.
+ * The file container type — one uploaded file per container, viewed in the browser.
  *
  * There is no `crdt` section: a file's state is its blob, which lives in object storage and is
  * referenced from the container's `config`. Nothing about it is collaboratively edited, so giving it a
@@ -19,22 +19,21 @@ export const manifest = {
             name: "File",
             icon: "paperclip",
             // A directory is the obvious home for a file; a document is the second one, because
-            // dropping a PDF into a page and getting an embed of it is the gesture §6.2 asks for, and
+            // dropping a PDF into a page and getting an embed of it is the expected gesture, and
             // an embed needs a container to point at. Nothing is gained by allowing `file` inside
             // `file` — a file has no children.
             //
             // A mail message and a chat message are the third and fourth: an attachment is a file,
-            // stored locally and flagged `unsafe` (§7.6, §7.7), and it belongs inside the message it
+            // stored locally and flagged `unsafe`, and it belongs inside the message it
             // arrived with. Those plugins declare the other half of the rule and **both halves have
             // to be here** — a service may only create a child where two manifests name each other
             // (ADR 0010), so a message type listing `file` on its own gets a refusal at mirror time
             // and nothing but a log line to say why.
             //
             // A wiki's `Media` is the fifth, and it is a *directory* of files rather than a message
-            // with attachments: a file on a wiki belongs to the wiki, not to whichever page embeds it
-            // (§7.8).
+            // with attachments: a file on a wiki belongs to the wiki, not to whichever page embeds it.
             //
-            // A literature source is the sixth: the PDF of a paper belongs to the paper (§7.10), and
+            // A literature source is the sixth: the PDF of a paper belongs to the paper, and
             // uploading it is the whole point of the drop zone that view draws. This is the half that
             // is easy to forget — `literature` listing `file` in its `contains` is not enough, and
             // the refusal it produces ("A File cannot be put inside a Literature source") names the
@@ -128,7 +127,7 @@ export const manifest = {
                             enum: ["safe", "unsafe"],
                             description:
                                 "Whether the file may be previewed without asking. Ingested content is " +
-                                "unsafe until a human says otherwise (§3.4)."
+                                "unsafe until a human says otherwise."
                         }
                     },
                     additionalProperties: false

@@ -15,7 +15,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * The plugin registry, as an administrator sees it (§6.4, PLAN Milestone 2.8).
+ * The plugin registry, as an administrator sees it (Milestone 2.8).
  *
  * Listing plugins is admin-only server-side — whether a plugin is installed is administrative
  * information, and the asset proxy 404s identically for a disabled and an unknown one. A member

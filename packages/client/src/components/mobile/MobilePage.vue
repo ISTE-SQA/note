@@ -213,7 +213,7 @@ onBeforeUnmount(release);
             <Skeleton class="h-4 w-full" />
             <Skeleton class="h-4 w-2/3" />
         </div>
-        <!-- `+`: the start page with no workspace behind it (§6.1), as `LayoutRoot` shows it. -->
+        <!-- `+`: the start page with no workspace behind it, as `LayoutRoot` shows it. -->
         <StartPage v-else class="absolute inset-0" autofocus data-new-workspace />
     </div>
 </template>

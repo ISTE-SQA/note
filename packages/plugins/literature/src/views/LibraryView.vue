@@ -36,7 +36,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
 import { copyText } from "@note/ui/lib/clipboard";
 
 /**
- * A library: the bibliography on the left, the source you are looking at on the right (§7.10).
+ * A library: the bibliography on the left, the source you are looking at on the right.
  *
  * **Every row is free.** A source keeps its whole record in `container.config`, so one listing of this
  * container's children is the entire dataset — authors, year, venue, key, entry type. That is what
@@ -44,7 +44,7 @@ import { copyText } from "@note/ui/lib/clipboard";
  * difference between this and a folder of mail, where a row costs a request.
  *
  * **The import box is the way in, behind a button.** Pasting a DOI is how a bibliography gets made
- * (JabRef's "new entry from ID", which is what §7.10's comparison is about), so Add is one click and
+ * (JabRef's "new entry from ID"), so Add is one click and
  * opens a box already focused — rather than a New… menu that would make you create an empty source
  * and then fill it. It is the same component the source's own view uses, pointed at this library
  * instead of at itself. What it is *not* is permanent furniture: a shelf is read far more often than

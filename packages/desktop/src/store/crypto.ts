@@ -4,7 +4,7 @@ import type { SecretBox } from "../session.js";
 /**
  * The local copy's encryption (ADR 0041).
  *
- * D3 says the server can read your data. It does not say a stolen laptop can, and the desktop app is
+ * The server can read your data, by design. That does not mean a stolen laptop can, and the desktop app is
  * the first thing in this product that puts a readable copy of an instance on a machine somebody can
  * walk off with. So everything that is user content — a CRDT payload, a file's bytes, a container's
  * title, a cached response — is sealed before it reaches the disk.

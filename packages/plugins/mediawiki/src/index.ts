@@ -21,7 +21,7 @@ import type { Component } from "vue";
 import "./style.css";
 
 /**
- * MediaWiki in the browser (§7.8). A site is structural — the pages under it are its whole content —
+ * MediaWiki in the browser. A site is structural — the pages under it are its whole content —
  * and a page is one thing somebody wrote on the wiki.
  *
  * A page has a view of its own because it is a container like any other: it turns up in search, it
@@ -139,7 +139,7 @@ const site: ContainerTypeImpl = {
 };
 
 /**
- * The site's files (§7.8). Structural, like the site: it holds the File containers the mirror made
+ * The site's files. Structural, like the site: it holds the File containers the mirror made
  * and has nothing of its own to draw, because a wiki's files *are* the list of them.
  */
 const media: ContainerTypeImpl = {
@@ -221,7 +221,7 @@ const page: ContainerTypeImpl = {
      */
     embedSize: "measure",
     /**
-     * The page as prose (§5's `toText`), which is what the agent is given and what search indexes.
+     * The page as prose (`toText`), which is what the agent is given and what search indexes.
      *
      * The platform's own flattener, over the platform's own markdown — the wikitext was translated
      * once, by the mirror, and this is downstream of that like every other reader. It stays here

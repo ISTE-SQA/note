@@ -52,7 +52,7 @@ export const selectedContainerId = computed(() => selectedId.value);
 export const roots: ComputedRef<Container[]> = computed(() => resolve(rootIds.value));
 
 /**
- * The user's own root (Note.md §3.2: "one private root per user plus shared roots").
+ * The user's own root: the one private root every account has, as opposed to the shared roots beside it.
  *
  * The sidebar does not draw it as a row: it is the surface everything else sits on. Identified by
  * owner rather than by position, because a list order is not a contract.

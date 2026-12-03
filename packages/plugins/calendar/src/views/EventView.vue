@@ -41,7 +41,7 @@ import { ProseField } from "@note/editor-document/prose";
 import { computed, onMounted, ref, watch } from "vue";
 
 /**
- * One event, as a tab (§7.9). Six fields and nothing else — the whole point of an entry is that it
+ * One event, as a tab. Six fields and nothing else — the whole point of an entry is that it
  * is small, and a form with a section per field would make a two-line appointment look like a
  * project.
  *
@@ -190,7 +190,7 @@ function gather(): void {
  *
  * It does not send anything. The editor saves on a debounce, so a send from here would be a send from
  * a timer — half a typed title mailed to everybody — and the capability that delivers is `humanOnly`
- * besides (§8, D14). What this does is make the offer *appear*; the button underneath it is a person.
+ * besides. What this does is make the offer *appear*; the button underneath it is a person.
  */
 function touch(): void {
     if (!canEdit.value) {
@@ -224,7 +224,7 @@ function toggleAllDay(value: boolean): void {
     gather();
 }
 
-// --- the guest list (§7.9) -------------------------------------------------------------------------
+// --- the guest list ----------------------------------------------------------------------------------
 
 const sending = ref(false);
 
@@ -250,7 +250,7 @@ function removeInvitee(invitee: Invitee): void {
  * debounced writer.
  *
  * This is still a button and only a button. The agent may write the guest list — it is `config`, and
- * `calendar.createEvent` takes it — and it cannot press this (§8, D14).
+ * `calendar.createEvent` takes it — and it cannot press this.
  */
 async function sendInvitations(): Promise<void> {
     if (sending.value || !canEdit.value) {
@@ -728,7 +728,7 @@ function openSeries(): void {
                     </div>
                 </Field>
 
-                <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above
+                <!-- Who is coming, and how each of them will be told. Below the where and above
                  the notes, which is the order the questions are asked in: what, when, where, who. -->
                 <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel>People</FieldLabel>

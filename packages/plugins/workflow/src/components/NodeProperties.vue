@@ -22,7 +22,7 @@ import { computed, ref, watch, type Component } from "vue";
 import { SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
 
 /**
- * The selected node's configuration (Note.md §8.2, ADR 0037).
+ * The selected node's configuration (ADR 0037).
  *
  * Three kinds of field, and which a node gets depends on what it is:
  *

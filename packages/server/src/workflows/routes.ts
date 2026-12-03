@@ -20,7 +20,7 @@ import { badRequest, forbidden, notFound } from "../http/errors.js";
 const idParam = z.object({ id: idSchema });
 
 /**
- * The workflow REST surface (Note.md §8.2, ADR 0037).
+ * The workflow REST surface (ADR 0037).
  *
  * Five routes, and what is *not* here is the interesting part: **there is no route that writes a
  * graph**. A workflow's content is a CRDT like a document's, so the canvas edits it over the sync

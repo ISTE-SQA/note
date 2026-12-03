@@ -5,13 +5,13 @@ import { PDF, PNG, type RenderJobDetails } from "./platform.js";
 import { pageUrl } from "./shell-proxy.js";
 
 /**
- * The browser (D13, ADR 0006). One Chromium for the life of the process — launching one costs the
+ * The browser (ADR 0006). One Chromium for the life of the process — launching one costs the
  * better part of a second and a couple of hundred megabytes, and this service exists precisely so
  * that nothing else in the system has to pay that — and one **browser context per job**, which is
  * what keeps one render's token, storage and service workers out of the next render's page.
  *
  * The page it loads is the platform's own `/export/:id` shell: it authenticates with the render
- * token, loads the plugin registry, mounts the container's exportable projection (§5) and sets
+ * token, loads the plugin registry, mounts the container's exportable projection and sets
  * `data-export-ready="true"` when that projection says it is finished. Waiting for that attribute
  * rather than for a timeout or a network-idle heuristic is the whole synchronisation story — a
  * document that fetches its CRDT over a WebSocket has no "load" event worth the name.
@@ -118,7 +118,7 @@ export class Renderer {
      * PNG or PDF of it. Any other format the page did not make is a {@link RenderRefusal}.
      */
     private async fileOf(page: Page, details: RenderJobDetails): Promise<Uint8Array> {
-        // **The page may have made the file itself** (§5.2). An event is an iCalendar object and
+        // **The page may have made the file itself**. An event is an iCalendar object and
         // a diagram is an SVG; neither is a picture of a view, and photographing one produced a
         // plausible file that was not a copy of the thing. When the container type answered for
         // its own format, the bytes are already in the page and this service's whole job is to

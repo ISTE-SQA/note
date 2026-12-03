@@ -1,0 +1,412 @@
+{{/*
+Names are fixed rather than derived from the release: the plugin images bake
+`http://note-svc-<name>:<port>` into their manifests, and a cluster migrated from the OpenTofu
+configuration keeps every name it had. One release per namespace.
+*/}}
+
+{{/* The release being deployed: image.tag, or the chart's appVersion. */}}
+{{- define "note.revision" -}}
+{{- .Values.image.tag | default .Chart.AppVersion -}}
+{{- end -}}
+
+{{/* Metadata labels. Not used on pod templates: version and chart labels there would restart
+     redis and rustfs on every chart release. */}}
+{{- define "note.labels" -}}
+app.kubernetes.io/part-of: note
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ include "note.revision" . | quote }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{- with .Values.commonLabels }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* Metadata labels plus the component name. (list $ "server") */}}
+{{- define "note.componentLabels" -}}
+{{ include "note.labels" (index . 0) }}
+app.kubernetes.io/name: {{ index . 1 }}
+{{- end -}}
+
+{{/* The selector. Exactly what OpenTofu used, because a selector is immutable and an adopted
+     Deployment or StatefulSet must keep it. */}}
+{{- define "note.selectorLabels" -}}
+app.kubernetes.io/name: {{ . }}
+{{- end -}}
+
+{{/* Pod template labels: stable across chart and image releases. (list $ "server") */}}
+{{- define "note.podLabels" -}}
+app.kubernetes.io/part-of: note
+app.kubernetes.io/instance: {{ (index . 0).Release.Name }}
+app.kubernetes.io/name: {{ index . 1 }}
+{{- end -}}
+
+{{- define "note.bootstrapLabels" -}}
+{{ include "note.labels" . }}
+app.kubernetes.io/component: bootstrap
+{{- end -}}
+
+{{- define "note.bootstrapPodLabels" -}}
+app.kubernetes.io/part-of: note
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: bootstrap
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Images
+     ------------------------------------------------------------------------------------------ */}}
+
+{{/* A Note image reference. (list $ "server") */}}
+{{- define "note.image" -}}
+{{- $root := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- $o := index ($root.Values.images | default dict) $name | default dict -}}
+{{- $registry := $o.registry | default $root.Values.image.registry -}}
+{{- $repository := $o.repository | default (printf "%s/%s" $root.Values.image.repository $name) -}}
+{{- $tag := $o.tag | default (include "note.revision" $root) -}}
+{{- $ref := printf "%s:%s" $repository $tag -}}
+{{- if $registry -}}{{- $ref = printf "%s/%s" $registry $ref -}}{{- end -}}
+{{- with $o.digest -}}{{- $ref = printf "%s@%s" $ref . -}}{{- end -}}
+{{- $ref -}}
+{{- end -}}
+
+{{- define "note.pullPolicy" -}}
+{{- $root := index . 0 -}}
+{{- $o := index ($root.Values.images | default dict) (index . 1) | default dict -}}
+{{- $o.pullPolicy | default $root.Values.image.pullPolicy -}}
+{{- end -}}
+
+{{/* `image:` and `imagePullPolicy:` lines for a Note container. (list $ "server") */}}
+{{- define "note.imageFields" -}}
+image: {{ include "note.image" . | quote }}
+imagePullPolicy: {{ include "note.pullPolicy" . }}
+{{- end -}}
+
+{{- define "note.imagePullSecrets" -}}
+{{- $names := list -}}
+{{- range .Values.imagePullSecrets -}}
+{{- if kindIs "string" . -}}{{- $names = append $names . -}}{{- else -}}{{- $names = append $names .name -}}{{- end -}}
+{{- end -}}
+{{- if .Values.registryCredentials.create -}}{{- $names = append $names .Values.registryCredentials.name -}}{{- end -}}
+{{- with ($names | uniq) }}
+imagePullSecrets:
+{{- range . }}
+  - name: {{ . }}
+{{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/* nodeSelector and tolerations for every pod. */}}
+{{- define "note.scheduling" -}}
+{{- with .Values.nodeSelector }}
+nodeSelector:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* The restricted container securityContext every Note container runs with. The uid is restated
+     numerically because the images declare their USER by name, which the kubelet cannot check
+     against runAsNonRoot. server/plugin backends 1000, render 1001, nginx 101, rclone 65532. */}}
+{{- define "note.containerSecurityContext" -}}
+securityContext:
+  runAsNonRoot: true
+  runAsUser: {{ . }}
+  runAsGroup: {{ . }}
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Addresses
+     ------------------------------------------------------------------------------------------ */}}
+
+{{- define "note.serverURL" -}}
+http://note-server.{{ .Release.Namespace }}.svc.cluster.local:8080
+{{- end -}}
+
+{{- define "note.pluginOriginURL" -}}
+http://note-plugin-origin.{{ .Release.Namespace }}.svc.cluster.local
+{{- end -}}
+
+{{- define "note.s3Endpoint" -}}
+http://note-rustfs.{{ .Release.Namespace }}.svc.cluster.local:9000
+{{- end -}}
+
+{{- define "note.publicHostIsIP" -}}
+{{- if regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" .Values.config.publicHost }}true{{ end -}}
+{{- end -}}
+
+{{- define "note.publicOrigin" -}}
+{{- if .Values.config.publicOrigin -}}
+{{- .Values.config.publicOrigin -}}
+{{- else -}}
+{{- ternary "https" "http" (ne .Values.tls.secretName "") }}://{{ .Values.config.publicHost -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Plugin backends — the only place they are enumerated. `env` is the prefix the SDK and the
+     image's build argument use (excalidraw is DRAWING); `port` is baked into the plugin manifest
+     as http://note-svc-<name>:<port>; `pluginId` is what a service token is minted for.
+     ------------------------------------------------------------------------------------------ */}}
+{{- define "note.pluginBackends" -}}
+mail: { env: MAIL, port: 4311, pluginId: dev.note.mail }
+rocketchat: { env: ROCKETCHAT, port: 4312, pluginId: dev.note.rocketchat }
+mediawiki: { env: MEDIAWIKI, port: 4313, pluginId: dev.note.mediawiki }
+literature: { env: LITERATURE, port: 4314, pluginId: dev.note.literature }
+table: { env: TABLE, port: 4315, pluginId: dev.note.table }
+excalidraw: { env: DRAWING, port: 4316, pluginId: dev.note.excalidraw }
+calendar: { env: CALENDAR, port: 4317, pluginId: dev.note.calendar }
+hylimo: { env: HYLIMO, port: 4318, pluginId: dev.note.hylimo }
+{{- end -}}
+
+{{/* The enabled backends, as JSON {name: spec}. */}}
+{{- define "note.enabledPluginBackends" -}}
+{{- $all := include "note.pluginBackends" . | fromYaml -}}
+{{- $out := dict -}}
+{{- range $name, $spec := $all -}}
+{{- $v := index ($.Values.pluginServices | default dict) $name | default dict -}}
+{{- if (hasKey $v "enabled" | ternary $v.enabled true) -}}{{- $_ := set $out $name $spec -}}{{- end -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/* What one backend needs beyond the common set. The allowlists belong on the plugin service,
+     the process that makes the outbound call; set on the server they did nothing. */}}
+{{- define "note.pluginServiceEnv" -}}
+{{- $root := index . 0 -}}
+{{- $name := index . 1 -}}
+{{- $v := index $root.Values.pluginServices $name | default dict -}}
+{{- if eq $name "calendar" }}
+- name: CALENDAR_TIMEZONE
+  value: {{ $v.timezone | default "" | quote }}
+- name: CALENDAR_LOCALE
+  value: {{ $v.locale | default "" | quote }}
+{{- else if eq $name "literature" }}
+- name: LITERATURE_CONTACT
+  value: {{ $v.contact | default "" | quote }}
+{{- else if eq $name "mediawiki" }}
+- name: MEDIAWIKI_ALLOWED_HOSTS
+  value: {{ $v.allowedHosts | default "" | quote }}
+{{- else if eq $name "rocketchat" }}
+- name: ROCKETCHAT_ALLOWED_HOSTS
+  value: {{ $v.allowedHosts | default "" | quote }}
+{{- end }}
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Secrets
+     ------------------------------------------------------------------------------------------ */}}
+
+{{- define "note.appSecretName" -}}
+{{- .Values.secrets.existingSecret | default "note-app" -}}
+{{- end -}}
+
+{{- define "note.backupSecretName" -}}
+{{- .Values.backup.existingSecret | default "note-backup" -}}
+{{- end -}}
+
+{{/* A value given in values.yaml, else the one already in the cluster, else a new random one.
+     (list given existingData key length keepExisting) */}}
+{{- define "note.keepOrGenerate" -}}
+{{- $given := index . 0 -}}
+{{- $old := index . 1 -}}
+{{- $key := index . 2 -}}
+{{- if $given -}}
+{{- $given -}}
+{{- else if and (index . 4) (hasKey $old $key) (index $old $key) -}}
+{{- index $old $key | b64dec -}}
+{{- else -}}
+{{- randAlphaNum (index . 3) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The plaintext content of note-app, as JSON. Computed once per render and cached, so the Secret
+     and every checksum see the same generated values. A generated value is reused from the live
+     Secret unless its rotation lever changed; a Secret without the lever annotation (one OpenTofu
+     made) counts as unchanged, so adopting it rotates nothing. */}}
+{{- define "note.appSecretData" -}}
+{{- if not (hasKey .Values "__noteAppSecret") -}}
+{{- $s := .Values.secrets -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace "note-app" | default dict -}}
+{{- $old := $existing.data | default dict -}}
+{{- $ann := ($existing.metadata | default dict).annotations | default dict -}}
+{{- $s3Keep := or (not (hasKey $ann "note/s3-credential-rotation")) (eq (index $ann "note/s3-credential-rotation") (toString $s.s3CredentialRotation)) -}}
+{{- $redisKeep := or (not (hasKey $ann "note/redis-credential-rotation")) (eq (index $ann "note/redis-credential-rotation") (toString $s.redisCredentialRotation)) -}}
+{{- $d := dict -}}
+{{- $_ := set $d "AUTH_SECRET" (include "note.keepOrGenerate" (list $s.authSecret $old "AUTH_SECRET" 64 true)) -}}
+{{- $_ := set $d "S3_ACCESS_KEY_ID" (include "note.keepOrGenerate" (list $s.s3AccessKeyId $old "S3_ACCESS_KEY_ID" 24 $s3Keep)) -}}
+{{- $_ := set $d "S3_SECRET_ACCESS_KEY" (include "note.keepOrGenerate" (list $s.s3SecretAccessKey $old "S3_SECRET_ACCESS_KEY" 48 $s3Keep)) -}}
+{{- $_ := set $d "RENDER_SERVICE_TOKEN" (include "note.keepOrGenerate" (list "" $old "RENDER_SERVICE_TOKEN" 48 true)) -}}
+{{- $redis := include "note.keepOrGenerate" (list "" $old "REDIS_PASSWORD" 48 $redisKeep) -}}
+{{- $_ := set $d "REDIS_PASSWORD" $redis -}}
+{{- /* Alphanumeric, so it needs no percent-encoding inside the URL. */ -}}
+{{- $_ := set $d "REDIS_URL" (printf "redis://:%s@note-redis.%s.svc.cluster.local:6379" $redis .Release.Namespace) -}}
+{{- with $s.secretsKey }}{{- $_ := set $d "SECRETS_KEY" . -}}{{- end -}}
+{{- with .Values.llm.apiKey }}{{- $_ := set $d "LLM_API_KEY" . -}}{{- end -}}
+{{- with .Values.fcm.serviceAccount }}{{- $_ := set $d "FCM_SERVICE_ACCOUNT" . -}}{{- end -}}
+{{- if .Values.seedAdmin.email -}}
+{{- $_ := set $d "SEED_ADMIN_EMAIL" .Values.seedAdmin.email -}}
+{{- $_ := set $d "SEED_ADMIN_PASSWORD" (.Values.seedAdmin.password | default "") -}}
+{{- end -}}
+{{- $_ := set .Values "__noteAppSecret" $d -}}
+{{- end -}}
+{{- index .Values "__noteAppSecret" | toJson -}}
+{{- end -}}
+
+{{/* A checksum of the credential material in the app Secret, stamped on every pod that reads it:
+     a secretKeyRef reaches a pod only at start, so a changed credential must restart its holders. */}}
+{{- define "note.appSecretChecksum" -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret | default dict -}}
+{{- $existing.data | default dict | toJson | sha256sum -}}
+{{- else -}}
+{{- include "note.appSecretData" . | sha256sum -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The S3 pair as plaintext, for the backup Secret: from note-app's data, or read from an
+     existing Secret. */}}
+{{- define "note.s3Credentials" -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret | default dict -}}
+{{- $data := $existing.data | default dict -}}
+{{- dict "id" (index $data "S3_ACCESS_KEY_ID" | default "" | b64dec) "secret" (index $data "S3_SECRET_ACCESS_KEY" | default "" | b64dec) | toJson -}}
+{{- else -}}
+{{- $d := include "note.appSecretData" . | fromJson -}}
+{{- dict "id" $d.S3_ACCESS_KEY_ID "secret" $d.S3_SECRET_ACCESS_KEY | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Environment
+     ------------------------------------------------------------------------------------------ */}}
+
+{{- define "note.secretEnv" -}}
+{{- $root := index . 0 -}}
+{{- range (index . 1) }}
+- name: {{ . }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "note.appSecretName" $root }}
+      key: {{ . }}
+{{- end }}
+{{- end -}}
+
+{{/* Keys that are absent rather than empty when unset: the server reads "absent" as "derive" or
+     "not available", which is the decision; an empty string would reach it by accident. */}}
+{{- define "note.optionalSecretEnv" -}}
+{{- $root := index . 0 -}}
+{{- range (index . 1) }}
+- name: {{ . }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "note.appSecretName" $root }}
+      key: {{ . }}
+      optional: true
+{{- end }}
+{{- end -}}
+
+{{- define "note.databaseURLEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+{{- if .Values.postgres.enabled }}
+      # Written by CloudNativePG; points at the read-write Service, so a failover changes nothing here.
+      name: note-pg-app
+      key: uri
+{{- else }}
+      name: {{ required "externalDatabase.existingSecret is required when postgres.enabled is false" .Values.externalDatabase.existingSecret }}
+      key: {{ .Values.externalDatabase.existingSecretKey | default "uri" }}
+{{- end }}
+{{- end -}}
+
+{{/* What everything that touches the database gets: the server and the bootstrap Jobs.
+     NODE_ENV=production also keeps the e2e fixture plugins out of plugins-sync. */}}
+{{- define "note.dataEnv" -}}
+- name: NODE_ENV
+  value: production
+- name: LOG_LEVEL
+  value: {{ .Values.config.logLevel | quote }}
+{{ include "note.databaseURLEnv" . }}
+{{- end -}}
+
+{{/* Shared with the bucket Job: a Job pointed at another endpoint or bucket would succeed and
+     provision nothing. */}}
+{{- define "note.storageEnv" -}}
+- name: S3_ENDPOINT
+  value: {{ include "note.s3Endpoint" . | quote }}
+- name: S3_BUCKET
+  value: {{ .Values.s3.bucket | quote }}
+- name: S3_REGION
+  value: us-east-1
+- name: S3_FORCE_PATH_STYLE
+  value: "true"
+{{- end -}}
+
+{{/* ------------------------------------------------------------------------------------------
+     Bootstrap ordering
+     ------------------------------------------------------------------------------------------ */}}
+
+{{/* An init container that waits for one precondition (files/wait-for.mjs).
+     (dict "root" $ "name" "wait-migrations" "args" (list "migrations") "db" true "kube" false) */}}
+{{- define "note.waitContainer" -}}
+{{- $root := .root -}}
+- name: {{ .name }}
+  {{- include "note.imageFields" (list $root "server") | nindent 2 }}
+  command: ["node", "/note-scripts/wait-for.mjs"]
+  args: {{ toJson .args }}
+  {{- include "note.containerSecurityContext" 1000 | nindent 2 }}
+  env:
+    - name: LOG_LEVEL
+      value: {{ $root.Values.config.logLevel | quote }}
+  {{- if .db }}
+    {{- include "note.databaseURLEnv" $root | nindent 4 }}
+  {{- end }}
+  {{- if .kube }}
+    # The API server is reached with the pod's own credentials, verified against its CA.
+    - name: NODE_EXTRA_CA_CERTS
+      value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    - name: POD_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+  {{- end }}
+  resources:
+    {{- toYaml $root.Values.bootstrap.waitResources | nindent 4 }}
+  volumeMounts:
+    - name: note-scripts
+      mountPath: /note-scripts
+      readOnly: true
+{{- end -}}
+
+{{- define "note.scriptsVolume" -}}
+- name: note-scripts
+  configMap:
+    name: note-bootstrap-scripts
+{{- end -}}
+
+{{/* A Job name: `note-<step>-<tag>-<hash>`. The tag says which release it belongs to; the hash of
+     the pod template makes any change a new Job, since a Job's template cannot be updated in place.
+     (list $ "migrate" $podTemplate) */}}
+{{- define "note.jobName" -}}
+{{- $root := index . 0 -}}
+{{- $suffix := regexReplaceAll "[^a-z0-9]+" (lower (include "note.revision" $root)) "-" | trunc 20 | trimAll "-" -}}
+{{- printf "note-%s-%s-%s" (index . 1) $suffix (index . 2 | sha256sum | trunc 8) | trunc 63 -}}
+{{- end -}}
+
+{{/* Spec fields every bootstrap Job shares. */}}
+{{- define "note.jobSpec" -}}
+backoffLimit: {{ .backoffLimit }}
+{{- with .root.Values.bootstrap.ttlSecondsAfterFinished }}
+ttlSecondsAfterFinished: {{ . }}
+{{- end }}
+{{- end -}}

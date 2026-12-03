@@ -15,7 +15,7 @@ import { encodeEmbed, findMarkdownTables, tableCells } from "@note/editor-model"
  * of pipes that becomes a table the first time somebody opens it.
  *
  * The conversion is the platform's rather than the plugin's for the same reason the drop of a file on
- * the sidebar is: it goes through `table.fromCells` (§2.5), so the shell never imports the table
+ * the sidebar is: it goes through `table.fromCells`, so the shell never imports the table
  * plugin, and an instance without that plugin installed simply keeps the pipes.
  *
  * ## One client does this

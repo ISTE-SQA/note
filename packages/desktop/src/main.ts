@@ -580,7 +580,7 @@ function onSetupPage(window: BrowserWindow): boolean {
  * Asks about a server change in a window the page cannot draw.
  *
  * `configure` is on the bridge, and the bridge is reachable from the page — which is where plugin
- * code runs (D4) and where any injection would land. Everything this app executes comes from the
+ * code runs and where any injection would land. Everything this app executes comes from the
  * server it is pointed at: the shell, every plugin bundle, and through the updater's feed the next
  * installer. So the one thing a page must not be able to do quietly is move it (audit H1).
  *

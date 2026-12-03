@@ -21,7 +21,7 @@
  * - **reactions** by several people on one message, which is how the count and the tooltip get tested;
  * - **uploads** that are worth looking at — a chart and a screen mock — because an attachment is the
  *   one thing in a chat client that is *shown* rather than written, and because RocketChat's retention
- *   deletes them upstream while this keeps them (§7.7);
+ *   deletes them upstream while this keeps them;
  * - a channel with **more than one page** in it, which is the only way scrolling up through history
  *   gets tested at all;
  * - a message that is nothing but **formatting**, which is what proves the composer's markdown
@@ -524,7 +524,7 @@ await say(rollback, "anna", "If we do have to roll back, the migration is revers
 await say(rollback, "ben", "Agreed. Beyond that we would have to restore from a snapshot.");
 
 // Pictures, because a picture in a channel is a File container here and the retention that deletes it
-// upstream is the reason this plugin keeps it (§7.7) — and because an attachment is the one thing in a
+// upstream is the reason this plugin keeps it — and because an attachment is the one thing in a
 // chat client that is shown rather than written, so there had better be one worth showing.
 await ensureUpload(
     deployments,

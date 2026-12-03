@@ -1,0 +1,94 @@
+# The gate of CLAUDE.md §6 on GitHub (github.com/iste-sqa/note): on every push to `main`, on every
+# pull request, and by hand (Actions → check → Run workflow). Building and publishing the images and
+# the Helm chart on a release tag is `release.yml`.
+#
+# Two jobs. `static` is what `scripts/check-in-docker.sh` runs plus the rest of `check` that needs no
+# services: build, lint, format, duplicates, unused code, the dependency cooldown. `test` is `npm test`
+# against the compose stack's PostgreSQL and object store, which is where the integration suites have
+# to run (CLAUDE.md §5, "`--test` cannot go green"). The suite runs without Redis on purpose
+# (`vitest.config.ts`). The Playwright suites (`test:e2e`, `test:desktop`, `test:offline`) need
+# browsers and a running stack and are not here yet.
+name: check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Neither the Electron binary nor Playwright's browsers are used by these jobs.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3 # bundles npm 11.19.1; `engines` and `deps:audit` need >= 11.10.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint:check
+      - run: npm run format:check
+      - run: npm run dupes:check
+      - run: npm run unused:check
+      - run: npm run deps:audit
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+          cache: npm
+      - run: cp .env.example .env
+      - run: docker compose -f infra/docker-compose.yaml up -d --wait postgres rustfs
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run db:migrate
+      # Every container type but the built-in floor is a plugin's, and the registry reads them from
+      # the `plugin` table, which a fresh database has empty: without this, every suite that makes a
+      # document, a table or a mailbox fails on "Unknown container type". The same two steps as
+      # `npm run demo` and the deployment's sync Job: serve the built dists on their own origin, then
+      # install from it. The origin stays up for the tests, as it is under `npm run dev`.
+      - name: Install the plugins
+        run: |
+          nohup node scripts/serve-plugins.mjs > "$RUNNER_TEMP/serve-plugins.log" 2>&1 &
+          for _ in $(seq 30); do
+            curl -sf -o /dev/null http://127.0.0.1:4310/directory/plugin.json && break
+            sleep 1
+          done
+          npm run plugins:sync
+      # Fewer workers than cores: the whole workspace with a worker per core runs out of memory.
+      - run: npx vitest run --maxWorkers=2
+
+  # The Helm chart (charts/note): lint, render, the contract with the images and the Dockerfile
+  # (scripts/check-chart.sh), then kubeconform over what was rendered. Custom resources are checked
+  # against the CRDs catalog where it has them.
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.1
+      - run: OUT=rendered scripts/check-chart.sh
+      - run: |
+          docker run --rm -v "$PWD/rendered:/rendered:ro" ghcr.io/yannh/kubeconform:v0.8.0 \
+            -strict -summary -ignore-missing-schemas -kubernetes-version 1.31.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /rendered

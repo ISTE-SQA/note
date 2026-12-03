@@ -96,7 +96,7 @@ function selectLabel(select: UiSelect): string {
         </DropdownMenuContent>
     </DropdownMenu>
 
-    <!-- Not loaded: plugin code may fetch pictures from this origin only (D4). -->
+    <!-- Not loaded: plugin code may fetch pictures from this origin only. -->
     <span
         v-else-if="element.type === 'image'"
         class="inline-flex items-center gap-1 text-[0.75rem] text-muted-foreground"

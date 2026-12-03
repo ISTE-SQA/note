@@ -4,9 +4,9 @@ A multi-user, plugin-based, container-centric productivity platform. Documents, 
 files, wiki pages and calendars are all _containers_: nestable, embeddable, collaboratively edited
 through CRDTs, and readable by a built-in AI agent.
 
-- **Specification and build order:** `Note.md` and `PLAN.md`, which the agent reads next to this
-  checkout (`../Note.md`, `../PLAN.md`). They are kept outside the repository and are not published;
-  the ADRs and code comments that cite them by section (e.g. "`Note.md` §7.1") refer to them.
+- **Design decisions:** [`docs/adr/`](docs/adr/). The original specification (`Note.md`) and build plan
+  (`PLAN.md`) were retired once everything in them was built and are not part of the repository; older
+  ADRs and `docs/STATUS.md` still cite them by section (e.g. "`Note.md` §7.1") as history.
 - **Working agreement for agents:** [`CLAUDE.md`](CLAUDE.md)
 - **Current state:** [`docs/STATUS.md`](docs/STATUS.md)
 
@@ -31,6 +31,23 @@ sessions with the change.
 There is no public signup: further accounts are created by an administrator issuing an invitation,
 which is redeemed at `/invite/<token>`.
 
+### A minimal instance with sample data
+
+```sh
+npm install && npm run demo
+```
+
+That needs Docker and Node and nothing else: no mail server, RocketChat, MediaWiki or language model.
+The assistant answers from a built-in mock (`LLM_PROVIDER=mock`), and the plugins that mirror an
+external system stay empty until one is connected. `scripts/demo.mjs` writes `.env` with a generated
+admin password if there is none and runs the steps above. It then installs the first-party plugins
+(`plugins:sync`) and issues tokens for the plugin services that need no external system: the text
+projections of tables, events, drawings and diagrams, and the literature lookup. Last, it fills the
+admin account with about 160 sample containers (`seed:demo`): two tables and three disabled workflows
+(`Samples`), three drawings and two documents (`Drawing samples`), a calendar with fourteen months of
+events (`Work calendar`) and six literature sources (`Library`). Every step is safe to repeat, and the
+stack keeps running until Ctrl-C.
+
 ## Layout
 
 | Path                         | What it is                                                               |
@@ -44,7 +61,8 @@ which is redeemed at `/invite/<token>`.
 | `packages/server`            | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
 | `packages/client`            | The Vue 3 shell                                                          |
 | `packages/plugins/*`         | First-party plugins, each built and served like a third-party one        |
-| `infra/`                     | Development compose stack, Dockerfiles, OpenTofu                         |
+| `infra/`                     | Development compose stack, Dockerfiles                                   |
+| `charts/note`                | The Helm chart that deploys a release                                    |
 | `docs/adr/`                  | Architecture decision records                                            |
 
 ## Plugins
@@ -93,8 +111,11 @@ a title, a text projection and the embed graph without a browser, and why copy-p
 | `npm run db:migrate`    | Apply pending migrations                             |
 | `npm run db:reset`      | Empty content and test accounts, keep real ones      |
 
-There is deliberately no hosted CI for tests: `.gitlab-ci.yml` only builds the release images from
-tags, and `npm run check` covers the tests locally.
+GitHub Actions runs `npm run check` without the Playwright suites on every push to `main` and every
+pull request (`.github/workflows/check.yml`). A release tag (`v1.2.3`) builds the twelve deployable
+images and publishes them to `ghcr.io/iste-sqa/note/<image>` (`.github/workflows/release.yml`, ADR
+0129), and the Helm chart in [`charts/note`](charts/note) beside them as
+`oci://ghcr.io/iste-sqa/note/charts/note`, which deploys the images of its release by default.
 
 ## License
 

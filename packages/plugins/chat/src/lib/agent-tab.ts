@@ -5,7 +5,7 @@ import type { ChatSummary } from "@note/protocol";
 import { computed, nextTick, ref, type ComputedRef, type Ref } from "vue";
 
 /**
- * The agent is a **tab** (§8.1), and this is everything that follows from that.
+ * The agent is a **tab**, and this is everything that follows from that.
  *
  * It used to be a split pane on the right with a header of its own, which made it the one part of the
  * shell that did not obey the shell's own rules: it could not be moved, split, reordered or dragged to

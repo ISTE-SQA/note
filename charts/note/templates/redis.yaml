@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: note-redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "redis") | nindent 4 }}
+spec:
+  serviceName: note-redis
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "redis" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "redis") | nindent 8 }}
+      annotations:
+        # Redis enforces the password it started with and clients read REDIS_URL at start, so a
+        # rotation restarts both sides. Not keyed on the release: a published image, not Note's.
+        note/secrets: {{ include "note.appSecretChecksum" . }}
+    spec:
+      securityContext:
+        fsGroup: 999
+      {{- include "note.scheduling" . | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image | quote }}
+          # A shell so --requirepass names the password without it being a literal in the pod
+          # template; `exec` keeps redis PID 1. redis-server rewrites its argv, so the password does
+          # not show in /proc either. --appendonly: the queues are durable work, not a cache.
+          command:
+            - sh
+            - -c
+            - exec redis-server --appendonly yes --dir /data --requirepass "$REDIS_PASSWORD"
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "note.appSecretName" . }}
+                  key: REDIS_PASSWORD
+            # For the redis-cli probes: an unauthenticated PING answers NOAUTH and would never be
+            # ready. The variable rather than -a, which would put it on a command line.
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "note.appSecretName" . }}
+                  key: REDIS_PASSWORD
+          ports:
+            - name: redis
+              containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.storageSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "redis") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "note.selectorLabels" "redis" | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: 6379

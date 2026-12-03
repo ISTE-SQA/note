@@ -10,7 +10,7 @@ import { exceptionsOf } from "./exceptions.js";
 import { writeIcs, type IcsEvent } from "./ics.js";
 
 /**
- * Asking people to come (§7.9), from the calendar's side.
+ * Asking people to come, from the calendar's side.
  *
  * Two capability calls and no knowledge of any channel. `contacts.search` is asked of *every* plugin
  * that knows people and the answers are merged; `contacts.sendInvitation` is asked of the one plugin
@@ -19,7 +19,7 @@ import { writeIcs, type IcsEvent } from "./ics.js";
  *
  * **Nothing here sends by itself.** Every function in this file is called from a button, and the
  * capability that delivers is `humanOnly` in both providers' manifests: the agent may put an event in
- * a calendar and may write down who should be at it, and it may not tell them (§8, D14).
+ * a calendar and may write down who should be at it, and it may not tell them.
  */
 
 /** What the pickers show while nothing has been typed. Small: this is a suggestion, not a directory. */
@@ -347,7 +347,7 @@ export function invitedAlready(fields: EventFields): Invitee[] {
  * reason that one was: it has **two callers**. The event screen's send button is one. Saving the
  * quick-create popup is the other — a person who wrote a guest list into the "new event" card has
  * asked for those people to be invited, and making them find the event afterwards and press a second
- * button was a step with nothing in it. Both of them are a click (§8, D14); the agent still has no
+ * button was a step with nothing in it. Both of them are a click; the agent still has no
  * path to either.
  *
  * **Sequential, and persisted after every person.** Two people on two channels are two servers, and
@@ -473,7 +473,7 @@ export function staleInvitees(fields: EventFields): Invitee[] {
  * who was reached. Pressing the button again then retries the rest instead of telling the first half
  * twice.
  *
- * Nothing here sends by itself — every caller is a button (§8, D14).
+ * Nothing here sends by itself — every caller is a button.
  */
 export async function tellInvitees(input: {
     ctx: ContainerContext;

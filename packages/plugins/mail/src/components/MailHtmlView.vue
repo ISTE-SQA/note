@@ -511,7 +511,7 @@ async function resolveStored(): Promise<void> {
  * Fetching the images a person has just asked for.
  *
  * Through the **service**, never from here. Plugin code is held to `img-src 'self'` and
- * `connect-src 'self'` (D4), so the browser is not able to make this request — and should not be: the
+ * `connect-src 'self'`, so the browser is not able to make this request — and should not be: the
  * whole point of blocking them is that a fetch from *this* machine is what tells the sender the mail
  * was opened. The service fetches them and stores each one as a file container of this message, so
  * what comes back is bytes that are now part of the mail like any attachment — and the reason this

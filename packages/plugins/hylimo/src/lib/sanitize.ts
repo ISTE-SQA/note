@@ -7,7 +7,7 @@
  * document's own source**, where a function's docstring is written by whoever can edit the diagram.
  * In a product where documents are shared, "the server is trusted" therefore means "every
  * collaborator is trusted with script execution in the shell's origin", which is not a sentence this
- * platform is allowed to write (Note.md D4).
+ * platform is allowed to write.
  *
  * The parse happens in an **inert** document — `DOMParser` produces one with no browsing context, so
  * nothing in it loads, runs or fires — and then the tree is rebuilt from an allowlist rather than

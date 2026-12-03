@@ -2,7 +2,7 @@ import { parseSources, readSource, sourceConfig, type SourceFields } from "./mod
 import { everyChild, type CapabilityHandle, type ContainerContext } from "@note/plugin-api";
 
 /**
- * BibTeX becoming containers — the one path every way in shares (§7.10).
+ * BibTeX becoming containers — the one path every way in shares.
  *
  * The capability `literature.fromBibtex` runs {@link createFromBibtex}; the import box and a library
  * that has a `.bib` file dropped on it both call that capability through {@link importBibtexFiles}. So

@@ -12,20 +12,20 @@ import { Prec } from "@codemirror/state";
 import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from "vue";
 
 /**
- * What you type to the agent — **the document editor**, not a text field (§8.1).
+ * What you type to the agent — **the document editor**, not a text field.
  *
  * A prompt is markdown like everything else in the product, so it is written with the same editor the
  * answer is rendered by: the live preview, the slash commands, the clipboard fidelity and — the part
  * that matters here — the ability to drop a container into a question. Asking "what does this say?"
- * about something you dragged in is the whole reason §8.1 wanted this.
+ * about something you dragged in is the whole reason for this.
  *
  * Enter sends and Shift+Enter breaks the line, which is the convention every chat has trained people
  * into; the box grows with the text up to a point and then scrolls, so a long prompt does not eat the
  * conversation above it.
  *
  * The controls beneath it are the frame of the *next* turn — which model, and what the agent is being
- * shown — rather than actions. §8.1 gives the chat the view group it belongs to; naming that here is
- * what makes "summarise this" unambiguous, and what stops it from being a surprise.
+ * shown — rather than actions. The agent sees what is open in the chat's own view group; naming that
+ * here is what makes "summarise this" unambiguous, and what stops it from being a surprise.
  */
 const props = withDefaults(
     defineProps<{

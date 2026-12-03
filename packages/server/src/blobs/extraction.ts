@@ -16,7 +16,7 @@ import type { StoredObjects } from "./stored-object.js";
 export const indexDelay = 500;
 
 /**
- * The `extract` job (Note.md §5): a blob's bytes turned into the text the search index reads, and
+ * The `extract` job: a blob's bytes turned into the text the search index reads, and
  * every container holding them reindexed once that is settled.
  *
  * A module of its own because it is a background job with its own outcome column and its own rule

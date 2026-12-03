@@ -174,7 +174,7 @@ export default defineConfig({
             timeout: 180_000
         },
         {
-            // The render service (D13). It holds a Chromium — launched on its first job, not here —
+            // The render service. It holds a Chromium — launched on its first job, not here —
             // and without it an export would sit in the queue forever, which is not a failure any
             // assertion could tell apart from a slow one.
             command: "npm run dev:render",

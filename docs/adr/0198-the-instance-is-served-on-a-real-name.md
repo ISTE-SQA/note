@@ -19,9 +19,8 @@ DNS to `192.0.2.51`, an unclaimed address in the cluster's `external` MetalLB po
 ## Decision
 
 **Cluster6 is served at `https://note.example.org` on `192.0.2.51`, under the HARICA
-certificate.** In `terraform.tfvars`: `public_host`, `gateway_load_balancer_ip`,
-`tls_secret_name = "note-tls"` and **`tls_ca_secret_name` empty** — the case `infra/tofu/gateway.tf`
-handles as "an operator holds the Secret": no cert-manager Issuer or Certificate is created.
+certificate.** The deployment takes the public host, the gateway's load-balancer address and the TLS
+Secret `note-tls`, and **creates no cert-manager Issuer or Certificate**: an operator holds the Secret.
 
 **The Secret is written by hand**, from the p7b bundle and the key:
 
@@ -54,6 +53,12 @@ Equal, or they are not each other's halves.
 - **An installer carries the address it was built for**, so a move needs a new one; an installed app built
   for an old name keeps asking it.
 - A hostname change also invalidates every passkey ([0068](0068-a-passkey-belongs-to-an-origin.md)).
-- **The constrained-CA path stays** — `infra/tofu/scripts/constrained-ca.sh`, `tls_ca_secret_name`, the
-  desktop's `verify.ts` — for an instance with no DNS name (`infra/tofu/README.md`). This only takes cluster6
-  out of it.
+- **The constrained-CA path stays** (`scripts/constrained-ca.sh` and the desktop's `verify.ts`) for an
+  instance with no DNS name. This only takes cluster6 out of it.
+
+## History
+
+- 2026-09-18: Cluster6 served at its real name under the HARICA certificate, configured in `infra/tofu`'s
+  `terraform.tfvars` with `tls_ca_secret_name` empty.
+- 2026-12-02: `infra/tofu` gave way to the Helm chart in `charts/note`; `constrained-ca.sh` moved to
+  `scripts/`.

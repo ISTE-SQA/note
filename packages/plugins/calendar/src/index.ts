@@ -43,7 +43,7 @@ import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
- * The calendar plugin (`Note.md` §7.9).
+ * The calendar plugin.
  *
  * Three types: a `calendar`, which is what the three views draw; a `calendar-period`, which is the
  * year or month an entry is filed under; and a `calendar-event`, which is one entry. Everything else
@@ -177,7 +177,7 @@ const calendar: ContainerTypeImpl = {
             argsSchema: createEventArgs,
 
             /**
-             * §2.5's example, implemented: `mail→calendar` and `agent→calendar` are the same call.
+             * A cross-plugin capability at work: `mail→calendar` and `agent→calendar` are the same call.
              *
              * The platform has already opened a context for whatever container the caller named, and
              * checked that this user may read it — that is the ACL check, and there is no second one
@@ -302,7 +302,7 @@ const calendar: ContainerTypeImpl = {
             argsSchema: readInvitationArgs,
 
             /**
-             * The reading half of the mail pairing (§7.6): "an invite/date detected in a mail".
+             * The reading half of the mail pairing: "an invite/date detected in a mail".
              *
              * It creates nothing on purpose. What a mail plugin wants is to *offer* — a bar above the
              * message saying what it thinks this is, with a button — and a capability that wrote an
@@ -341,7 +341,7 @@ const calendar: ContainerTypeImpl = {
                 // event's container id in `UID`, which is what a `UID` is for — the identity the
                 // invitation keeps for the rest of its life — so an invitation that came from this
                 // instance can be recognised as *the event itself* rather than as a description of
-                // one. That is what lets a mail or a chat message draw the real thing (§7.9): the
+                // one. That is what lets a mail or a chat message draw the real thing: the
                 // convention lives here, in the plugin that writes it, and callers are told the
                 // answer instead of learning the rule.
                 //
@@ -534,7 +534,7 @@ async function knownEvent(ctx: ContainerContext, ics: string): Promise<string | 
 }
 
 /**
- * A year, or a month in one (§7.9): the shelf, not a view.
+ * A year, or a month in one: the shelf, not a view.
  *
  * No `render`, which the contract allows for a **structural** type and which is the honest answer
  * here: a month *is* the entries under it, the shell expands it in the tree, and a pane showing the
@@ -611,7 +611,7 @@ const event: ContainerTypeImpl = {
     },
 
     /**
-     * **An event is an appointment, and only then a picture of one** (§5.2).
+     * **An event is an appointment, and only then a picture of one**.
      *
      * iCalendar is what an event *is* to every other system in the world: a recipient's client opens
      * it, offers to put it in their calendar, and threads the reply back to the organiser. A PNG of an
@@ -678,8 +678,8 @@ const event: ContainerTypeImpl = {
             async run(ctx: ContainerContext) {
                 // Stamped as a change to the appointment (ADR 0029). This action moves a meeting
                 // without ever drawing the event screen — and the agent may run it, which is the case
-                // the stamp is really for: it may move the meeting and it may not tell anybody (§8,
-                // D14), so what it leaves behind is the offer, waiting on the event for a person.
+                // the stamp is really for: it may move the meeting and it may not tell anybody,
+                // so what it leaves behind is the offer, waiting on the event for a person.
                 const moved = {
                     ...movedToToday(readEvent(ctx.container.value.config), new Date()),
                     changedAt: new Date().toISOString()
@@ -706,7 +706,7 @@ function eventInput(input: Record<string, unknown>, start: string, allDay: boole
         priority: input.priority,
         source: typeof input.source === "string" ? input.source : null,
         // Read through `readEvent`, which drops anything that could not be delivered
-        // to. A caller writing a guest list is not a caller sending to it (§7.9).
+        // to. A caller writing a guest list is not a caller sending to it.
         invitees: Array.isArray(input.invitees) ? input.invitees : [],
         // What an invitation carries beyond the appointment (ADR 0029): the rule it
         // repeats by, the identity it keeps, and who called it. Without these an

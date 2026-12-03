@@ -25,7 +25,7 @@ import { RoomUpkeep } from "./mirror/upkeep.js";
 import { storedMessages, storeMessage, writeRoom } from "./mirror/writer.js";
 
 /**
- * Mirroring a RocketChat server into the tree (§7.7): server → section → room → message.
+ * Mirroring a RocketChat server into the tree: server → section → room → message.
  *
  * Deliberately the same shape as the mail mirror, down to the locking, because they are the same job:
  * read somebody else's system, make containers out of it, never fetch everything, and be safe to run
@@ -249,8 +249,8 @@ export class ChatMirror {
 
         const container = await this.applyHints(room, hints);
         if (!textAt(container, "lastSync")) {
-            // Nobody has opened this room, so there is no window to extend — §7.7's rule, and it holds
-            // however the news arrived. The unread count above is the whole of what a room like this
+            // Nobody has opened this room, so there is no window to extend — an unopened room is not
+            // fetched, however the news arrived. The unread count above is the whole of what a room like this
             // learns from an event, and it is what the sidebar badge is drawn from.
             return undefined;
         }
@@ -657,7 +657,7 @@ export class ChatMirror {
     }
 
     /**
-     * The newest page of every room that has none yet, fetched behind the pass (§7.7, ADR 0069).
+     * The newest page of every room that has none yet, fetched behind the pass (ADR 0069).
      *
      * One room after another, and each room's writing is a `later` turn of its own, so a reader opening
      * a room or a message arriving waits for one room's page and not for forty. Newest room first,

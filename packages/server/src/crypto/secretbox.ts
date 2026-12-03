@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 
 /**
  * Authenticated encryption for the few things the platform stores that it must later **produce**
- * rather than merely recognise (D3, ADR 0010).
+ * rather than merely recognise (ADR 0010).
  *
  * Almost every secret in this system is hashed: a session token, a password, a plugin's service token
  * as the platform verifies it. Hashing is right whenever the question is "is this the same value

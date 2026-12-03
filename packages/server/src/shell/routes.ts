@@ -20,7 +20,7 @@ import { z } from "zod";
 const idParam = z.object({ id: idSchema });
 
 /**
- * The shell's own routes: view groups (Note.md §6.1, §6.3) and notifications (§9).
+ * The shell's own routes: view groups and notifications.
  *
  * They share a file because they share a subject — the state of one person's shell — and neither is
  * big enough to be worth its own registration. Everything here is scoped to the caller's account,

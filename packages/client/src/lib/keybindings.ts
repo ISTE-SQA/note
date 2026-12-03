@@ -3,7 +3,7 @@ import { commands as shellCommands, type ShellCommand } from "@/state/commands";
 import { computed, shallowReactive, watch, type ComputedRef } from "vue";
 
 /**
- * The shell's global keybinding layer (Note.md §2.4.4, PLAN Milestone 5.3).
+ * The shell's global keybinding layer.
  *
  * One `keydown` listener, on the window, on the **capture phase** — and a `keyup` one beside it, which
  * only the double-tap reads (see {@link advanceTapState}). That is the whole point of the
@@ -111,7 +111,7 @@ export function unregisterBindingsOf(ownerId: string): void {
 }
 
 /**
- * Keeps a binding per key a command declares (§2.4.4's "plugins declare the keys they consume").
+ * Keeps a binding per key a command declares, which is how a plugin says which keys it consumes.
  *
  * The commands are the plugin's own registrations, so the bindings carry the plugin's `ownerId` and
  * are therefore matched only after every shell binding: if a plugin claims `Mod+K`, the palette still

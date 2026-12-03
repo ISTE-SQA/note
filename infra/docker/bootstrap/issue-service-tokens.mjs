@@ -5,14 +5,14 @@
  *
  * A service token is not derivable. `PluginRegistry.issueServiceToken` mints a random opaque value,
  * stores a hash of it for verifying inbound calls and a sealed copy for the platform's own outbound
- * ones (ADR 0010), and returns the plaintext exactly once. OpenTofu therefore cannot generate it and
+ * ones (ADR 0010), and returns the plaintext exactly once. The deployment therefore cannot generate it and
  * cannot read it back — the only process that can put it somewhere useful is one running next to the
  * database, which is this job.
  *
  * ## Why it refuses to re-issue
  *
  * Re-issuing invalidates the previous token, so a job that ran unconditionally would break every
- * running plugin service each time `tofu apply` touched it. It reads the Secret first and only mints
+ * running plugin service each time a deploy touched it. It reads the Secret first and only mints
  * for keys that are missing, which makes a re-apply a no-op and makes rotation an explicit act:
  * delete the key (or the Secret) and apply again.
  *
@@ -28,8 +28,8 @@ import { PluginRegistry } from "../packages/server/dist/plugins/registry.js";
 /**
  * Secret key ← plugin id. The key is the plugin's short name; each Deployment mounts only its own.
  *
- * `PLUGIN_BACKENDS` is the same map as JSON, and the deployment passes it — built from the one list
- * in `infra/tofu/main.tf` that also decides which Deployments exist. Without it this file was a
+ * `PLUGIN_BACKENDS` is the same map as JSON, and the deployment passes it, built from the one list
+ * that also decides which Deployments exist. Without it this file was a
  * second list of the same thing, and the failure when the two disagreed was silent in the direction
  * that matters: a backend with no key in the Secret does not crash the job, it crash-loops its own
  * pod hours later with "no service token", which reads as a bug in the plugin.

@@ -22,11 +22,8 @@ test-results
 **/test-results
 playwright-report
 
-infra/tofu/.terraform
-infra/tofu/*.tfstate*
-# Credentials, and the real certificate's key and passphrase. Nothing copies them anywhere, but a
-# build context is not the place for them either.
-infra/tofu/terraform.tfvars
-infra/tofu/*.auto.tfvars
-infra/tofu/*.pem
-infra/tofu/pass.txt
+# Credentials: what an old OpenTofu checkout left in infra/tofu (state, tfvars, the certificate's
+# key), and the Android signing key. Nothing copies them anywhere, but a build context is not the
+# place for them either.
+infra/tofu
+infra/signing

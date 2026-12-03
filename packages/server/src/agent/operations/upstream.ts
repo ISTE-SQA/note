@@ -6,7 +6,7 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
  * Asking a mirror what it has **not** fetched, on the assistant's behalf (ADR 0062, ADR 0035).
  *
  * The index the assistant searches is what this instance holds, and for a mail account or a chat
- * server that is a window on purpose (§7.7): the mail from March is on somebody else's server and
+ * server that is a window on purpose: the mail from March is on somebody else's server and
  * invisible to `search_containers`. These two are the same doors the panel uses — the search, and
  * then the one write that turns a result into something readable.
  *
@@ -30,7 +30,7 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
  *
  * There is no push. Nothing in this file sends, posts, replies or marks anything read upstream; the
  * mirrors' own services keep those behind `never` and the absence here is the same rule stated once
- * more (§8, ADR 0035).
+ * more (ADR 0035).
  */
 /** ADR 0035's ninth call: once the turn's pulls are gone, anything that would spend another asks. */
 function budgeted(ctx: OperationContext): Risk {

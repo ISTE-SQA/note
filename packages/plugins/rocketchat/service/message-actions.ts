@@ -19,7 +19,7 @@ type FormsForPress = Pick<ReturnType<typeof formHandlers>, "draftForPress">;
  *
  * A reaction is a write to somebody else's system like any other, so it goes the same way a
  * message does: through the platform, which checks that this user may edit the container,
- * and never from the browser (D4).
+ * and never from the browser.
  */
 export async function react(ctx: ServiceContext, envelope: PluginRpcEnvelope): Promise<{ reacted: boolean }> {
     const payload = (envelope.payload ?? {}) as { emoji?: string; on?: boolean };

@@ -36,7 +36,7 @@ import { ChatMessageProjection } from "./message-projection.js";
 
 /**
  * The chat transcript: a **tree of messages** in the chat container's own Loro document
- * (Note.md §8.1, ADR 0009 as amended, `chat@1`).
+ * (ADR 0009 as amended, `chat@1`).
  *
  * The tree is the whole design. A linear list would make an edited prompt either destroy the answer
  * it produced or duplicate the conversation; a tree makes it a *sibling*, and the `< 1/2 >` switcher
@@ -52,7 +52,7 @@ import { ChatMessageProjection } from "./message-projection.js";
  *
  * ### Where it is stored, and why that changed
  *
- * It was two SQL tables, and §3.2 recorded them as the one deliberate exception to "content lives in
+ * It was two SQL tables, the one deliberate exception to "content lives in
  * a Loro document". ADR 0009 gave two reasons and neither survived: streaming would have been a write
  * per token — but ADR 0009 already moved the durable write to the **round boundary**, which is the
  * cadence this document has — and the shapes a transcript needs would have been modelled inside a
@@ -69,7 +69,7 @@ import { ChatMessageProjection } from "./message-projection.js";
  *    growing array value would make a turn quadratic in its own rounds.
  */
 
-/** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
+/** The container type a chat is. Core, not a plugin — the agent is a platform feature. */
 const chatContainerType = "chat";
 
 /** What the folder made on first use is called. It is an ordinary directory; only the name is ours. */
@@ -89,7 +89,7 @@ const titleChars = 60;
  * model names the conversation (`AgentRuntime.nameChat`), and this is what tells that step the name is
  * still the provisional one rather than one somebody chose.
  *
- * The prompt is markdown (§8.1): it is written in the document editor, so it can carry a reference to
+ * The prompt is markdown: it is written in the document editor, so it can carry a reference to
  * a container, and `!embed[019ff8e2-…]{mode=link}` is a uuid nobody wants as the name of their
  * conversation. `toPlainText` is the projection that already answers "what does this say" — it drops
  * an embed entirely, because the container it names is titled elsewhere.
@@ -375,7 +375,7 @@ export class ChatService {
     }
 
     /**
-     * "New chat from here" (§8.1, volz-tool's fork). Everything from the root down to `atNodeId` along
+     * "New chat from here" (volz-tool's fork). Everything from the root down to `atNodeId` along
      * the active path is copied into a **new chat container** beside this one, which then goes its own
      * way; the origin is untouched and is recorded on the copy so its timeline can link back.
      *

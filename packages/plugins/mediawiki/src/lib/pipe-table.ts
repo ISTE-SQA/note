@@ -63,7 +63,7 @@ export function pipeTable(source: string): PipeTable | undefined {
         return undefined;
     }
     return {
-        // An empty header row is how the mirror writes a wiki table that opened with data (§7.8), and
+        // An empty header row is how the mirror writes a wiki table that opened with data, and
         // drawing it would put a blank band across the top of the table.
         header: header.every((cell) => cell === "") ? [] : header,
         align: delimiters.map(alignOf),

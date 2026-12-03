@@ -105,7 +105,7 @@ const service: TextProjectionService = serveTextProjection({
                 return text;
             }
             // The notes are a `document` container of their own since ADR 0021, owned by a plugin
-            // this one may not import (§2.5). Asking the platform is how the two meet: whoever owns
+            // this one may not import. Asking the platform is how the two meet: whoever owns
             // `document` answers, this service never learns who that is, and the ticket keeps the
             // whole thing inside one bounded walk.
             const notes = await client.getContainerText(fields.notesId, ticket).catch(() => undefined);

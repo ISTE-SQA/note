@@ -15,7 +15,7 @@ import { pendingPastes, takeFiles } from "./file-upload.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 
 /**
- * The two ways another container gets into text: the slash menu, and dragging one in (§7.1).
+ * The two ways another container gets into text: the slash menu, and dragging one in.
  *
  * This lives with the editor rather than with the document plugin because there are three editors
  * now. A document is one; a **mail reply** and a **chat message** are the other two, and they had
@@ -164,7 +164,7 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
  * The results behind `/embed …` and `/reference …`.
  *
  * The two differ only in what picking one writes: an embed renders the container where it stands, a
- * reference is a badge naming it (§7.1). Both are `!embed[…]` in the source — one syntax, one
+ * reference is a badge naming it. Both are `!embed[…]` in the source — one syntax, one
  * backlink table, one thing for the server to mirror.
  */
 async function findContainers(
@@ -430,7 +430,7 @@ function acceptDrop(
  * **A file dragged in from outside the product**, which is the same gesture as pasting one.
  *
  * What a dropped file becomes is what a pasted one becomes and what one dropped on the sidebar
- * becomes: a file container under the container whose text this is, embedded where it landed (§2.5).
+ * becomes: a file container under the container whose text this is, embedded where it landed.
  * Before this, an OS drop on a document did nothing at all — the handlers below took a
  * {@link CONTAINER_DRAG_TYPE} and nothing else, so the only way to get a picture into a page was to
  * copy it first, and the only way to get a PDF in was to make the container in the tree and drag it
@@ -493,7 +493,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
  * editor this extension is in: a page, a chat message, a mail reply, a table cell.
  *
  * What a pasted file becomes is what a dropped one becomes in the sidebar: a **file container**, made
- * by whichever plugin provides `file.create` (§2.5), under the container whose text this is — a draft
+ * by whichever plugin provides `file.create`, under the container whose text this is — a draft
  * for a message, so the picture goes out with it (`outbound.ts`), the page for a page — and embedded
  * where the caret was. One path for bytes in the product, not a second one in the editor.
  *

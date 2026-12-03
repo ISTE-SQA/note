@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: note-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "server") | nindent 4 }}
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "server" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "server") | nindent 8 }}
+      annotations:
+        note/revision: {{ include "note.revision" . | quote }}
+        note/secrets: {{ include "note.appSecretChecksum" . }}
+    spec:
+      {{- include "note.imagePullSecrets" . | nindent 6 }}
+      {{- include "note.scheduling" . | nindent 6 }}
+      {{- if .Values.server.waitForMigrations }}
+      # Holds a new pod until the migrate Job has applied every migration this image ships. The old
+      # pods keep serving meanwhile, so an upgrade still migrates before the server rolls.
+      initContainers:
+        {{- include "note.waitContainer" (dict "root" . "name" "wait-migrations" "args" (list "migrations") "db" true) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          {{- include "note.imageFields" (list . "server") | nindent 10 }}
+          {{- include "note.containerSecurityContext" 1000 | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- include "note.dataEnv" . | nindent 12 }}
+            {{- include "note.storageEnv" . | nindent 12 }}
+            # Not 127.0.0.1, the default: that refuses every probe while the logs look clean.
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+            - name: PUBLIC_ORIGIN
+              value: {{ include "note.publicOrigin" . | quote }}
+            # Who may say what a client's address is: the pod network, where the gateway's pods are.
+            # A hop count would also trust a forged header from any other pod.
+            - name: TRUSTED_PROXIES
+              value: {{ .Values.config.podCIDR | quote }}
+            - name: RENDER_SERVICE_ALLOWED_IPS
+              value: {{ .Values.config.podCIDR | quote }}
+            - name: MAX_UPLOAD_BYTES
+              value: {{ .Values.config.maxUploadBytes | int64 | toString | quote }}
+            - name: TRASH_RETENTION_DAYS
+              value: {{ .Values.config.trashRetentionDays | int64 | toString | quote }}
+            - name: BLOB_COMPACTION_ENABLED
+              value: {{ ternary "true" "false" .Values.config.blobCompactionEnabled | quote }}
+            - name: LLM_PROVIDER
+              value: {{ .Values.llm.provider | quote }}
+            - name: LLM_BASE_URL
+              value: {{ .Values.llm.baseUrl | quote }}
+            - name: LLM_MODEL
+              value: {{ .Values.llm.model | quote }}
+            {{- with .Values.llm.models }}
+            - name: LLM_MODELS
+              value: {{ . | quote }}
+            {{- end }}
+            # Deliberately unset: PLUGIN_BOOTSTRAP_URLS. Installing plugins on boot would trust the
+            # plugin origin at every start; the plugins-sync Job does it once per release.
+            {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY" "RENDER_SERVICE_TOKEN" "REDIS_URL")) | nindent 12 }}
+            {{- include "note.optionalSecretEnv" (list . (list "SECRETS_KEY" "LLM_API_KEY" "FCM_SERVICE_ACCOUNT")) | nindent 12 }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # Liveness from the process alone, readiness touches the database: a database blip takes
+          # the pod out of the Service rather than restarting it.
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health/ready
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            periodSeconds: 3
+            failureThreshold: 40
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if .Values.server.waitForMigrations }}
+        {{- include "note.scriptsVolume" . | nindent 8 }}
+        {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "server") | nindent 4 }}
+spec:
+  selector:
+    {{- include "note.selectorLabels" "server" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

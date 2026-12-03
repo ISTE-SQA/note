@@ -1,0 +1,64 @@
+# CI only: every optional part switched on, with placeholder values (example.org, TEST-NET
+# addresses, fake keys). Not a template for a real deployment.
+images:
+  server:
+    digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  plugin-mail:
+    tag: v1.0.56
+imagePullSecrets:
+  - ghcr-pull
+  - name: another-pull
+registryCredentials:
+  create: true
+  registry: ghcr.io
+  username: example-user
+  password: example-token-not-real
+config:
+  publicHost: note.example.org
+  logLevel: warn
+  blobCompactionEnabled: true
+llm:
+  apiKey: example-key-not-real
+  models: "model-a,model-b"
+fcm:
+  serviceAccount: '{"type":"service_account","project_id":"example","client_email":"x@example.org","private_key":"-----BEGIN PRIVATE KEY-----\nnot-a-key\n-----END PRIVATE KEY-----\n"}'
+seedAdmin:
+  email: admin@example.org
+  password: example-password-long-enough
+secrets:
+  secretsKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+server:
+  replicas: 2
+  extraEnv:
+    - name: WORKERS_ENABLED
+      value: "true"
+render:
+  enabled: true
+pluginServices:
+  mediawiki:
+    allowedHosts: wiki.example.org
+  rocketchat:
+    allowedHosts: .chat.example.org
+  literature:
+    contact: ops@example.org
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: note
+    effect: NoSchedule
+commonLabels:
+  team: example
+storageClassName: example-storage
+backup:
+  enabled: true
+gateway:
+  enabled: true
+  create: true
+  className: nginx
+  loadBalancerIP: 192.0.2.10
+  addressPool: example-pool
+tls:
+  secretName: note-tls
+  caSecretName: note-ca

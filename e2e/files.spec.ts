@@ -140,7 +140,7 @@ test.describe("files, search and export", () => {
 
         // Extraction and indexing are both background jobs, so the query is retried rather than
         // slept on. `zibblefrump` appears nowhere but inside those bytes: finding it means the server
-        // parsed the PDF itself, with no browser in the loop (Note.md §3.6).
+        // parsed the PDF itself, with no browser in the loop.
         await expect(async () => {
             const response = await api.get("/api/search?q=zibblefrump", {
                 headers: { authorization: `Bearer ${token}` }
@@ -190,7 +190,7 @@ test.describe("files, search and export", () => {
         await expect(page.locator("[data-note-embed]").first()).toBeVisible({ timeout: 20_000 });
 
         // **Everything above is setup.** The browser is now gone, and what follows is the milestone's
-        // actual claim: an export runs to completion with nobody watching (Note.md D13).
+        // actual claim: an export runs to completion with nobody watching.
         await authoring.close();
 
         const queued = await api.post(`/api/containers/${document.id}/export`, {

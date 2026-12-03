@@ -22,7 +22,7 @@ type ChildrenOptions = Parameters<ContainerService["children"]>[2];
 /**
  * A listing filter on the title a reader actually **sees**.
  *
- * A `link` stores no title of its own and shows its target's (§2.3, and `ContainerRow` in the shell
+ * A `link` stores no title of its own and shows its target's (`ContainerRow` in the shell
  * resolves it exactly this way round: the target's, always, never the empty string underneath). A
  * folder of links is not a corner case here — a wiki category is nothing but links — so a filter on
  * `container.title` alone would answer "no matches" for every row on the screen.
@@ -239,7 +239,7 @@ async function cursorValue(db: Database, row: ContainerRow, sort: ChildrenSort, 
 /**
  * A listing's filter: what the row's type declared in `filter_text` — the title and the fields the
  * manifest names (a mail's sender and recipients) — or, for a row with none, the title a reader
- * sees, which for a link is its target's (§2.3).
+ * sees, which for a link is its target's.
  *
  * **Two halves of a `union`, each limited to a page, and that is the whole of the speed.** The
  * first is answered by the trigram index on `filter_text` (`container_filter_text_trgm_idx`): a
@@ -267,7 +267,7 @@ function filterMatches(query: string, conditions: SQL[], order: SQL, ascending: 
 }
 
 /**
- * A row's title as a listing orders it: a link's is its target's (§2.3) when the reader may read the
+ * A row's title as a listing orders it: a link's is its target's when the reader may read the
  * target, its own otherwise. Has to agree with {@link displayedTitle} exactly, or a page boundary
  * skips rows.
  */

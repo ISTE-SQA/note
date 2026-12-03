@@ -1,5 +1,5 @@
 /**
- * RocketChat's REST API, as much of it as a mirror needs (§7.7).
+ * RocketChat's REST API, as much of it as a mirror needs.
  *
  * The endpoints are the ones the official clients use — `login`, `subscriptions.get`, the three
  * `*.history` calls, `chat.syncMessages`, `chat.sendMessage`, `rooms.upload` — with the same auth
@@ -148,7 +148,7 @@ export class RocketChatSource implements ChatSource {
      * A room's history, in the only two shapes that are bounded.
      *
      * **The first pass** reads the newest `limit` through the room kind's own `history` endpoint, and
-     * stops there: §7.7's "never a sync-all path" is not a preference, because a company's RocketChat
+     * stops there: a mirror never has a sync-all path, and that is not a preference, because a company's RocketChat
      * has years in it. Anything above that window is reached one page at a time by {@link fetchBefore},
      * when a reader scrolls up to it and not before.
      *
@@ -327,7 +327,7 @@ export class RocketChatSource implements ChatSource {
      * An uploaded file's bytes, from the same authenticated route the web client uses.
      *
      * Undefined rather than an error when the server will not give it: RocketChat's retention deletes
-     * files, which is the reason §7.7 wants them kept here — a file that has already gone is expected,
+     * files, which is the reason they are kept here — a file that has already gone is expected,
      * not exceptional, and a mirror that threw on one would stop mirroring the messages after it.
      */
     async fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined> {

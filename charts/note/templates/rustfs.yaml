@@ -1,0 +1,90 @@
+{{- /* rustfs: S3-compatible object storage. The platform is its only client; browsers get
+       presigned URLs issued after an ACL check. */ -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: note-rustfs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "rustfs") | nindent 4 }}
+spec:
+  serviceName: note-rustfs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "note.selectorLabels" "rustfs" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "note.podLabels" (list . "rustfs") | nindent 8 }}
+      annotations:
+        # Holds the S3 pair as its root credentials, read at start. Only a credential change should
+        # restart the object store, so this is not keyed on the release.
+        note/secrets: {{ include "note.appSecretChecksum" . }}
+    spec:
+      # The image runs as uid/gid 10001 and cannot write a root-owned volume (vSphere CSI: os error 13).
+      securityContext:
+        fsGroup: 10001
+      {{- include "note.scheduling" . | nindent 6 }}
+      containers:
+        - name: rustfs
+          image: {{ .Values.rustfs.image | quote }}
+          ports:
+            - name: s3
+              containerPort: 9000
+          env:
+            - name: RUSTFS_ADDRESS
+              value: ":9000"
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "note.appSecretName" . }}
+                  key: S3_ACCESS_KEY_ID
+            - name: RUSTFS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "note.appSecretName" . }}
+                  key: S3_SECRET_ACCESS_KEY
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          # An unauthenticated S3 request answers 403, which an httpGet probe reads as failure. Ask
+          # whether the port answers instead.
+          livenessProbe:
+            tcpSocket:
+              port: 9000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            tcpSocket:
+              port: 9000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.rustfs.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.rustfs.storageSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: note-rustfs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.componentLabels" (list . "rustfs") | nindent 4 }}
+spec:
+  selector:
+    {{- include "note.selectorLabels" "rustfs" | nindent 4 }}
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: 9000

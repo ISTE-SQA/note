@@ -5,7 +5,7 @@ import { Brain, ChevronRight, LoaderCircle } from "@lucide/vue";
 import { computed, ref } from "vue";
 
 /**
- * The model's reasoning (Note.md §8.1 asks for visible thinking).
+ * The model's reasoning, made visible as a step of the answer.
  *
  * Collapsed by default and expandable, because thinking is context for an answer rather than the
  * answer: it is worth being able to check *why* the agent searched for what it searched for, and not

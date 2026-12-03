@@ -1,0 +1,35 @@
+Note {{ include "note.revision" . }} is being deployed to namespace {{ .Release.Namespace }}.
+
+  URL: {{ include "note.publicOrigin" . }}
+{{- $g := .Values.gateway }}
+{{- if and $g.enabled (not $g.create) }}
+
+  Routes attach to Gateway {{ $g.namespace | default .Release.Namespace }}/{{ $g.name }}{{ with $g.sectionName }}, listener {{ . }}{{ end }}, as class {{ $g.className }}.
+{{- if eq $g.className "nginx" }}
+  NGINX Gateway Fabric policies rendered: bodies up to {{ div (add (int64 .Values.config.maxUploadBytes) 1048575) 1048576 }} MiB, sync socket kept open.
+{{- else }}
+  No NGINX Gateway Fabric policies. If that Gateway is NGF, set gateway.className=nginx: without
+  them every upload over 1 MB fails with 413 and the sync socket is cut after 60 s.
+{{- end }}
+{{- end }}
+{{- if not .Values.tls.secretName }}
+
+  No TLS. The shell needs a secure context and will not start on plain HTTP except on localhost.
+  Set tls.secretName (a self-signed certificate is enough to start).
+{{- end }}
+
+The bootstrap Jobs run in order (watch with `kubectl -n {{ .Release.Namespace }} get jobs,pods`):
+ensure-bucket, migrate, plugins-sync, service-tokens{{ if .Values.seedAdmin.email }}, seed-admin{{ end }}.
+New server pods wait in Init until the migrations are applied; plugin backends wait for their token.
+
+{{ if .Values.seedAdmin.email -}}
+Sign in as {{ .Values.seedAdmin.email }} and change the password.{{ if not .Values.seedAdmin.password }} The generated one is in
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/component=bootstrap -c seed --tail=-1
+(Jobs are deleted {{ .Values.bootstrap.ttlSecondsAfterFinished }}s after they finish.){{ end }}
+{{- else -}}
+No admin account was seeded. Set seedAdmin.email (and seedAdmin.password), or run seed-admin.js
+from the server image by hand. An installation is invitation-only.
+{{- end }}
+
+The S3 credentials, if you need the bucket by hand:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "note.appSecretName" . }} -o jsonpath='{.data.S3_ACCESS_KEY_ID}' | base64 -d

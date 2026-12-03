@@ -2,7 +2,7 @@ import type { PluginServiceClient } from "@note/plugin-sdk-server";
 import { configText, type Container } from "@note/protocol";
 
 /**
- * Who has written to this mailbox, and who it has written to (§7.9).
+ * Who has written to this mailbox, and who it has written to.
  *
  * There is no contacts store and there should not be one. A mail address earns its place in an address
  * book by having been used, and every use is already here: the mirror writes `from`, `fromName`, `to`

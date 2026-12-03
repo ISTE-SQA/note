@@ -50,7 +50,7 @@ import { flash, revealIn } from "@note/ui/lib/reveal";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 /**
- * A calendar (`Note.md` §7.9): month, week and day over the entries that are its children.
+ * A calendar: month, week and day over the entries that are its children.
  *
  * **Which view you were on belongs to the view, not to the container** (ADR 0008): two people, or
  * two panes, looking at the same calendar are not obliged to look at the same week, and a pane
@@ -563,7 +563,7 @@ function openDraft(request: Draft): void {
 // --- reading one entry ---------------------------------------------------------------------------
 
 /**
- * The entry a click opened, as a card beside it (§7.9).
+ * The entry a click opened, as a card beside it.
  *
  * **A click on an event is a question about the week it is in.** Answering it by putting the event's
  * page in a tab takes the week away — the days either side, the tab that was there, wherever the

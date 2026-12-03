@@ -9,7 +9,7 @@ import type { Harvested } from "./harvest.js";
  *
  * `projection.ts` decides *what* to write and when — the queue, the timer, the sweep, the forgets.
  * This is how each kind of row goes into the database: a container described in full or merely
- * mentioned, its search row and its paths, its §5 text, its attachments, a blob's newer row and a
+ * mentioned, its search row and its paths, its text projection, its attachments, a blob's newer row and a
  * body read from the CRDT. Every one is batched {@link rowsPerStatement} at a time and conditional
  * on something having changed, and the container writes fall back to one row at a time when a
  * batch will not go in. A module of its own because it is the SQL and nothing else: no state, the

@@ -3,7 +3,7 @@
  *
  * The list lives in the main process — it outlives the window, and it is shared by every window — and
  * the shell is its view: filled once, replaced whenever the app says it changed, and acted on by id.
- * **The page never sees a path**: plugin code runs in the page (D4), and a full path says what the
+ * **The page never sees a path**: plugin code runs in the page, and a full path says what the
  * account on this machine is called.
  *
  * The main process is older than the shell as often as not (ADR 0002), so the shell checks every

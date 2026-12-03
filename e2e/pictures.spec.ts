@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
- * **A picture pasted into a page is a picture, not a file in a box** (§7.1).
+ * **A picture pasted into a page is a picture, not a file in a box**.
  *
  * Every other embed in the product is a window onto something with a life of its own, and the card
  * around it — a border, a caption naming it and where it lives — is what says so. A screenshot pasted

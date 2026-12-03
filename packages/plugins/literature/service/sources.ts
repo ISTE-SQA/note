@@ -1,10 +1,10 @@
 import { assertPublicUrl, isPrivateAddress, readUpTo } from "@note/plugin-sdk-server";
 
 /**
- * Turning "something a person pasted" into a BibTeX entry (`Note.md` §7.10).
+ * Turning "something a person pasted" into a BibTeX entry.
  *
- * This is the whole reason the literature plugin has a **backend service** (D9): every source here
- * is a foreign origin, and plugin code in the browser is held to `connect-src 'self'` (D4). So the
+ * This is the whole reason the literature plugin has a **backend service**: every source here
+ * is a foreign origin, and plugin code in the browser is held to `connect-src 'self'`. So the
  * browser sends the string, the platform checks the caller's permission on the container and
  * forwards, and this module does the fetching — which is also the only place a URL a *user* typed is
  * ever fetched by this system, hence {@link assertFetchable} below.

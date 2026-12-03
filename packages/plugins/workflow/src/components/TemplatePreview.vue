@@ -3,7 +3,7 @@ import type { WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
 import { computed, type Component } from "vue";
 
 /**
- * What a picker row will actually put on the canvas (Note.md §8.2, ADR 0037).
+ * What a picker row will actually put on the canvas (ADR 0037).
  *
  * ### Why a card and not the tooltip that was here
  *

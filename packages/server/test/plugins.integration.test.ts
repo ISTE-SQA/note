@@ -668,7 +668,7 @@ describe("the asset proxy", () => {
     });
 });
 
-describe("service tokens (D9)", () => {
+describe("service tokens", () => {
     it("issues a token once and resolves it back to the plugin's identity", async () => {
         await install();
         const issued = await app.server.inject({
@@ -813,7 +813,7 @@ describe("the container-type registry", () => {
     });
 });
 
-describe("the plugin service socket (D9)", () => {
+describe("the plugin service socket", () => {
     /** Opens a socket and sends `serviceHello`. Resolves as soon as the socket is open, not welcomed. */
     async function connectService(token: string) {
         const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);

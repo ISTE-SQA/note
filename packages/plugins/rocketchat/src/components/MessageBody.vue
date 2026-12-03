@@ -21,7 +21,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
  * document by copying it.
  *
  * A file is a File container, so it is opened by the file plugin, which is where the questions about
- * previews and about what is safe to show already have answers (§3.4). **A picture is shown**, not
+ * previews and about what is safe to show already have answers. **A picture is shown**, not
  * listed: an image posted in a chat is the message, and a row saying `screenshot.png` in a chat
  * client is a client that has forgotten what it is for. The bytes come from the platform's own origin
  * like every other image here, which is what makes showing them possible at all under `img-src 'self'`.
@@ -136,7 +136,7 @@ const invitations = shallowRef<{ container: Container; ics: string }[]>([]);
 const drawnAsEvent = ref<Record<string, boolean>>({});
 
 /**
- * An attachment that is the **export of something in here**, drawn as that thing (§7.7).
+ * An attachment that is the **export of something in here**, drawn as that thing.
  *
  * A diagram put into a message leaves as a picture, because a chat server has nowhere to put a
  * container. Inside Note the message should still hold the diagram — live, so it is the current one —

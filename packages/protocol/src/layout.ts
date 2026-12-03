@@ -3,7 +3,7 @@ import { idSchema } from "./ids.js";
 import { labelColorSchema } from "./containers.js";
 
 /**
- * View groups and the pane layout inside them (Note.md §6.1, §6.3).
+ * View groups and the pane layout inside them.
  *
  * A view group is one workspace: a tree of split panes, each holding tabs, each tab showing a
  * container. The rail lists them; the layout engine renders one at a time. Both live server-side per
@@ -30,7 +30,7 @@ export const layoutTabSchema = z.object({
      * new tab. It is a real tab rather than a special empty state so that it can be reordered, moved
      * between panes, closed and restored like every other tab, and so that the shell has somewhere to
      * put a conversation that has not been started yet: the start page's agent box writes into a chat
-     * whose container is only created by the first message (§8.1).
+     * whose container is only created by the first message.
      *
      * Nullable rather than absent so a stored layout from before start tabs existed still parses.
      */
@@ -158,7 +158,7 @@ export const viewGroupSchema = z.object({
     icon: z.string().max(64).nullable(),
     /** Palette name, or null. Private to this user, like everything else on a view group. */
     color: labelColorSchema.nullable(),
-    /** Pinned groups are the saved layouts of §6.1: they survive being closed. */
+    /** Pinned groups are the saved layouts: they survive being closed. */
     pinned: z.boolean(),
     /** Whether the rail currently lists it as open. A pinned group that is closed still exists. */
     open: z.boolean(),

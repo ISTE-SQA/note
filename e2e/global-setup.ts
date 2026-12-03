@@ -85,7 +85,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
 /**
  * This worker's account, invited and redeemed if it is not there yet.
  *
- * Accounts are invitation-only (D15) and there is no other door, which is the right shape: the suite
+ * Accounts are invitation-only and there is no other door, which is the right shape: the suite
  * provisions itself through the same flow a person would, so a break in it fails here rather than
  * halfway through `auth.spec.ts`. They are kept between runs — an account is not a fixture, and
  * redeeming eight invites per run would be eight argon2 hashes nobody asked for.

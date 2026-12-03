@@ -11,7 +11,7 @@ import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-s
 import { configOf, type Container } from "@note/protocol";
 
 /**
- * Mirroring a MediaWiki site into the tree (§7.8): site → page.
+ * Mirroring a MediaWiki site into the tree: site → page.
  *
  * Deliberately the same shape as the mail and chat mirrors, down to the locking, because it is the
  * same job: read somebody else's system, make containers out of it, never fetch everything, and be
@@ -30,7 +30,7 @@ import { configOf, type Container } from "@note/protocol";
  * is a mirror, not a fork; what the old shape did on connect was download all of them, pictures and
  * all, because that is what "mirror everything that changed" means when nothing has been mirrored.
  *
- * **The update check is still a revision-id comparison** (§7.8's "periodic update check"), and it now
+ * **The update check is still a revision-id comparison** (the mirror's periodic update check), and it now
  * applies only to pages that *have* been fetched: one request returns the window's current revision
  * ids, and a page whose stored id still matches is not read again. On a wiki where nothing changed, a
  * pass is one request and no writes.
@@ -560,7 +560,7 @@ export class WikiMirror {
     }
 
     /**
-     * One page, because somebody opened it (§7.8, ADR 0023).
+     * One page, because somebody opened it (ADR 0023).
      *
      * This is the request in the lazy mirror: a row in the tree that has never had text asks for its
      * own, once, with the pictures it embeds. Its links are *not* followed — a page's links are other
@@ -876,7 +876,7 @@ export class WikiMirror {
         //
         // The wikitext is not kept beside it. It is one HTTP request away on the wiki, which is where
         // it is written and where the "Open on the wiki" link goes, and a second copy of the same page
-        // in a second format is a second thing to keep in step (§3: the mirror is one-way).
+        // in a second format is a second thing to keep in step (the mirror is one-way).
         await this.deps.client.writeContent(
             container.id,
             toMarkdown(ast, {

@@ -10,7 +10,7 @@ import { containerRemovals, containers, identities, users } from "../src/db/sche
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
- * D9 end to end: a plugin backend holding a scoped service token calling `/api/containers/*`, which is
+ * Plugin services end to end: a plugin backend holding a scoped service token calling `/api/containers/*`, which is
  * the whole point of the service token existing. Everything here goes over the real HTTP surface with a
  * real issued token rather than through `AclService` directly — the seam being proved is precisely that
  * the routes accept the credential and hand it to the one guard.

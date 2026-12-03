@@ -12,7 +12,7 @@ import {
 } from "./fixtures.js";
 
 /**
- * Drawing together (§7.4, D14), in a real browser.
+ * Drawing together, in a real browser.
  *
  * The whole of what this file is about is a stroke that has **not been let go of yet**. A finished
  * one is the CRDT's business and is covered by the unit tests over `scene.ts`; an unfinished one is

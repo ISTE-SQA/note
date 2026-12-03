@@ -10,7 +10,7 @@ import { textAt, type MirrorIo } from "./platform.js";
  * and the pictures it shows from a URL (`../src/lib/pictures.ts`).
  *
  * A module of its own because both are a download from somebody else's server and an upload to ours,
- * with the same safety rule (§3.4), and neither decides anything about the message itself.
+ * with the same safety rule, and neither decides anything about the message itself.
  */
 
 /** A picture's host, for a log line: the rest of its address can be somebody's token. */
@@ -119,8 +119,8 @@ export async function attachFile(
     if (!message.file) {
         return;
     }
-    // §7.7's *especially*: RocketChat's retention deletes uploads, so the copy that matters is
-    // this one. A file the server has already dropped simply does not arrive, and the message
+    // Files above all are worth keeping: RocketChat's retention deletes uploads, so the copy that
+    // matters is this one. A file the server has already dropped simply does not arrive, and the message
     // stays — which is the honest record of what happened.
     const attachment = await source.fetchFile(message.file);
     if (!attachment) {

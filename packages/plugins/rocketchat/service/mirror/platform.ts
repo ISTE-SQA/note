@@ -33,7 +33,7 @@ export function textAt(container: Container, key: string): string | undefined {
 }
 
 /**
- * What a file from this server is stored as (§3.4). The platform's rule is `unsafe` for whatever a
+ * What a file from this server is stored as. The platform's rule is `unsafe` for whatever a
  * mirror brings in; the account's `trustFiles` setting is how a person says this server is not that.
  */
 export function fileSafety(server: Container): BlobSafety {

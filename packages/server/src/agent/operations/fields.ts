@@ -1,7 +1,7 @@
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 
 /**
- * `agentSchema`, used (Note.md §5.4, PLAN M10.4).
+ * `agentSchema`, used.
  *
  * Nine manifests have declared one since Milestone 9 and nothing read them, so `create_container`
  * could make a calendar event and could not give it a date — the container appeared, empty, and the

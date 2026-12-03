@@ -83,7 +83,7 @@ const focused = shallowRef<FocusedRow | undefined>(undefined);
  * is not the answer. Selection follows the panes (`selectedContainerId`), so it names whatever the
  * active tab shows — and on a link row it names the link's **target**, which lives somewhere else
  * entirely. `Delete` keyed off selection would therefore take away the thing a link points at instead
- * of the second name somebody put in the tree, which is the one thing §2.3 says a link must never do.
+ * of the second name somebody put in the tree, which is the one thing a link must never do.
  *
  * Rows are focusable (`tabindex="-1"`) for this: without it a click lands on the tree's scroll
  * viewport, and the keyboard is left pointing at the sidebar in general rather than at one row.

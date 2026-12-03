@@ -10,7 +10,7 @@ import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 /**
- * The whole of the signup path (D15): an account only comes into existence by redeeming an invite an
+ * The whole of the signup path: an account only comes into existence by redeeming an invite an
  * administrator issued. The token is in the URL, so the form asks only for a name and a password.
  */
 const route = useRoute();

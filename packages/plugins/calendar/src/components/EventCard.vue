@@ -7,7 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
- * An appointment, beside the thing that was clicked (§7.9).
+ * An appointment, beside the thing that was clicked.
  *
  * **Clicking an event is a question, not a journey.** "What is this, who is coming, where is it" is
  * asked of the week it is in, and answering it by replacing the week with a page — losing the day

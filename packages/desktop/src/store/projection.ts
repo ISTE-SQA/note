@@ -63,7 +63,7 @@ export class Projection {
     private readonly queued = new Map<string, Harvested>();
     /** Containers whose text has changed under us and whose row needs its body read again. */
     private readonly bodies = new Set<string>();
-    /** The platform's §5 text projection, per container, as `/api/containers/:id/text` answered it. */
+    /** The platform's text projection, per container, as `/api/containers/:id/text` answered it. */
     private readonly texts = new Map<string, { text: string; source: string; truncated: boolean }>();
     /** Which blobs a container references, in the order the listing gave them. */
     private readonly attachments = new Map<string, { id: string; body: string }[]>();
@@ -142,7 +142,7 @@ export class Projection {
      * say nothing about which container they belong to. The **URL** is the only thing that does, so
      * these two are keyed by route rather than recognised by shape.
      *
-     * Neither is derivable here. A §5 text projection is composed by the plugin that owns the type,
+     * Neither is derivable here. A text projection is composed by the plugin that owns the type,
      * server-side, under a character budget (ADR 0036) — this machine holds the CRDT the document
      * kind of it comes from and has no way at all to produce a mail's or a calendar's. And which
      * blobs a container references is a join nothing local can stand in for.

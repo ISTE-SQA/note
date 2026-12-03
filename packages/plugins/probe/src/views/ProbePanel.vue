@@ -6,7 +6,7 @@ import { probeExternalFetch, probeExternalWebSocket } from "../lib/probes";
 
 /**
  * **This component belongs to a test fixture.** It exists so the end-to-end suite can prove the
- * isolation claims in Note.md §2.4, and the plugin is only ever installed in development.
+ * plugin isolation claims, and the plugin is only ever installed in development.
  *
  * Two things are under test here. The buttons try to reach an external origin and report the
  * outcome into fixed `data-testid` elements — `blocked` is the expected answer under the platform's

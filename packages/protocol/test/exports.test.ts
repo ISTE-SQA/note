@@ -9,7 +9,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 /**
- * The two halves of "which file does this leave as" (§5.2), as pure functions.
+ * The two halves of "which file does this leave as", as pure functions.
  *
  * They are here rather than beside either caller because the rule is the *protocol's*: a container
  * type writes the first half in its own plugin, a destination writes the second in another, and

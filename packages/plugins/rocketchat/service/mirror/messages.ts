@@ -7,7 +7,7 @@ import { wordsOf, type ChatMessage } from "../source.js";
 import { textAt } from "./platform.js";
 
 /**
- * A chat message as the mirror stores it (§7.7): the config a message container carries, its title and
+ * A chat message as the mirror stores it: the config a message container carries, its title and
  * its body, its dates, and the decisions made from them — what is news, what lies outside the window,
  * which reactions are new, and whether what was written in Note stands (ADR 0025).
  *

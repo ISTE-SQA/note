@@ -93,7 +93,7 @@ export type FlatRow =
      */
     | { kind: "empty" | "pending"; key: string; depth: number; parentId: string }
     /**
-     * A heading over the things one person shared (§6.2). It is **not a folder** and the distinction is
+     * A heading over the things one person shared. It is **not a folder** and the distinction is
      * the whole design of the Shared section: there is no container behind it, nothing can be dropped
      * into it, and it cannot be renamed or shared on — it is the one grouping of that list anybody
      * would ask for, drawn where a folder would be so that the section reads like the rest of the

@@ -17,7 +17,7 @@ import { describeName, nameConstraints, pathLength, permits, subjectAltNames } f
  *
  * Electron's Node is built on BoringSSL, and BoringSSL does not implement IP name constraints: a chain
  * whose CA carries one fails with `unsupported name constraint type` before its signatures are even
- * looked at. That is exactly the CA an instance on a bare IP gets (`infra/tofu/scripts/constrained-ca.sh`
+ * looked at. That is exactly the CA an instance on a bare IP gets (`scripts/constrained-ca.sh`
  * — cluster6's permits `IP:192.0.2.12` and nothing else), so with the CA installed the browser
  * opened the instance and every connection this process made was refused. OpenSSL and Chromium both
  * accept the chain, and both enforce the constraint.

@@ -11,7 +11,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { computed, ref, watch } from "vue";
 
 /**
- * Making a channel (§7.7).
+ * Making a channel.
  *
  * The one room somebody starts from nothing — a direct message is opened by picking a person and a
  * discussion hangs off a room that exists, so this is the only creation that begins with a blank

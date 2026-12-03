@@ -7,7 +7,7 @@ import { EMBED_ENTRY_ATTRIBUTE, EMBED_EXIT_EVENT, type EmbedEdge, type EmbedExit
 
 /**
  * Arrow keys walk **onto** an embedded container, Enter walks into it, and it hands the caret back
- * when the caret leaves it (§7.1).
+ * when the caret leaves it.
  *
  * A block embed replaces its whole line, and a replaced line is one atomic step — so ↓ used to jump
  * clean over an embedded table as if it were a horizontal rule. It is not a rule: it is a grid full

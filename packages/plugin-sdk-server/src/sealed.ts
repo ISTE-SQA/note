@@ -6,7 +6,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * Mail and chat both hand sending to their service: a window prepares the message, asks once, and
  * the service records the request on the draft and carries it from there, retrying across restarts.
  * The draft's config is something the agent can write (`edit_container`), and the agent may draft but
- * never send (`Note.md` §8). A request that were only a field on the draft would therefore be a send
+ * never send. A request that were only a field on the draft would therefore be a send
  * the agent could make. So the service seals what it accepted with an HMAC under its own token, which
  * nothing that writes drafts holds, and delivers only what carries a seal that verifies over exactly
  * that draft and exactly that request.

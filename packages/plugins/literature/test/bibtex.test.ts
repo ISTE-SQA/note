@@ -13,7 +13,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 /**
- * The BibTeX conversion, which is the whole of what §7.10 asks for that can be got wrong silently:
+ * The BibTeX conversion, which is the part of this plugin that can be got wrong silently:
  * a dropped field, a mangled umlaut, an author list read backwards.
  */
 

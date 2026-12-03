@@ -15,7 +15,7 @@ import { openStartPage } from "@/state/start";
 import { bringBack, canRedo, canUndo, take, type UndoOutcome } from "@/state/undo";
 
 /**
- * What the shell itself binds, and what it puts in the palette (Note.md §6.1, §6.4, PLAN 5.3).
+ * What the shell itself binds, and what it puts in the palette.
  *
  * Kept out of `ShellView.vue` because it is a list of decisions rather than a piece of layout, and
  * because every entry is two things at once: a keyboard shortcut and a palette command. Registering
@@ -47,7 +47,7 @@ function searchTarget(): { tabId: string; containerId: string } | undefined {
     if (!tabId || !containerId) {
         return undefined;
     }
-    // A link is a second name for something that lives elsewhere (§2.3), and `ContainerHost` mounts
+    // A link is a second name for something that lives elsewhere, and `ContainerHost` mounts
     // what it points at — so the panel beside it must search the same subtree the pane is showing.
     const resolved = containersById.get(containerId)?.linkTo ?? containerId;
     return { tabId, containerId: resolved };
@@ -104,11 +104,11 @@ const actions: ShellAction[] = [
          * this palette is. The chord costs nothing to reach for, and that is the point — a door you
          * open twenty times an hour should not need a modifier held down.
          *
-         * The tap used to open the **agent** (§6.1), and it cannot do both: the shell's bindings are
+         * The tap used to open the **agent**, and it cannot do both: the shell's bindings are
          * matched before any plugin's, so registering it here would leave the chat plugin's
          * registration alive and dead at the same time. The agent's chord moved to `Alt+A` rather
          * than being left to lose silently. Its floating button is untouched, and that is still the
-         * door the spec cares about; the shortcut was only ever the quick way to the same place.
+         * agent's main door; the shortcut was only ever the quick way to the same place.
          *
          * `Mod+K` stays first, because the palette shows `keys[0]` and a hint has to be a chord that
          * every reader can see written down. "Shift Shift" is in the keyboard settings beside it.
@@ -220,7 +220,7 @@ const actions: ShellAction[] = [
     },
     {
         /**
-         * **Delete, on the row the sidebar has the focus on** (§6.2) — the key every file tree in the
+         * **Delete, on the row the sidebar has the focus on** — the key every file tree in the
          * world binds, and the one gesture the tree offered only through a right-click.
          *
          * It is guarded by the *focused row* rather than by "the sidebar has the focus somewhere", and

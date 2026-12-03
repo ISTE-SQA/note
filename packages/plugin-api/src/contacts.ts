@@ -1,7 +1,7 @@
 import type { JsonSchema } from "@note/protocol";
 
 /**
- * People, and inviting them (§7.9).
+ * People, and inviting them.
  *
  * The platform has no address book and does not want one. What it has is plugins that already know
  * people for their own reasons — the chat plugin has met everybody who has spoken in a room, mail has

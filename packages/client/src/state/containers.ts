@@ -15,7 +15,7 @@ import type { Container } from "@note/protocol";
  * no store framework. There is exactly one tree per tab and every consumer — sidebar, breadcrumbs,
  * the pane layout — wants the same cache, so instances would only add ceremony.
  *
- * **Loaded on demand** (Note.md §6.2, ADR 0135). The roots and the top level are listed when the
+ * **Loaded on demand** (ADR 0135). The roots and the top level are listed when the
  * sidebar mounts; every other level is listed when somebody opens it, and a container reached by id is
  * fetched when somebody asks for it. ADR 0135 replaced this with a copy of everything the account can
  * read, which on a real account was 22,000 rows — mostly chat messages and mails nobody had opened —
@@ -76,7 +76,7 @@ export { placeWritten } from "@/state/containers/sync";
 /**
  * Where a row is drawn. Two rows naming one container in two sections are two rows.
  *
- * The sidebar has three trees (§6.2): the tree itself, the favourites above it and what other people
+ * The sidebar has three trees: the tree itself, the favourites above it and what other people
  * have shared below. Being open is a property of the **row**, so a folder expanded in the favourites
  * must not open the same folder in the tree. The main tree's key is the bare id; the other two carry a
  * prefix.
@@ -105,7 +105,7 @@ export function adopt(items: readonly Container[]): void {
 /**
  * Opens or shuts one **row**, and loads the children of whatever that row is showing.
  *
- * The two are the same id everywhere except a link (§2.3), where they are deliberately not: a link is a
+ * The two are the same id everywhere except a link, where they are deliberately not: a link is a
  * second row naming a container that lives somewhere else, so it is open or shut on its own, while the
  * children under it are still the target's, loaded once and shared.
  */

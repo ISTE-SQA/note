@@ -5,7 +5,7 @@ import { createDatabase } from "../db/index.js";
 import { PluginRegistry } from "../plugins/registry.js";
 
 /**
- * Issues a plugin service's token (D9) and prints it once.
+ * Issues a plugin service's token and prints it once.
  *
  * A service authenticates to the platform with this, and — since ADR 0010 — the platform
  * authenticates *to the service* with the same value, so both ends need it. The platform keeps a hash

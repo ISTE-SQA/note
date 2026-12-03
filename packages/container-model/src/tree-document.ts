@@ -4,7 +4,7 @@
 import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 
 /**
- * The containment tree as a Loro movable tree (Note.md D2, §3.2; ADR 0003).
+ * The containment tree as a Loro movable tree (ADR 0003).
  *
  * ### What a tree document covers
  *

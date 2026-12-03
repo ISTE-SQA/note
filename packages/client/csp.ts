@@ -1,7 +1,7 @@
 import type { Plugin } from "vite";
 
 /**
- * The Content Security Policy that makes the plugin isolation claim true (Note.md §2.4.2, D4).
+ * The Content Security Policy that makes the plugin isolation claim true.
  *
  * Plugin code runs in the shell's own page. Everything that stops a compromised or merely careless
  * plugin from phoning home is in this string — `connect-src 'self'` is not a nicety, it is the entire
@@ -61,7 +61,7 @@ import type { Plugin } from "vite";
  *   a `srcdoc`, which `frame-src` never governed.
  *
  * There is deliberately **no** `'unsafe-eval'`, and there never will be: it would hand every plugin in
- * the page a string-to-code path, which is precisely what D4's isolation claim rests on not existing.
+ * the page a string-to-code path, which is precisely what the plugin isolation claim rests on not existing.
  */
 
 interface PolicyOptions {

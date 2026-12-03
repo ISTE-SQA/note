@@ -13,8 +13,8 @@ import { computed, onUnmounted, ref, watch } from "vue";
  * What `UiApi.embed` mounts: one embedded container, inside its own shadow root inside the embedding
  * plugin's.
  *
- * The access decision is the whole reason this exists rather than a bare `ContainerHost`. §3.3 is
- * explicit that an embed the user may not read shows a placeholder and **never leaks the title**, so
+ * The access decision is the whole reason this exists rather than a bare `ContainerHost`. An
+ * embed the user may not read shows a placeholder and **never leaks the title**, so
  * the container row is fetched first and a refusal stops here — before anything with a title in it
  * has been rendered, and before the target plugin has been asked to do anything.
  *
@@ -111,7 +111,7 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label ?? c
 
 /**
  * The location, as titles from the top down. The private root is dropped for the same reason the
- * sidebar does not draw it as a row (§3.2): it is the floor everything stands on, so naming it in
+ * sidebar does not draw it as a row: it is the floor everything stands on, so naming it in
  * every path says only "in your own account".
  */
 const location = computed(() =>
@@ -131,7 +131,7 @@ const captioned = computed(
 );
 
 /**
- * A **reference** (§7.1): the container as a badge — its icon, its name, and a click that opens it.
+ * A **reference**: the container as a badge — its icon, its name, and a click that opens it.
  *
  * Drawn here rather than by whoever asked for it, which is the point of `reference` being a render
  * mode: the icon comes from the type registry, the title from the container row, the access decision
@@ -200,7 +200,7 @@ watch(
     <div v-else class="note-embedded">
         <!--
             A button, not a heading with a link in it: the whole strip is the target, and its one
-            action is the shell's one door — open this container in a tab (§6.3).
+            action is the shell's one door — open this container in a tab.
 
             It is also the embed's **grip**. An embed inside a document is a block like a heading or a
             table and moves like one, and the caption is the part of it that is unambiguously chrome —
@@ -240,7 +240,7 @@ watch(
             :view-key="viewKey"
         />
         <!--
-            The one thing an embed is allowed to say about a container the reader may not see (§3.3):
+            The one thing an embed is allowed to say about a container the reader may not see:
             that there is one, and nothing else — not its title, not its type, not whether it is a
             refusal or a deletion, because telling those two apart tells the reader whether something
             they cannot see exists. Two lines rather than one so that the second can say what to do

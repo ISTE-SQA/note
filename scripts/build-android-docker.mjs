@@ -51,14 +51,24 @@ const app = join(root, "packages", "android", "app");
 const signing = join(app, "signing.properties");
 
 /**
- * **Where the key lives: `infra/tofu/`, beside the other things that must not be lost.** That
- * directory is gitignored where it matters and is the one that is backed up — the OpenTofu state,
- * the tfvars, the TLS key — so the signing key goes there too, as `android-signing.jks` and
- * `android-signing.properties`. A copy is staged into `packages/android/app/` for this one build,
- * where Gradle looks for it, and removed afterwards; `.dockerignore` keeps the originals out of the
- * context. A `signing.properties` already in `app/` (the devbox's arrangement) is used as it is.
+ * **Where the key lives: `infra/signing/`**, as `android-signing.jks` and `android-signing.properties`,
+ * gitignored and kept out of every build context. Lose it and no installed copy of the app can ever
+ * be upgraded again, so back that directory up. A copy is staged into `packages/android/app/` for this
+ * one build, where Gradle looks for it, and removed afterwards. A `signing.properties` already in
+ * `app/` (the devbox's arrangement) is used as it is.
+ *
+ * Until 2026-12-02 the key lived in `infra/tofu/`, beside the OpenTofu state, and that directory left
+ * the repository. A key still there is not used: this refuses to build rather than quietly building
+ * the debug variant.
  */
-const kept = join(root, "infra", "tofu");
+const kept = join(root, "infra", "signing");
+const old = join(root, "infra", "tofu", "android-signing.properties");
+if (!existsSync(signing) && !existsSync(join(kept, "android-signing.properties")) && existsSync(old)) {
+    console.error(
+        "The signing key is in infra/tofu/; move android-signing.jks and android-signing.properties to infra/signing/."
+    );
+    process.exit(1);
+}
 const staged = !existsSync(signing) && existsSync(join(kept, "android-signing.properties"));
 if (staged) {
     copyFileSync(join(kept, "android-signing.properties"), signing);

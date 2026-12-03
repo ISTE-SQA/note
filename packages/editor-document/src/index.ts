@@ -1,7 +1,7 @@
 import "./style.css";
 
 /**
- * The document editor core (`Note.md` §7.1, ADR 0001).
+ * The document editor core (ADR 0001).
  *
  * Reused, not copied: mail compose, chat compose, wiki rendering and the agent's chat input all take
  * the same editor with a different set of options. Anything that is specific to *documents* — the

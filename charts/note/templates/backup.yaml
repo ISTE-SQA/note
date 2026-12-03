@@ -1,0 +1,185 @@
+{{- if .Values.backup.enabled }}
+{{- $b := .Values.backup }}
+{{- $endpoint := $b.endpointURL | default (include "note.s3Endpoint" .) }}
+{{- if not $b.existingSecret }}
+{{- $s3 := include "note.s3Credentials" . | fromJson }}
+{{- if and $b.endpointURL (not (and $b.accessKeyId $b.secretAccessKey)) }}
+{{- fail "backup.endpointURL is an external store: give it its own credentials (backup.accessKeyId/secretAccessKey or backup.existingSecret)." }}
+{{- end }}
+# The archiver's and the blob copy's credentials, apart from note-app: an external store is a
+# different account, and the day it is one nothing else should have to move.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: note-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+type: Opaque
+data:
+  ACCESS_KEY_ID: {{ $b.accessKeyId | default $s3.id | b64enc | quote }}
+  SECRET_ACCESS_KEY: {{ $b.secretAccessKey | default $s3.secret | b64enc | quote }}
+---
+{{- end }}
+{{- if not $b.endpointURL }}
+{{- /*
+The backup bucket, before anything archives into it: with the bucket missing every WAL archive
+fails, Postgres cannot recycle unarchived segments, and pg_wal fills the volume — an outage on a
+timer. rclone, not ensure-bucket.js, because that CLI needs DATABASE_URL and creating a bucket does
+not. `rclone mkdir` succeeds on a bucket that exists.
+*/}}
+{{- $pod := include "note.job.ensureBackupBucket.pod" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "note.jobName" (list . "ensure-backup-bucket" $pod) }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+spec:
+  {{- include "note.jobSpec" (dict "root" . "backoffLimit" 6) | nindent 2 }}
+  template:
+    {{- $pod | nindent 4 }}
+---
+{{- end }}
+{{- if .Values.postgres.enabled }}
+# Where the WAL archive and base backups live. Retention belongs to the store, not the Cluster.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: note-backups
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  retentionPolicy: {{ $b.retention | quote }}
+  configuration:
+    destinationPath: {{ printf "s3://%s/postgres" $b.bucket | quote }}
+    endpointURL: {{ $endpoint | quote }}
+    s3Credentials:
+      accessKeyId:
+        name: {{ include "note.backupSecretName" . }}
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: {{ include "note.backupSecretName" . }}
+        key: SECRET_ACCESS_KEY
+    # gzip over snappy: written once, read on the worst day; size matters more than speed.
+    wal:
+      compression: gzip
+      maxParallel: 2
+    data:
+      compression: gzip
+      jobs: 1
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: note-pg-nightly
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  # Six fields, seconds first (robfig cron).
+  schedule: {{ $b.schedule | quote }}
+  # A base backup now: until one exists the archived WAL has nothing to replay onto.
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: note-pg
+  # Without these the backup uses the in-tree method, which this Cluster does not have, and fails.
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+---
+{{- end }}
+{{- /*
+The blob store, copied to the same place. `copy`, never `sync`: blobs are content-addressed and
+append-only, so a copy at any moment is correct, and a delete must not reach the backup. Remotes
+are defined by RCLONE_CONFIG_* variables, never a connection string — rclone splits that on `:`
+and echoes it, secret included, into its error message.
+*/}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: note-rustfs-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  schedule: {{ $b.rustfsSchedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "note.labels" . | nindent 8 }}
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "note.podLabels" (list . "rustfs-backup") | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          {{- include "note.scheduling" . | nindent 10 }}
+          containers:
+            - name: sync
+              image: {{ $b.rcloneImage | quote }}
+              # rclone declares no USER; it needs no account, so the conventional nonroot uid.
+              {{- include "note.containerSecurityContext" 65532 | nindent 14 }}
+              command: ["rclone", "copy", "src:$(SRC_BUCKET)", "dst:$(DST_BUCKET)/blobs"]
+              args: ["--stats-one-line", "--stats", "1m", "--transfers", "8", "--checkers", "16"]
+              env:
+                - name: SRC_BUCKET
+                  value: {{ .Values.s3.bucket | quote }}
+                - name: DST_BUCKET
+                  value: {{ $b.bucket | quote }}
+                - name: RCLONE_CONFIG_SRC_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_SRC_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_SRC_ENDPOINT
+                  value: {{ include "note.s3Endpoint" . | quote }}
+                - name: RCLONE_CONFIG_SRC_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_DST_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_DST_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_DST_ENDPOINT
+                  value: {{ $endpoint | quote }}
+                - name: RCLONE_CONFIG_DST_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_SRC_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "note.appSecretName" . }}
+                      key: S3_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "note.appSecretName" . }}
+                      key: S3_SECRET_ACCESS_KEY
+                - name: RCLONE_CONFIG_DST_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "note.backupSecretName" . }}
+                      key: ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_DST_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "note.backupSecretName" . }}
+                      key: SECRET_ACCESS_KEY
+              resources:
+                {{- toYaml $b.rcloneResources | nindent 16 }}
+              # Transfer state goes under the temp directory; the root filesystem is read-only.
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 256Mi
+{{- end }}

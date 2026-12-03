@@ -12,8 +12,8 @@ import { buildApp, type App } from "../src/http/app.js";
 import type { NotificationEmission } from "../src/shell/notifications.js";
 
 /**
- * The shell's server half (Milestone 5): view groups with their pane layouts (Note.md §6.1, §6.3) and
- * notifications (§9).
+ * The shell's server half (Milestone 5): view groups with their pane layouts and
+ * notifications.
  *
  * Two things are worth proving here and neither is CRUD. A **layout** arrives as `jsonb` from a
  * browser, so the tree invariants have to be checked before it is stored rather than survived on the

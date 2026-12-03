@@ -92,7 +92,7 @@ export async function signAccessToken(config: Config, claims: AccessTokenInput):
 }
 
 /**
- * The credential the render service drives its headless browser with (D13, ADR 0006). Minted only
+ * The credential the render service drives its headless browser with (ADR 0006). Minted only
  * after the requester's `view` permission on `containerId` has been checked, and short-lived: it is a
  * bearer token sitting in a process whose whole job is to execute plugin code against remote content.
  *

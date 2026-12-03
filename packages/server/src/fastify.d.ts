@@ -62,7 +62,7 @@ declare module "fastify" {
         changes: ChangeFeed;
         /** Containers, pushed to open sockets (ADR 0103). */
         containerPush: ContainerPush;
-        /** What is pushed to one person rather than to the readers of a container (Note.md §9). */
+        /** What is pushed to one person rather than to the readers of a container. */
         notify: NotifyHub;
         containerTypes: ContainerTypeRegistry;
         /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */
@@ -91,15 +91,15 @@ declare module "fastify" {
         /** The desktop installers this instance serves, and the feed the app updates from (ADR 0101). */
         releases: ReleaseService;
         exportService: ExportService;
-        /** Per-user view groups and their pane layouts (§6.1, §6.3). */
+        /** Per-user view groups and their pane layouts. */
         viewGroups: ViewGroupService;
         notifications: NotificationService;
         push: PushService;
-        /** The agent's chats: the message tree behind every `chat` container (§8.1). */
+        /** The agent's chats: the message tree behind every `chat` container. */
         chats: ChatService;
         /** Whatever answers a turn — LiteLLM in a deployment, the mock provider in development. */
         llmProvider: LlmProvider;
-        /** The runner, the subscriptions and the node catalogue (§8.2, ADR 0037). */
+        /** The runner, the subscriptions and the node catalogue (ADR 0037). */
         workflows: Workflows;
         /** Writing a graph from a description of one (ADR 0057) — the assistant's door onto a canvas. */
         workflowAuthoring: WorkflowAuthoring;
@@ -107,12 +107,12 @@ declare module "fastify" {
         requireUser: preHandlerHookHandler;
         /** preHandler: `requireUser` plus an admin role check. */
         requireAdmin: preHandlerHookHandler;
-        /** preHandler: rejects with 401 unless a valid plugin service token is present (D9). */
+        /** preHandler: rejects with 401 unless a valid plugin service token is present. */
         requirePluginService: preHandlerHookHandler;
         /**
          * preHandler: accepts either an access token or a plugin service token, and populates
          * `principal` or `service` accordingly. For the container routes both a browser and a plugin
-         * backend call (D9).
+         * backend call.
          */
         requireUserOrService: preHandlerHookHandler;
         /**

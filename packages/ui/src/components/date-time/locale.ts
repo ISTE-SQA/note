@@ -8,8 +8,8 @@
  * `Intl.Locale.getWeekInfo` knows this for every locale the browser ships, so the alternative — a
  * constant Monday, or a list of countries in this file — would be a worse copy of data the platform
  * is already carrying. It is recent enough to need a fallback, and Monday is the right one: the
- * platform's users are in Germany (`Note.md` §7.6's Exchange host is a German university), and a
- * calendar that starts the week on Sunday there reads as somebody else's product.
+ * platform's users are in Germany, and a calendar that starts the week on Sunday there reads as
+ * somebody else's product.
  */
 export function weekStartsOn(locale: string): number {
     try {

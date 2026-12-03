@@ -4,7 +4,7 @@ import { renderMarkdown, type MentionRenderer, type RenderOptions } from "./node
 import { computed, h } from "vue";
 
 /**
- * Rendered markdown, read-only — the `embed` render mode of the container contract (§5), the
+ * Rendered markdown, read-only — the `embed` render mode of the container contract, the
  * exportable projection, and the way the agent's answers are shown.
  *
  * Deliberately not the editor with `readonly: true`. An embedded document must not carry an editor's

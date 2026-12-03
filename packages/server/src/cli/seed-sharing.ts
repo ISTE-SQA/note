@@ -284,7 +284,7 @@ async function findUser(
 /**
  * The other person, invited the short way.
  *
- * Accounts are invitation-only (D15) and this skips that door, which is the one liberty the command
+ * Accounts are invitation-only and this skips that door, which is the one liberty the command
  * takes: it is a development fixture, it names itself in the log, and going through the invitation
  * flow would mean minting a token and redeeming it to arrive at exactly this row.
  */

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Puts a set of drawings into a running development instance, so the Excalidraw plugin (§7.4) can be
+ * Puts a set of drawings into a running development instance, so the Excalidraw plugin can be
  * looked at against scenes that use each of its parts rather than against an empty canvas.
  *
  * ```
@@ -17,10 +17,10 @@
  *
  * - **Architecture sketch** — shapes, hand-written labels, a curve, an arrow and a coloured canvas.
  *   The ordinary case, and the one that shows whether the fonts and the theme arrived.
- * - **Embeds on a canvas** — a container mounted *inside* an element (`embeddable`, the thing §7.4
- *   asks for) next to the same container dropped with shift, which is a reference. Both point at real
- *   containers, so the embed renders a live document and the reference opens a pane when clicked.
- * - **Photo on a canvas** — an image whose bytes are a platform blob (§3.4), not base64 in the
+ * - **Embeds on a canvas** — a container mounted *inside* an element (`embeddable`) next to the same
+ *   container dropped with shift, which is a reference. Both point at real containers, so the embed renders a
+ *   live document and the reference opens a pane when clicked.
+ * - **Photo on a canvas** — an image whose bytes are a platform blob, not base64 in the
  *   document. Opening it in a second browser is what proves the picture travels.
  * - **About the sketch** — a *document* that embeds the first drawing, which is the other direction:
  *   a drawing inside a page renders as a scaling SVG rather than as a live canvas.
@@ -288,7 +288,7 @@ async function seedSketch(homeId) {
                     fillStyle: "hachure"
                 }),
                 label("sketch-ellipse-text", 405, 240, "reconcile()", { size: 18, colour: "#2b8a3e" }),
-                label("sketch-note", 120, 520, "Nobody resolves a conflict by hand — D14, and §1.", {
+                label("sketch-note", 120, 520, "Nobody resolves a conflict by hand.", {
                     size: 16,
                     colour: "#868e96",
                     align: "left"
@@ -380,7 +380,8 @@ async function seedPhoto(homeId) {
                     "photo-note",
                     120,
                     380,
-                    "The bytes are a platform blob (§3.4). The document holds\nonly its id, so a peer fetches the picture rather than the base64.",
+                    "The bytes are a platform blob. The document holds\n" +
+                        "only its id, so a peer fetches the picture rather than the base64.",
                     {
                         size: 16,
                         colour: "#868e96",

@@ -33,8 +33,7 @@ import { previewText } from "../lib/preview";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right
- * (§7.7).
+ * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right.
  *
  * The same component draws both, because they are the same thing at two scopes — the server's view is
  * the whole rail, a section's view is that section's rows and nothing else. That is what makes the
@@ -42,7 +41,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * know, rather than a label on a group of rows.
  *
  * The **conversation is drawn here**, inside this view, rather than by asking the shell for a second
- * pane — the same line the mail list draws (§7.6). A plugin arranging its own surface is entitled to;
+ * pane — the same line the mail list draws. A plugin arranging its own surface is entitled to;
  * a plugin deciding where its successor goes in the shell's layout is not.
  *
  * **A pane too narrow for two columns shows one**: the room over the rail, the way a phone does chat,

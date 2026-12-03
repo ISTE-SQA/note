@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The tree's expansion state, which is a set of ids and therefore exactly as good as the ids put in
- * it. A link (§2.3) is where that bites: it is a second row for a container that lives somewhere
+ * it. A link is where that bites: it is a second row for a container that lives somewhere
  * else, and the two rows are not the same row.
  */
 

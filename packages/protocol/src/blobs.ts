@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "./ids.js";
 
 /**
- * Blobs (Note.md §3.4, §7.2). Bytes live in object storage; this is everything the browser is allowed
+ * Blobs. Bytes live in object storage; this is everything the browser is allowed
  * to know about them — which does not include that object storage exists (ADR 0005).
  *
  * Every byte travels through the platform, in both directions. The browser hashes a file, asks
@@ -65,7 +65,7 @@ export const createUploadRequestSchema = z.object({
     /** What a container holding several blobs means by this one. */
     role: z.string().min(1).max(60).default("content"),
     /**
-     * Ingested content is unsafe until a human says otherwise (§3.4). A browser upload is a human
+     * Ingested content is unsafe until a human says otherwise. A browser upload is a human
      * saying otherwise; a mail plugin storing an attachment passes `unsafe`.
      */
     safety: z.enum(blobSafetyLevels).default("safe")
@@ -97,7 +97,7 @@ export const uploadTicketSchema = z.object({
 export type UploadTicket = z.infer<typeof uploadTicketSchema>;
 
 /**
- * The `safe`/`unsafe` override (§7.2). Requires `edit` on a container that references the blob — the
+ * The `safe`/`unsafe` override. Requires `edit` on a container that references the blob — the
  * flag travels with the bytes, so clearing it on a mail attachment clears it everywhere those exact
  * bytes appear, which is the intended meaning of "I have looked at this file".
  */

@@ -11,7 +11,7 @@ import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
- * Who else is in the room being made — picked from the people this server has already mirrored (§7.9).
+ * Who else is in the room being made — picked from the people this server has already mirrored.
  *
  * From the mirror rather than from RocketChat's own user search, and that is a deliberate limit: the
  * mirror holds the people this account shares a room with, which is very nearly always who somebody

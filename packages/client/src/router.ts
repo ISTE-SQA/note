@@ -44,7 +44,7 @@ const routes: RouteRecordRaw[] = [
      */
     {
         /**
-         * What the render service points its headless browser at (D13, ADR 0006): one container, its
+         * What the render service points its headless browser at (ADR 0006): one container, its
          * exportable projection, no shell around it. `public` because the session comes from the
          * `token` query parameter rather than from a refresh cookie — that browser has none.
          */

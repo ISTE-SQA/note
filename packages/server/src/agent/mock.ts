@@ -2,7 +2,7 @@ import type { AgentModel } from "@note/protocol";
 import type { LlmProvider, LlmRequest, ProviderEvent } from "./provider.js";
 
 /**
- * The development default (PLAN M6.1): a provider that answers without a model behind it.
+ * The development default (M6.1): a provider that answers without a model behind it.
  *
  * It exists for two reasons and is scoped to exactly those. A laptop has no GPU, and the end-to-end
  * suite must be able to assert that a turn streams, calls a tool and settles into the transcript

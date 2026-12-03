@@ -177,7 +177,7 @@ test.describe("the shell", () => {
         await signIn(page);
         await openFixtures(page, first);
 
-        // A single click is a *preview* tab (§6.3): italic, and replaced by the next preview rather
+        // A single click is a *preview* tab: italic, and replaced by the next preview rather
         // than accumulating. So opening the second one this way must leave exactly one tab behind.
         await row(page, first).click();
         await expect(tab(page, first)).toHaveAttribute("data-preview", "true");
@@ -460,7 +460,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * One drop, one outcome (§6.3). A document takes a container dropped into its body — as a
+     * One drop, one outcome. A document takes a container dropped into its body — as a
      * *reference*, unless shift asks for an embed — so the pane keeps only its border strip for
      * splitting, and a drop that splits must not also leave a badge behind, which is what the count at
      * the end is watching.
@@ -592,7 +592,7 @@ test.describe("the shell", () => {
         // saw 0 of an expected 2.
         //
         // **By what it points at, not by its name.** A link carries no title of its own — it resolves
-        // one from its target (§2.3) — so it is stored with an empty title and only the *tree* knows
+        // one from its target — so it is stored with an empty title and only the *tree* knows
         // what to call it. Filtering this listing by name therefore finds the document and never the
         // link, which reads as the drop having done nothing at all. It had done it every time.
         await expect
@@ -722,7 +722,7 @@ test.describe("the shell", () => {
 
         await tab(page, title).getByTestId("layout-tab-close").click();
 
-        // §6.1: a workspace is the things you have open, so one with nothing in it is nothing. The
+        // A workspace is the things you have open, so one with nothing in it is nothing. The
         // last tab closing closes it — including the last workspace — and what is left is the
         // new-workspace page, which the rail's `+` stands for and is drawn as current.
         await expect(page.getByTestId("rail-view-group")).toHaveCount(0);
@@ -737,7 +737,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * The three closes every editor has, on the strip's own menu (§6.3).
+     * The three closes every editor has, on the strip's own menu.
      *
      * Through the menu rather than through the store, because the interesting part is not the tree
      * operation — `packages/client/test/layout.test.ts` has that — but that a tab is both a context
@@ -771,13 +771,13 @@ test.describe("the shell", () => {
         await tab(page, titles[1]).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Close all" }).click();
 
-        // The last tab of the only pane, so §6.1 applies: the workspace goes with it.
+        // The last tab of the only pane, so the workspace goes with it.
         await expect(page.getByTestId("layout-tab")).toHaveCount(0);
         await expect(page.getByTestId("rail-view-group")).toHaveCount(0);
     });
 
     /**
-     * The rail's half of the same idea (§6.1): middle-click closes a workspace, and the menu closes
+     * The rail's half of the same idea: middle-click closes a workspace, and the menu closes
      * the others in one go.
      *
      * **Without asking**, since 2026-09-20. It used to ask whenever more than one was closing and any
@@ -939,7 +939,8 @@ test.describe("the shell", () => {
 
         // The editor is inside the container instance's shadow root. Typing into it proves the focus
         // really is in CodeMirror — which binds Ctrl-K itself (`deleteToLineEnd`), so this is the
-        // exact collision §2.4.4 is about.
+        // exact collision the shell's global key layer is for: a plugin's editor never swallows a
+        // global shortcut.
         const editor = page.locator("[data-slot=note-editor] .cm-content");
         await expect(editor).toBeVisible({ timeout: 20_000 });
         await editor.click();
@@ -956,7 +957,7 @@ test.describe("the shell", () => {
     });
 
     /**
-     * **Double-tap Shift opens the palette** (§6.1) — the quickest door to "open something".
+     * **Double-tap Shift opens the palette** — the quickest door to "open something".
      *
      * Worth a browser to assert, because the tap is not a chord and nothing about it is ordinary: it
      * is a *state machine* over bare modifier presses and releases (`lib/keybindings.ts`) that fires
@@ -1165,10 +1166,10 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("corner-agent")).toBeVisible();
         await page.keyboard.press("Alt+a");
 
-        // The shell captures the tap globally (§6.1) and a tab is what answers it (§8.1). Focus is
+        // The shell captures the tap globally and a tab is what answers it. Focus is
         // the other half: somebody who reaches for a shortcut wants to type, not to click into a box.
         await expect(page.getByTestId("chat-draft")).toBeVisible({ timeout: 5_000 });
-        // The composer is the document editor now (§8.1), so what takes focus is CodeMirror's
+        // The composer is the document editor now, so what takes focus is CodeMirror's
         // contenteditable inside the host that carries the test id, not the host itself.
         await expect(page.getByTestId("agent-composer").locator(".cm-content")).toBeFocused();
     });
@@ -2312,7 +2313,7 @@ test.describe("the shell", () => {
     /**
      * A draft written somewhere else turns up in the box, without reopening the room.
      *
-     * An unsent chat message is a container (§7.7), made the moment somebody engages with the
+     * An unsent chat message is a container, made the moment somebody engages with the
      * composer. The composer looked for it **once**, when the room was opened — so a window that had
      * the room open before anybody started typing sat there showing the inert placeholder while the
      * container existed and its document was syncing. Closing and reopening the room found it, and

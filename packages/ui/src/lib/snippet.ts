@@ -9,7 +9,7 @@
  * because a snippet is the one field the UI renders as markup rather than as text.
  *
  * Here rather than in either plugin because it is needed by both — the document reads its markdown
- * source, the file reads a PDF's text layer — and a plugin may never import another (§2.5).
+ * source, the file reads a PDF's text layer — and a plugin may never import another.
  */
 
 /** Either side of a match, in characters. Enough to see the phrase; short enough for one row. */

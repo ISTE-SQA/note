@@ -5,7 +5,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import { ref } from "vue";
 
 /**
- * The printable projection of a calendar (§5): the entries as an agenda, grouped by day.
+ * The printable projection of a calendar: the entries as an agenda, grouped by day.
  *
  * Not the month grid. A grid printed to A4 is six rows of cells with three words in each and the
  * rest of the appointment cut off — the picture survives and the information does not. An agenda

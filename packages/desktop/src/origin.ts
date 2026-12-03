@@ -36,7 +36,7 @@ import { fetchUpstream } from "./origin/walk.js";
  * Everything about the design follows from one thing: the shell must go on believing it is a page on
  * a server, because that belief is what the rest of the product is built on.
  *
- * - `connect-src 'self'` (D4) stays literally true, so plugin isolation in the desktop app is the
+ * - `connect-src 'self'` stays literally true, so plugin isolation in the desktop app is the
  *   same claim it is in a browser, verified by the same CSP.
  * - Blobs and plugin assets are already same-origin (ADR 0005), so they come through here too and
  *   there is exactly one place to add a cache.

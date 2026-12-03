@@ -7,10 +7,8 @@
 # Runtime dependencies are still installed per deployable, with `npm ci --workspace`, so sharing the
 # build does not mean sharing the tree that ships.
 #
-# It uses no BuildKit-only syntax — no `# syntax=` directive, no `RUN --mount=type=cache`. The
-# release images are built by kaniko (`.gitlab-ci.yml`, and ADR 0129: the runner is unprivileged, so
-# no builder that has to mount anything works there), and a cache mount is a parse error to it rather
-# than a slower build.
+# It uses no BuildKit-only syntax (no `# syntax=` directive, no `RUN --mount=type=cache`), so any
+# builder takes it. The release images are built by `scripts/release-images.sh` (ADR 0129).
 #
 # Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
 # binding per libc. A musl builder feeding a glibc runtime is the kind of mistake that only shows up
@@ -301,7 +299,7 @@ COPY infra/docker/check-runtime-deps.mjs /opt/
 RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/plugins/${PLUGIN}
 
 USER node
-# The deployment sets no `command` of its own (`infra/tofu/plugin-services.tf`), so this line is the
+# The deployment sets no `command` of its own, so this line is the
 # one place that says what a service image runs, and an older image keeps running what it shipped.
 CMD ["sh", "-c", "exec node --enable-source-maps packages/plugins/$PLUGIN/lib/service.js"]
 

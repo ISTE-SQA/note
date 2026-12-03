@@ -5,7 +5,7 @@ import type { ContainerNavigation } from "./navigation.js";
 import type { ContainerSearchProvider } from "./search.js";
 
 /**
- * What a frontend plugin exports (Note.md §2.3). The platform imports the plugin's ESM entry through
+ * What a frontend plugin exports. The platform imports the plugin's ESM entry through
  * its own asset proxy and expects the module's default export to be a {@link NotePlugin}.
  *
  * Everything the plugin may do arrives through {@link PluginContext} or {@link ContainerContext}.
@@ -126,7 +126,7 @@ export interface ContainerAction {
 }
 
 /**
- * A capability this container type provides to other plugins (§2.5). The declaration in the manifest
+ * A capability this container type provides to other plugins. The declaration in the manifest
  * is what the platform advertises; this is the implementation it routes calls to.
  */
 export interface Capability extends CapabilityDeclaration {
@@ -220,7 +220,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * The component mounted into the shadow root the platform creates for each instance. It receives
      * a single `ctx` prop of type {@link ContainerContext}; nothing else is injected.
      *
-     * Optional, for the one case §2.3 describes: a **structural** type is a place rather than a thing,
+     * Optional, for one case: a **structural** type is a place rather than a thing,
      * the shell expands it instead of opening it, and one with nothing to say when embedded says
      * nothing by omitting this. A mail account and a chat server are both that shape — their whole
      * content is what is under them, and a pane titled after a folder with the folder's own contents
@@ -350,7 +350,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     children?(ctx: ContainerContext): AsyncIterable<ContainerRef>;
     /**
-     * Plain-text projection for the AI agent and the search index (Note.md §5).
+     * Plain-text projection for the AI agent and the search index.
      *
      * Required of a type this plugin **declared**, because nothing else can read a layout only it
      * understands. Omitted by one it merely `renders` — a platform type (ADR 0052) —
@@ -360,7 +360,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     toText?(ctx: ContainerContext): Promise<string>;
     /**
-     * **What this container can be turned into**, best first (§5.2, D13).
+     * **What this container can be turned into**, best first.
      *
      * A function rather than a constant, and per container rather than per type, because for half the
      * interesting types the answer is not knowable in advance: a `file`'s best export is its own
@@ -389,14 +389,14 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     toExportable?(ctx: ContainerContext): Promise<Component>;
     /**
-     * The bytes, for a format that is not a picture of anything (§5.2).
+     * The bytes, for a format that is not a picture of anything.
      *
      * An event *is* an iCalendar object, a diagram *is* an SVG, a file *is* its own bytes — and each
      * of those was previously exported as a photograph of a view of itself, which is a plausible file
      * that is not a copy of the thing. This is the door for the real answer.
      *
-     * It runs **on the export page in the render service's browser**, not in the tab that asked, for
-     * exactly D13's reason: an export must work with nobody watching, so a workflow that mails a
+     * It runs **on the export page in the render service's browser**, not in the tab that asked,
+     * because an export must work with nobody watching, so a workflow that mails a
      * report and an agent that exports a diagram reach the same code a person's button does. A type
      * whose bytes need its layout engine therefore still has one.
      *
@@ -423,7 +423,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      *
      * Runs in the sending tab, not on the export page: it is a read of the container's own data, and
      * nothing about it needs a browser that is not already open. Only a composer asks — see
-     * `exportEmbeds`' `inline` — so D13's "an export must work with nobody watching" is untouched.
+     * `exportEmbeds`' `inline` — so the rule that an export must work with nobody watching is untouched.
      */
     toMessage?(ctx: ContainerContext): Promise<MessagePart | undefined>;
     actions?: ContainerAction[];

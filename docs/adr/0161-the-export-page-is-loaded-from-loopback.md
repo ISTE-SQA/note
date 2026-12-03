@@ -61,7 +61,7 @@ is that origin.
   routes, but a page has no business on that prefix. The check is made on the path as the platform
   will read it: dot segments resolved, percent-decoding applied and repeated slashes collapsed. So
   `/api/%69nternal` and `/api//internal` are refused too.
-- **OpenTofu always sets it**, to `http://note-client.<namespace>.svc.cluster.local`. Staying inside
+- **A deployment sets it**, to `http://note-client.<namespace>.svc.cluster.local`. Staying inside
   the cluster is right on any instance, not only one on a private CA.
 
 The server is unchanged, and so is the job's URL. An older renderer keeps working against a newer
@@ -70,12 +70,12 @@ server, and the reverse.
 ## Consequences
 
 - **Exports on a private CA or a hosts-file name work** once the render image and the Deployment carry
-  this. That means a release tag and an apply, because the renderer is an image.
+  this. That means a release tag and a deploy, because the renderer is an image.
 - **The export page no longer passes through the gateway.** The gateway's body-size and timeout
   policies do not apply to it. The page only reads, and the result goes back over `API_ORIGIN` as it
   always has.
-- **The render pod must be able to reach `note-client`.** No NetworkPolicy exists in `infra/tofu`
-  today. If one is added, it must allow this.
+- **The render pod must be able to reach `note-client`.** A NetworkPolicy in the deployment must
+  allow this.
 - **The page's origin is no longer `PUBLIC_ORIGIN`.** Nothing reads that origin in the page. If a
   plugin's exportable projection ever builds an absolute link from `window.location`, it will point at
   loopback. None does today.

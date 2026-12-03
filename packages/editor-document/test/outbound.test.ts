@@ -5,7 +5,7 @@ import { defaultExportOffers, type ExportOffer } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
- * What happens to an embedded container when the text it is in leaves this product (§7.6, §7.7).
+ * What happens to an embedded container when the text it is in leaves this product.
  *
  * Three properties, and the third is the one that keeps being got wrong. An embed must not arrive in
  * somebody's inbox or transcript as the literal `!embed[019ff…]`; a **reference** must not become an
@@ -151,7 +151,7 @@ describe("what leaves with a message", () => {
 });
 
 /**
- * Which file an embed leaves as (§5.2).
+ * Which file an embed leaves as.
  *
  * The old answer was `png`, hard-coded at both call sites, and it was wrong for everything that is
  * already a file: an event went as a photograph of an event card, a PDF as a screenshot of its first

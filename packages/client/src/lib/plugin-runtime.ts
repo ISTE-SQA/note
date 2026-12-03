@@ -8,7 +8,7 @@ import * as vue from "vue";
  * A plugin's build rewrites `import { ref } from "vue"` into a read from `globalThis.__noteRuntime`,
  * because two Vue instances in one page cannot patch each other's VNodes and the browser cannot
  * resolve a bare specifier in a dynamically imported module without an import map — and an inline
- * `<script type="importmap">` needs the `script-src` hole the CSP in §2.4 exists to close.
+ * `<script type="importmap">` needs the `script-src` hole the shell's CSP exists to close.
  *
  * `loro-crdt` is shared for a related but worse reason. The shell owns the WASM instance behind every
  * `LoroDoc` it hands out through `DocumentHandle`, and the document editor constructs `Cursor`

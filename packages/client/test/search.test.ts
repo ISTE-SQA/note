@@ -82,7 +82,7 @@ describe("query serialisation", () => {
     });
 
     it("passes websearch syntax through untouched", () => {
-        // Quoted phrases, `or` and the exclusion prefix are the query language (D6), not user error.
+        // Quoted phrases, `or` and the exclusion prefix are the query language, not user error.
         expect(toSearchQuery('"exact phrase" or other -excluded', { types: [] }).q).toBe(
             '"exact phrase" or other -excluded'
         );

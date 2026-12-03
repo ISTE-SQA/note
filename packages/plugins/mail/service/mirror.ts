@@ -24,7 +24,7 @@ import { mendAccount } from "./mirror/mending.js";
 import { emptyMailboxUpstream, moveMailUpstream } from "./mirror/moves.js";
 
 /**
- * Mirroring a mailbox into the tree (§7.6): account → folder → conversation → message, all of them
+ * Mirroring a mailbox into the tree: account → folder → conversation → message, all of them
  * containers created through the platform's API like anything else.
  *
  * **A mail is a conversation from the first one** (ADR 0027). A thread used to be built only when
@@ -41,14 +41,14 @@ import { emptyMailboxUpstream, moveMailUpstream } from "./mirror/moves.js";
  * splits every conversation you take part in down the middle: your half in one place, theirs in
  * another, neither of them the conversation. So a message joins its conversation wherever that
  * conversation already is, and the folder it physically arrived in gets a **link** to it — the
- * platform's own second-name-for-a-container (§2.3), which opens, drags and reveals like the thing it
+ * platform's own second-name-for-a-container, which opens, drags and reveals like the thing it
  * points at. One mail, one container, in as many folders as the server put it.
  *
  * **The containers are the state.** This service keeps nothing across a restart — no cursor file, no
  * database — because the platform already holds the answer to every question it needs: which folders
  * exist, which messages are already here, and how far each folder has been read (`config.lastUid`).
- * That is what makes the service disposable, which D9 asks for and which a poller that remembered
- * things would quietly stop being.
+ * That is what makes the service disposable, which a plugin service is meant to be and which a poller that
+ * remembered things would quietly stop being.
  *
  * **Nothing bulk-loads.** A folder seen for the first time yields its most recent `recent` messages
  * and no more; afterwards only what has arrived since. The risk register's line about melting the

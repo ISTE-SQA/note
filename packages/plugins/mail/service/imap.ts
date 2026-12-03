@@ -24,7 +24,7 @@ import { senderName } from "./provider.js";
 import { toMessage } from "./parsed-mail.js";
 
 /**
- * IMAP and SMTP behind {@link MailProvider} (D11). The only file in the plugin that knows either
+ * IMAP and SMTP behind {@link MailProvider}. The only file in the plugin that knows either
  * protocol exists.
  *
  * **The body becomes markdown at this edge** (`parsed-mail.ts`), and that is a deliberate placement.
@@ -65,7 +65,7 @@ import { toMessage } from "./parsed-mail.js";
  *
  * Not a performance tuning number: it is the bound between a search box and somebody else's IMAP
  * server. An account with a folder per year and a folder per project has dozens, and a search that
- * selected every one of them on every query is the thing §7.7's "never a sync-all path" is about,
+ * selected every one of them on every query is the sync-all path a mirror never takes,
  * arrived at through a different door.
  */
 const maxSearchFolders = 8;
@@ -112,7 +112,7 @@ function orderedForSearch(folders: MailFolder[]): string[] {
  * **Refused in production**, the way the server refuses its development `AUTH_SECRET` outside
  * development: both switches exist so a laptop can run the stack, and either one left on in a
  * deployment hands the account's password to whoever sits on the path. Plugin services are deployed
- * with `NODE_ENV=production` (`infra/tofu/plugin-services.tf`), so that is the marker. The service
+ * with `NODE_ENV=production`, so that is the marker. The service
  * asks once at startup so a misconfigured pod never comes up, and every connection asks again so a
  * provider used outside the service cannot skip it.
  */
@@ -592,7 +592,7 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
-     * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6), and files the copy.
+     * Sends, as **mail-safe HTML** plus a plain-text alternative, and files the copy.
      *
      * The HTML comes from the platform's own markdown-to-HTML projection — the same one the clipboard
      * uses, which is pure and therefore runs here in Node with no DOM. That matters more than it

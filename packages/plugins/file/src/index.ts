@@ -10,7 +10,7 @@ import { defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
- * The file container type (`Note.md` §7.2) — one uploaded file, viewed in the browser.
+ * The file container type — one uploaded file, viewed in the browser.
  *
  * The bundle imports Vue for its types only; the build rewrites it to the shell's instance (ADR 0004),
  * because two Vue runtimes cannot patch each other's VNodes. `pdfjs-dist` *is* bundled, worker
@@ -46,7 +46,7 @@ const file: ContainerTypeImpl = {
     },
 
     /**
-     * **A picture pasted into a page is not a file embedded in one** (§7.1).
+     * **A picture pasted into a page is not a file embedded in one**.
      *
      * Everything else this type holds is a thing with a life of its own — a contract, a scan, an
      * archive — and the card around it is the sentence that says so: here is a file, it is called
@@ -149,7 +149,7 @@ const file: ContainerTypeImpl = {
     },
 
     /**
-     * The text projection (§5).
+     * The text projection.
      *
      * It is the file name and the content type, and that is not a stub — it is the honest answer. The
      * *platform* extracts text from a blob (ADR 0005: the job that verifies the digest queues the
@@ -173,7 +173,7 @@ const file: ContainerTypeImpl = {
      * that is not a copy of the thing: embedding a PDF in a mail attached a *photograph of its first
      * page*, and a spreadsheet or a zip — which the viewer draws as a typed card with a download
      * button on it — attached a picture of that card. Nothing in the pipeline was broken; the pipeline
-     * had one answer and it was the wrong one here (§5.2).
+     * had one answer and it was the wrong one here.
      *
      * The offer is a question about **this container** and not about the type, which is the reason
      * `exportFormats` is a function: what a file's own content type is depends on what somebody
@@ -273,7 +273,7 @@ const file: ContainerTypeImpl = {
                 }
                 // The flag travels with the bytes, not with the container: marking this safe marks it
                 // safe everywhere those exact bytes appear, which is what "I have looked at this file"
-                // is supposed to mean (§3.4).
+                // is supposed to mean.
                 await ctx.blobs.setSafety(config.blobId, ctx.containerId, "safe");
                 ctx.ui.toast(`${config.filename} is marked safe`, { kind: "success" });
             }
@@ -284,7 +284,7 @@ const file: ContainerTypeImpl = {
         {
             ...manifest.containerTypes[0].capabilities[0],
             /**
-             * Bytes in, a file container out (§2.5).
+             * Bytes in, a file container out.
              *
              * The shell's sidebar calls this when external files are dropped onto a tree row, and a
              * mail plugin will call it when somebody saves an attachment. Neither of them knows that

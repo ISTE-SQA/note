@@ -38,8 +38,8 @@ const tsvector = customType<{ data: string; driverData: string }>({
 });
 
 /**
- * Identities and sessions, then containers, ACLs, CRDT storage and blobs. Search, notifications and
- * the plugin registry arrive with their milestones — see PLAN.md.
+ * Identities and sessions, then containers, ACLs, CRDT storage and blobs, then the tables built on
+ * them, each under a `// ---` heading of its own.
  *
  * Conventions:
  * - Primary keys are UUIDv7 generated in the application (`uuidv7()`), not by the database, so an id
@@ -89,7 +89,7 @@ export const users = pgTable(
 
 /**
  * One row per way a user can prove who they are. `local` rows exist for password accounts so that
- * adding OIDC later (D15) is a new row, not a migration of the user table.
+ * adding OIDC later is a new row, not a migration of the user table.
  */
 export const identities = pgTable(
     "identity",
@@ -143,7 +143,7 @@ export const sessions = pgTable(
     ]
 );
 
-/** Accounts are created by invitation only (D15); this is the whole of the signup path. */
+/** Accounts are created by invitation only; this is the whole of the signup path. */
 export const invites = pgTable(
     "invite",
     {
@@ -249,7 +249,7 @@ export const blobExtractionStatus = pgEnum("blob_extraction_status", ["pending",
 export const exportJobStatus = pgEnum("export_job_status", ["queued", "running", "done", "failed"]);
 /**
  * A container owns two CRDT documents at most: its own content, and — for a root — the movable tree
- * describing the hierarchy beneath it (Note.md §3.2). Both live in the same update/snapshot tables,
+ * describing the hierarchy beneath it. Both live in the same update/snapshot tables,
  * discriminated by this column, so compaction and loading are written once.
  */
 export const crdtDocKind = pgEnum("crdt_doc_kind", ["content", "tree"]);
@@ -289,7 +289,7 @@ export const containers = pgTable(
             .references(() => users.id, { onDelete: "restrict" }),
         /**
          * Set on a **link**: a container that is a second name for another one, somewhere else in the
-         * tree (§2.3). The row is real — it has a parent, a place among its siblings and an ACL of its
+         * tree. The row is real — it has a parent, a place among its siblings and an ACL of its
          * own — and everything else about it, its title, its icon and its content, is the target's.
          *
          * `on delete cascade`: a link to something that no longer exists is not a link, it is a hole.
@@ -425,7 +425,7 @@ export const containerFilterFields = pgTable("container_filter_field", {
 });
 
 /**
- * Embeds (Note.md §3.3). The edge also lives inside the source's CRDT document — that copy is what
+ * Embeds. The edge also lives inside the source's CRDT document — that copy is what
  * makes undo and copy-paste behave — and this table is the queryable mirror, for backlinks and for
  * refusing to hard-delete something that is still embedded somewhere.
  */
@@ -624,14 +624,14 @@ export const blobs = pgTable(
         supersededKey: text("superseded_key"),
         /**
          * `unsafe` for anything ingested from mail or chat: it is not auto-previewed until a human
-         * says otherwise (Note.md §3.4). A RocketChat account set to trust its files (`trustFiles`,
+         * says otherwise. A RocketChat account set to trust its files (`trustFiles`,
          * the default) is that human saying so in advance, for the whole server.
          */
         safety: blobSafety("safety").notNull().default("safe"),
         /** Incremented per referencing container; the orphan GC deletes objects that reach zero. */
         refcount: integer("refcount").notNull().default(0),
         /**
-         * The §5 text projection of the bytes — PDF text, OCR output — kept on the blob rather than on
+         * The text projection of the bytes — PDF text, OCR output — kept on the blob rather than on
          * the container so that the same file referenced from ten places is extracted once.
          */
         extractionStatus: blobExtractionStatus("extraction_status").notNull().default("pending"),
@@ -804,10 +804,10 @@ export const storageRecounts = pgTable("storage_recount", {
     recountedAt: timestamp("recounted_at", { withTimezone: true }).notNull().defaultNow()
 });
 
-// --- search (D6) -------------------------------------------------------------------------------------
+// --- search ------------------------------------------------------------------------------------------
 
 /**
- * One row per indexable container (Note.md §3.6). Maintained by a background job when a CRDT settles,
+ * One row per indexable container. Maintained by a background job when a CRDT settles,
  * when a container is renamed, and when a blob's text extraction finishes.
  *
  * The vector is a generated column: a stored `tsvector` that Postgres recomputes whenever `title` or
@@ -888,10 +888,10 @@ export const searchDocuments = pgTable(
  */
 export { searchTextConfig } from "@note/search-sql";
 
-// --- exports (D13) -----------------------------------------------------------------------------------
+// --- exports -----------------------------------------------------------------------------------------
 
 /**
- * A queued render (Note.md D13). The row is the job's public face — the client polls it, and a
+ * A queued render. The row is the job's public face — the client polls it, and a
  * workflow that exports a document reads it — while the queue entry itself lives in Redis and is
  * disposable. A render that finishes writes a blob and points at it here.
  */
@@ -910,7 +910,7 @@ export const exportJobs = pgTable(
         /**
          * What was asked for, as a MIME type. A picture the render service makes, or a format the
          * container type answers for itself — the platform does not distinguish, because only the
-         * type's own bundle knows which of the two any given MIME type is (§5.2).
+         * type's own bundle knows which of the two any given MIME type is.
          */
         mimeType: text("mime_type").notNull(),
         status: exportJobStatus("status").notNull().default("queued"),
@@ -930,7 +930,7 @@ export const exportJobs = pgTable(
 // --- the shell: view groups and notifications --------------------------------------------------------
 
 /**
- * One workspace of the side rail (Note.md §6.1, §6.3): a name, an icon, and the pane/tab tree the
+ * One workspace of the side rail: a name, an icon, and the pane/tab tree the
  * layout engine renders. Per user, because a layout is a way of working rather than a property of the
  * containers in it — two people opening the same directory see their own arrangements.
  *
@@ -950,7 +950,7 @@ export const viewGroups = pgTable(
         icon: text("icon"),
         /** A palette name, resolved per theme by the shell. See `container.color`. */
         color: text("color"),
-        /** Pinned is §6.1's "saved layout": it survives being closed. */
+        /** Pinned is a "saved layout": it survives being closed. */
         pinned: boolean("pinned").notNull().default(false),
         /** Whether the rail lists it among the open groups. */
         open: boolean("open").notNull().default(true),
@@ -968,7 +968,7 @@ export const viewGroups = pgTable(
 );
 
 /**
- * A notification (Note.md §9). Emitted by a plugin through the platform, persisted here, fanned out
+ * A notification. Emitted by a plugin through the platform, persisted here, fanned out
  * over the `notify` channel.
  *
  * Dedup is the unique index below: an emitter that syncs a mailbox every minute passes the same
@@ -1036,7 +1036,7 @@ export const notifications = pgTable(
 );
 
 /**
- * Per-source, per-kind mute (§9). A source is one workflow (ADR 0053), and `kind = '*'` mutes
+ * Per-source, per-kind mute. A source is one workflow (ADR 0053), and `kind = '*'` mutes
  * everything it sends — the switch the settings dialog offers.
  *
  * A muted emission is dropped rather than stored-and-hidden: the emitter is told it was accepted, and
@@ -1101,7 +1101,7 @@ export type PushDeviceRow = typeof pushDevices.$inferSelect;
 // --- plugins -----------------------------------------------------------------------------------------
 
 /**
- * The plugin registry (Note.md §2.3). A plugin is identified by a URL, but keyed by the reverse-DNS id
+ * The plugin registry. A plugin is identified by a URL, but keyed by the reverse-DNS id
  * its manifest claims: the URL is where it currently lives and may change, the id is what containers
  * were created by and must not.
  */
@@ -1129,7 +1129,7 @@ export const plugins = pgTable(
         /** A disabled plugin serves no assets, contributes no container types and cannot authenticate. */
         enabled: boolean("enabled").notNull().default(true),
         settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
-        /** SHA-256 of the service token (D9). Null until one is issued; the token is shown once. */
+        /** SHA-256 of the service token. Null until one is issued; the token is shown once. */
         serviceTokenHash: text("service_token_hash"),
         /**
          * The same token, **encrypted rather than hashed**, so the platform can present it when it
@@ -1149,8 +1149,8 @@ export const plugins = pgTable(
          * that setting at its default keeps getting.
          *
          * It is worth setting, because of how wide this credential is: a service token reaches every
-         * container of its declared types, belonging to everybody, with no ACL between it and them
-         * (D9). Nothing else in the system is both that broad and permanent.
+         * container of its declared types, belonging to everybody, with no ACL between it and them.
+         * Nothing else in the system is both that broad and permanent.
          */
         serviceTokenExpiresAt: timestamp("service_token_expires_at", { withTimezone: true }),
         createdAt,
@@ -1168,7 +1168,7 @@ export type PluginRow = typeof plugins.$inferSelect;
 
 // --- the agent's chats -------------------------------------------------------------------------------
 //
-// A chat's *transcript* is not here. It was `chat` and `chat_message` — §3.2's one exception to
+// A chat's *transcript* is not here. It was `chat` and `chat_message` — the one exception to
 // "content lives in a Loro document" — and it is now the container's own `chat@1` document, written
 // by `ChatService` through `CrdtService.mutate` and read by `container-model/chat-document.ts`.
 //
@@ -1475,7 +1475,7 @@ export const idempotencyRecords = pgTable(
 
 export type IdempotencyRecordRow = typeof idempotencyRecords.$inferSelect;
 
-// --- workflows (Note.md §8.2, ADR 0037) ------------------------------------------------------------
+// --- workflows (ADR 0037) ------------------------------------------------------------
 
 export const workflowRunState = pgEnum("workflow_run_state", ["running", "awaiting", "done", "error", "cancelled"]);
 

@@ -100,7 +100,7 @@ export function useMessageTexts(win: RoomWindow, threadOf: Ref<string | undefine
  * This used to ask for each message on its own, eight at a time. Forty messages is a page of this
  * transcript, so a page cost forty round trips and forty permission checks, and paging up cost forty
  * more; it is the whole of what "the chat takes seconds to load" measured, and what "countless small
- * requests" was looking at. `contents` asks for all of them together (§5, `ContainerApi.contents`).
+ * requests" was looking at. `contents` asks for all of them together (`ContainerApi.contents`).
  */
 async function loadBodies(state: TextsState, rows: Stored[]): Promise<void> {
     const { win, bodies, bodiesFailed } = state;

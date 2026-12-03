@@ -10,7 +10,7 @@ import { computed, ref, useTemplateRef } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * One plugin's settings section, generated from a schema in its manifest (§2.3, §6.4).
+ * One plugin's settings section, generated from a schema in its manifest.
  *
  * The fields themselves are `SchemaFields.vue` — the same component the configure dialog and a
  * workflow node's properties panel draw, because a generated form is one problem and the three

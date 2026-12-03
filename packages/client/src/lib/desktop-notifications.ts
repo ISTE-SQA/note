@@ -115,7 +115,7 @@ export function retractNotifications(ids: readonly string[] | "all"): void {
  * somebody watching the list the row is landing in. Everything else — the window behind a browser,
  * minimised, on another desktop, or in front of somebody reading a document — is the case this
  * feature exists for, and second-guessing it further would reinvent the mute settings that already
- * decide whether a notification happens at all (§9).
+ * decide whether a notification happens at all.
  */
 function worthSaying(context: { centreOpen: boolean }): boolean {
     return !(context.centreOpen && document.hasFocus());

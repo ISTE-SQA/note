@@ -2,7 +2,7 @@
 //
 // **A hand-written CommonJS file, on purpose**, and the only one in this package. A preload runs in
 // the renderer's process with `sandbox: true`, which is what keeps the page — where plugin code runs
-// (D4) — inside the operating system's sandbox. A sandboxed preload cannot be an ES module and
+// — inside the operating system's sandbox. A sandboxed preload cannot be an ES module and
 // cannot `require` anything but `electron`, so there is nothing for the TypeScript build to do here
 // beyond making the file longer. The same reasoning, and the same trade, as `packages/client/public/sw.js`.
 //

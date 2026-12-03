@@ -2,7 +2,7 @@ import type { WorkflowGraph, WorkflowNode } from "@note/protocol";
 import { defaultLabel, type NodeContext } from "./workflow-nodes.js";
 
 /**
- * A workflow as prose (Note.md §5, ADR 0036).
+ * A workflow as prose (ADR 0036).
  *
  * Every container type owes a text projection, and a graph's is not obvious: the thing on the screen
  * is boxes and wires, and the honest question is what a *reader* — the search index, the assistant,

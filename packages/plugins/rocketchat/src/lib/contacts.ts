@@ -10,7 +10,7 @@ import type {
 import { configText, type Container } from "@note/protocol";
 
 /**
- * The people on the chat servers, offered to the rest of the product (§7.9).
+ * The people on the chat servers, offered to the rest of the product.
  *
  * This plugin already mirrors everybody it has seen speak as a `rocketchat-user` container, which is
  * what makes answering `contacts.search` almost free: the platform's own index finds them by name,
@@ -89,7 +89,7 @@ export const searchContacts: Capability = {
  * arrives is the appointment in words, because a chat client has nowhere to put an iCalendar file
  * and a person reading it wants the sentence anyway.
  *
- * `humanOnly`, and that is the whole of §8 in one flag: the agent may draft a message and may write
+ * `humanOnly`, and that is the agent's whole limit in one flag: the agent may draft a message and may write
  * a guest list, and it may not put either in front of another human being.
  */
 export const sendInvitation: Capability = {
@@ -120,7 +120,7 @@ export const sendInvitation: Capability = {
 
         // The room first: `im.create` upstream, mirrored back, and the container id of the
         // conversation to post into. Both calls are the platform's — the browser never reaches
-        // RocketChat (D4) and the permission on each container is checked on the way past.
+        // RocketChat and the permission on each container is checked on the way past.
         const opened = (await ctx.rpc({
             containerId: personId,
             action: "startDirectMessage"

@@ -20,7 +20,7 @@ import {
 import type { RocketChatSource } from "./rocketchat.js";
 import type { ServiceContext } from "./service-context.js";
 
-/** A file the browser has already put in the platform: an attachment, or a rendered export (D13). */
+/** A file the browser has already put in the platform: an attachment, or a rendered export. */
 interface OutboundFile {
     blobId: string;
     /** The container the blob is reached through — what the ACL guard checks. */
@@ -66,8 +66,8 @@ export interface SendPayload {
  * Posts a message to a channel, with whatever the composer could not say in text attached.
  *
  * Called on the **channel**, so the platform's permission check is about the container the person
- * is looking at. As with mail, the agent has no route here: there is no send tool, and §8's rule is
- * kept by absence rather than by a check.
+ * is looking at. As with mail, the agent has no route here: there is no send tool, and the rule that it
+ * never sends is kept by absence rather than by a check.
  *
  * `attachments` are blobs the platform already holds — an export the composer asked for, or a file
  * that was already in the tree. They are read back through the platform (never from object storage,

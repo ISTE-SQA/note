@@ -26,7 +26,7 @@ import { PluginApiError, isRetryableStatus } from "./errors.js";
 import { silentLogger, type Logger } from "./logger.js";
 
 /**
- * The HTTP half of a plugin service (Note.md D9). A plugin never touches Postgres or object storage;
+ * The HTTP half of a plugin service. A plugin never touches Postgres or object storage;
  * it holds a scoped service token and asks the platform for everything, which is what keeps the
  * platform the single writer and the single enforcer of ACLs.
  *
@@ -300,7 +300,7 @@ export class PluginServiceClient {
      *
      * The case this exists for: a service is answering `container.toText` for something that embeds
      * or points at another container — an event whose agenda is a page, a drawing with a document
-     * pinned into it — and no plugin may import another (§2.5). Asking the platform means whichever
+     * pinned into it — and no plugin may import another. Asking the platform means whichever
      * plugin owns *that* type answers it, and neither has to know the other exists.
      *
      * `ticket` is the one in the `container.toText` payload, and passing it is not optional in that
@@ -398,7 +398,7 @@ export class PluginServiceClient {
      *
      * Two steps, the same two a browser takes (ADR 0005): claim the upload with the digest, then
      * send the bytes. A service must pass `safety: "unsafe"` for anything a person did not choose,
-     * which is everything a mirror produces (§3.4) — unless the account it mirrors says its files are
+     * which is everything a mirror produces — unless the account it mirrors says its files are
      * trusted, as a RocketChat server's `trustFiles` does.
      *
      * **The bytes are sent even when the instance already holds them**, and that is the half this got
@@ -450,7 +450,7 @@ export class PluginServiceClient {
     }
 
     /**
-     * Sets a blob's `safe`/`unsafe` flag (§3.4), the same switch a person's "Mark it safe" is. For a
+     * Sets a blob's `safe`/`unsafe` flag, the same switch a person's "Mark it safe" is. For a
      * mirror whose account says its files are to be trusted, catching up the ones it stored before.
      * `containerId` is the home the blob is reached through, as for {@link readBlob}.
      */
@@ -505,7 +505,7 @@ export class PluginServiceClient {
         });
     }
 
-    // --- workflow triggers (§8.2, ADR 0037) -------------------------------------------------------
+    // --- workflow triggers (ADR 0037) -------------------------------------------------------------
     //
     // There is no `notify` here (ADR 0053). A plugin that has something worth telling somebody fires a
     // trigger, and the person decides with a workflow whether that is a notification.

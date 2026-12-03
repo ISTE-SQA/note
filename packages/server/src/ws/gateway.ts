@@ -11,7 +11,7 @@ import { overfull, pingsOf } from "./pacing.js";
 import { SocketRequests } from "./requests.js";
 
 /**
- * The single multiplexed socket (D16). One authenticated connection carries `system`, `sync`,
+ * The single multiplexed socket. One authenticated connection carries `system`, `sync`,
  * `presence`, `notify` and `agent`; JSON frames are the control plane and binary frames carry CRDT
  * payloads.
  *
@@ -56,7 +56,7 @@ export interface Connection {
 }
 
 /**
- * A plugin service's socket (D9). It has no user, no subscriptions and no presence: it exists only to
+ * A plugin service's socket. It has no user, no subscriptions and no presence: it exists only to
  * receive the events its manifest asked for, filtered to the container types it owns. Kept a separate
  * type from {@link Connection} on purpose — the compiler then refuses to hand a service to anything
  * that resolves a user's ACL.

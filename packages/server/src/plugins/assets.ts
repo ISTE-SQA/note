@@ -4,13 +4,13 @@ import { absentIfNotFound, AppError, notFound } from "../http/errors.js";
 import { manifestOf } from "./manifest.js";
 
 /**
- * The asset proxy (Note.md §2.3): `GET /api/plugins/:id/assets/*` serves a plugin's frontend bundle
+ * The asset proxy: `GET /api/plugins/:id/assets/*` serves a plugin's frontend bundle
  * from this origin.
  *
  * **This route is deliberately unauthenticated, and that is a decision, not an oversight.** The
  * browser loads these files with `import()` and `<link rel="stylesheet">`. Neither can carry an
  * `Authorization` header, and the platform's access token lives in memory rather than in a cookie by
- * design (D15) — so there is no credential available at the moment the loader runs, and inventing a
+ * design — so there is no credential available at the moment the loader runs, and inventing a
  * cookie for it would put every API request back in reach of cross-site request forgery. The trade is
  * sound because of what is actually behind this route: a plugin's JavaScript, which is public code
  * that anyone may also fetch from the plugin's own origin. It contains no user data. Everything that

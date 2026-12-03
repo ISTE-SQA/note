@@ -34,7 +34,7 @@ import type { Logger } from "../logger.js";
 import type { NotificationService } from "../shell/notifications.js";
 
 /**
- * The workflow runner (Note.md §8.2, ADR 0037).
+ * The workflow runner (ADR 0037).
  *
  * ### The execution model, in one paragraph
  *

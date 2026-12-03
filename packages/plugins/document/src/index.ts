@@ -47,7 +47,7 @@ async function selectQuery(ctx: ContainerContext, query: string | undefined): Pr
 }
 
 /**
- * The document container type (`Note.md` §7.1) — markdown source in a Loro text container, live
+ * The document container type — markdown source in a Loro text container, live
  * previewed (ADR 0001).
  *
  * The bundle imports Vue and `loro-crdt` for their types only; the build rewrites both to the shell's
@@ -177,7 +177,7 @@ const document: ContainerTypeImpl = {
     },
 
     /**
-     * The text projection (§5) — for the search index, the agent, and export.
+     * The text projection — for the search index, the agent, and export.
      *
      * It is the markdown source with its markup removed, which is nearly free because the source *is*
      * the document. Embeds contribute nothing: the platform indexes the embedded container under its

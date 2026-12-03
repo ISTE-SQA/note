@@ -292,7 +292,7 @@ function indexContainerTypes(runtime: PluginRuntime, plugin: NotePlugin, entry: 
 
 async function load(runtime: PluginRuntime): Promise<void> {
     if (!runtime.entry) {
-        // Backend-only plugin (D9). Nothing to import; its container types, if any, are not rendered.
+        // Backend-only plugin. Nothing to import; its container types, if any, are not rendered.
         return;
     }
 

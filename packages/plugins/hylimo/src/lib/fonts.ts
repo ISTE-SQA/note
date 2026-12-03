@@ -9,7 +9,7 @@ import { convertFontsToCssStyle, type FontData } from "@hylimo/diagram-common";
  * them as a `<style>` element **inside the SVG** — which is correct everywhere except here.
  * `@font-face` is defined by the CSS Fonts specification to be collected from the *document's* font
  * source; rules in a shadow tree are not part of it and are ignored. Every plugin in Note is drawn in
- * a shadow root (Note.md §2.4.1), so the faces were declared, ignored, and the diagram was drawn in
+ * a shadow root, so the faces were declared, ignored, and the diagram was drawn in
  * whatever the browser's default sans happens to be.
  *
  * It is a silent failure of exactly the kind a shadow root produces: the style element is there with

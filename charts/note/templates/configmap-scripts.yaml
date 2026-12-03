@@ -1,0 +1,11 @@
+{{- /* The wait-for script the bootstrap init containers run. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: note-bootstrap-scripts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.bootstrapLabels" . | nindent 4 }}
+data:
+  wait-for.mjs: |
+    {{- .Files.Get "files/wait-for.mjs" | nindent 4 }}

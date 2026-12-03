@@ -217,7 +217,7 @@ export interface BlobUploadOptions {
     /** What a container holding several blobs means by this one. Defaults to `content`. */
     role?: string;
     /**
-     * Ingested content is unsafe until a human says otherwise (§3.4). A person picking a file in this
+     * Ingested content is unsafe until a human says otherwise. A person picking a file in this
      * browser *is* a human saying otherwise, so this defaults to `safe`; a plugin that stores bytes
      * nobody chose — a mail attachment, a fetched mirror — passes `unsafe`.
      */
@@ -228,7 +228,7 @@ export interface BlobUploadOptions {
 }
 
 /**
- * Bytes in object storage (§3.4, §7.2, ADR 0005), as much of them as a plugin is allowed to know.
+ * Bytes in object storage (ADR 0005), as much of them as a plugin is allowed to know.
  *
  * Every method names the container the blob is being reached through, because that is the thing the
  * ACL guard understands: deduplication means one object can belong to a mail attachment and to
@@ -281,7 +281,7 @@ export interface BlobApi {
      * The container these bytes are an **export of**, or `null` when they are not one — or when the
      * caller may not read it, which answers the same way on purpose.
      *
-     * For the round trip (§7.7, ADR 0025). A container put into a message leaves this product as a
+     * For the round trip (ADR 0025). A container put into a message leaves this product as a
      * rendered file; the copy that comes back through the mirror is the same bytes and therefore the
      * same blob, still carrying the `export` reference the render wrote. So a mirrored attachment can
      * be drawn as the diagram, the table or the document it was made from — without a marker in the
@@ -289,7 +289,7 @@ export interface BlobApi {
      */
     exportedFrom(blobId: string, containerId: string): Promise<string | null>;
     /**
-     * The safe/unsafe override (§3.4). The flag travels with the bytes rather than with the container,
+     * The safe/unsafe override. The flag travels with the bytes rather than with the container,
      * so marking a file safe marks it safe everywhere those exact bytes appear — which is the intended
      * meaning of "I have looked at this".
      */
@@ -297,7 +297,7 @@ export interface BlobApi {
 }
 
 /**
- * Rendering a container to a file (D13, ADR 0006).
+ * Rendering a container to a file (ADR 0006).
  *
  * A plugin asks; a headless browser somewhere else does the work, and what comes back is a blob in
  * the platform's own storage — reachable through {@link BlobApi} like any other, and never a file in
@@ -306,12 +306,11 @@ export interface BlobApi {
  *
  * It exists for the thing that keeps coming up in the integrations: a table, a diagram, a whole
  * document has to leave this product for somewhere that cannot render it — a chat message, a mail —
- * and the honest way to send it is as a picture of itself with a link back to the real thing (§7.6,
- * §7.7).
+ * and the honest way to send it is as a picture of itself with a link back to the real thing.
  */
 export interface ExportApi {
     /**
-     * What `containerId` can be turned into, best first (§5.2).
+     * What `containerId` can be turned into, best first.
      *
      * Asked of the container's own type, which is the only thing that knows — and asked *per
      * container*, not per type, because the answer is not a constant: a file offers its own content
@@ -352,7 +351,7 @@ export interface ExportApi {
 /**
  * A live CRDT document. `doc` is a real Loro document already synchronised with the server; local
  * mutations are picked up automatically and shipped over the platform's socket. There is no `save`,
- * and there is deliberately no way to resolve a conflict by hand (Note.md D3).
+ * and there is deliberately no way to resolve a conflict by hand.
  */
 export interface DocumentHandle {
     readonly containerId: string;
@@ -385,7 +384,7 @@ export interface CapabilityHandle {
 }
 
 /**
- * Cross-plugin calls (§2.5). Resolution goes through the platform rather than an import, so a missing
+ * Cross-plugin calls. Resolution goes through the platform rather than an import, so a missing
  * provider is a `undefined` to handle rather than a module that fails to load, and every call is
  * logged with both plugin ids.
  */
@@ -411,7 +410,7 @@ export interface CapabilityRegistry {
 export interface CommandRegistry {
     /**
      * Adds an entry to the command palette. `keys` declares the shortcut the plugin consumes; the
-     * shell keeps global shortcuts on the capture phase regardless (§2.4.4).
+     * shell keeps global shortcuts on the capture phase regardless.
      */
     register(command: {
         id: string;
@@ -461,7 +460,7 @@ export interface UiApi {
      *
      * `replace` puts it in the place of the view this plugin is being drawn in, instead of beside it.
      * For the case where the thing on screen has *become* something else: answering a mail that was
-     * sitting on its own in a folder makes it a conversation (§7.6), so the message the reader was
+     * sitting on its own in a folder makes it a conversation, so the message the reader was
      * looking at is now one level inside the thing they should be looking at. Opened as a new tab,
      * the old one stays behind showing the same mail under a second copy of the same title.
      *
@@ -513,7 +512,7 @@ export interface UiApi {
      */
     showing?(containerIds: readonly string[]): void;
     /**
-     * Renders another container inline, in the `embed` mode of the container contract (§5), into an
+     * Renders another container inline, in the `embed` mode of the container contract, into an
      * element the caller owns. Resolves to a disposer.
      *
      * The shell does the mounting rather than handing back a component, because the callers are
@@ -521,8 +520,7 @@ export interface UiApi {
      * cross plugins — a document embedding a diagram must not need to know the diagram plugin exists.
      *
      * A container the user may not read renders as a placeholder here. That decision belongs to the
-     * shell precisely so it can be made without telling the plugin anything, including the title
-     * (§3.3).
+     * shell precisely so it can be made without telling the plugin anything, including the title.
      */
     embed(
         containerId: string,
@@ -636,7 +634,7 @@ export interface UiApi {
         options?: { side?: "top" | "bottom" | "left" | "right" }
     ): () => void;
     /**
-     * Shows a picture at the size of the window, over everything (§3.3).
+     * Shows a picture at the size of the window, over everything.
      *
      * The viewer is the shell's for the same reason the tooltip is: a plugin is mounted *inside* a
      * pane, so the biggest thing it can draw is that pane — with the sidebar, the tab strip and the
@@ -705,7 +703,7 @@ export interface UiApi {
      *
      * "What am I looking at" is a question a plugin cannot answer for itself — the tabs are the
      * shell's — and it is exactly the question the agent asks before every turn: a conversation is
-     * *about* whatever is on the other half of the window (§8.1), and that is read at send time
+     * *about* whatever is on the other half of the window, and that is read at send time
      * rather than held, because tabs open and close between one question and the next.
      *
      * Ids only, in the order the panes are laid out, deduplicated. Nothing about permission is
@@ -736,7 +734,7 @@ export interface UiApi {
 }
 
 /**
- * The drag in flight, for a plugin that is a drop target (§2.3, ADR 0012).
+ * The drag in flight, for a plugin that is a drop target (ADR 0012).
  *
  * A `drop` handler can read the payload out of the event; a `dragover` handler **cannot** — browsers
  * hide `dataTransfer.getData` outside the drop itself, which is precisely when a target has to decide
@@ -787,7 +785,7 @@ export interface PluginViewApi {
      *
      * `placement: "column"` asks for a pane of its own at the right-hand edge of the layout, beside
      * everything that is open rather than over it — which is what a conversation about what you are
-     * reading needs (§8.1, §6.3). The shell decides whether there is room: in a window too narrow for
+     * reading needs. The shell decides whether there is room: in a window too narrow for
      * both it is a tab in the pane that is already there, and that decision is the shell's because
      * only the shell knows how wide the panes are.
      *
@@ -837,14 +835,14 @@ export interface CornerButton {
 }
 
 /**
- * The typed, versioned bus between shell and container instance (§2.4.4). It is in-page today; the
+ * The typed, versioned bus between shell and container instance. It is in-page today; the
  * shape is chosen so the transport can become `postMessage` without touching a plugin.
  */
 export interface ShellEventMap {
     "container.renamed": { containerId: string; title: string };
     "container.deleted": { containerId: string };
     /**
-     * Somebody vouched for these bytes, or took the vouching back (§3.4, {@link BlobApi.setSafety}).
+     * Somebody vouched for these bytes, or took the vouching back ({@link BlobApi.setSafety}).
      *
      * The flag lives on the blob row rather than on a container, so nothing in the sync channel
      * carries it: a view that has fetched the row once holds an answer that never changes again. That
@@ -897,8 +895,8 @@ export interface PluginLogger {
  *
  * The request is made **by the shell, as the signed-in user**: the access token never crosses into
  * plugin code, and the server answers with the same `requirePermission` guard as for a click in the
- * shell's own UI. What the plugin gains is not authority — a frontend plugin already has the user's
- * (§2.4.3) — but reach, and the reach is declared: `platform.api` in the manifest lists the path
+ * shell's own UI. What the plugin gains is not authority — a frontend plugin already has the user's —
+ * but reach, and the reach is declared: `platform.api` in the manifest lists the path
  * prefixes, and anything outside them is refused here rather than sent.
  */
 /**
@@ -983,7 +981,7 @@ export interface PluginContext {
     readonly core: CoreApi;
     readonly containers: ContainerApi;
     readonly blobs: BlobApi;
-    /** Rendering a container to a file (D13) — what a plugin sends when text will not carry it. */
+    /** Rendering a container to a file — what a plugin sends when text will not carry it. */
     readonly exports: ExportApi;
     readonly capabilities: CapabilityRegistry;
     readonly commands: CommandRegistry;
@@ -992,11 +990,11 @@ export interface PluginContext {
     readonly events: EventBus;
     readonly log: PluginLogger;
     /**
-     * Asks this plugin's own **backend service** to do something (D9, ADR 0010): send this mail, post
+     * Asks this plugin's own **backend service** to do something (ADR 0010): send this mail, post
      * this message, refresh this folder.
      *
      * The call goes through the platform rather than over the wire, and it has to: a plugin's frontend
-     * is held to `connect-src 'self'` (D4) and cannot reach its service's origin. What the platform
+     * is held to `connect-src 'self'` and cannot reach its service's origin. What the platform
      * does on the way is the useful part — it checks that this user has the named permission on that
      * container, in the same guard as every other permission question, before the service hears about
      * it at all.

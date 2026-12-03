@@ -16,7 +16,7 @@ import type { Logger } from "./logger.js";
  * not overwrite anything already there, and the shell is told about it so the button beside the
  * window controls can list it, show its progress, open it and show it in its folder.
  *
- * **The page never sees a path.** Plugin code runs in the page (D4), and a full path says what the
+ * **The page never sees a path.** Plugin code runs in the page, and a full path says what the
  * account on this machine is called. The page names a download by its id and this process looks the
  * path up.
  */

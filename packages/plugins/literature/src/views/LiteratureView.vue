@@ -29,7 +29,7 @@ import { Check } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * A source, as a tab (§7.10).
+ * A source, as a tab.
  *
  * **Read first, edit on request.** A record's fields are typed once — usually by an import — and then
  * read for years, so the page opens on the paper (`SourceReader`): the title, the authors, the venue,
@@ -41,10 +41,9 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, 
  * a pause; Done writes whatever is still waiting and goes back to reading. There is no Cancel, because
  * there is nothing held back to cancel.
  *
- * **The import box leads, and the form follows.** Filling twelve fields by hand is not how a
- * bibliography is made — pasting a DOI is (JabRef's "new entry from ID", which is what §7.10's
- * comparison is really about). So a source that is still empty opens in the form with the box and
- * nothing else that matters, and a filled one keeps it behind a line of text.
+ * **The import box leads, and the form follows.** Filling twelve fields by hand is not how a bibliography is
+ * made — pasting a DOI is (JabRef's "new entry from ID"). So a source that is still empty opens in the form
+ * with the box and nothing else that matters, and a filled one keeps it behind a line of text.
  *
  * **The BibTeX box** is an editor in the form and a code block in the reader: everything typed above
  * appears in it and anything pasted into it fills the fields, because there is one model underneath

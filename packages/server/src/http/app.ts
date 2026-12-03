@@ -449,7 +449,7 @@ function startBackgroundWork(
     crdt.start();
     sync.start();
     notify.start();
-    // §9's fan-out. The service decided who may receive this; the hub only carries it, here and to the
+    // The notification fan-out. The service decided who may receive this; the hub only carries it, here and to the
     // other instances over the same bus every other broadcast uses.
     // And to the phones, which are the recipients the socket cannot reach (ADR 0211). Here, on the
     // instance that emitted, and not in the hub, which every instance runs: once per notification.
@@ -466,7 +466,7 @@ function startBackgroundWork(
         pushService.cleared(event.userId);
     };
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
-    // this is the server being a peer rather than a relay (D2).
+    // this is the server being a peer rather than a relay.
     const stopProjection = core.documentProjection.start();
     // Background work: text extraction and orphan collection follow uploads, indexing follows the same
     // settle hook the projection does. A process with `WORKERS_ENABLED=false` still enqueues; it just

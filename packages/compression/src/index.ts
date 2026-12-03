@@ -13,8 +13,8 @@ import {
 /**
  * Storing bytes smaller than they arrived, on the server and in the desktop app's local copy.
  *
- * Object storage is the largest thing a deployment provisions — `infra/tofu/variables.tf` asks for
- * 50Gi of it against 20Gi of Postgres — and the desktop copy is bounded by a limit the user sets, so
+ * Object storage is the largest thing a deployment provisions (50Gi of it against 20Gi of Postgres,
+ * when this was written), and the desktop copy is bounded by a limit the user sets, so
  * a byte saved here is a file that fits rather than one that evicts something else. Both sides share
  * this module because a rule about *what is worth compressing* that the two halves disagree about is
  * a rule that will drift: the server would store a compressed PDF and the copy an uncompressed one,

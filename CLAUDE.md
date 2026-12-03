@@ -2,8 +2,9 @@
 
 This file is loaded automatically. Read it before doing anything else in this repo.
 
-Specification: `../Note.md`. Build order: `../PLAN.md`. Both live next to this checkout, outside the repository.
-Architecture decision records: [`docs/adr/`](docs/adr/).
+Architecture decision records: [`docs/adr/`](docs/adr/). They are where the design lives. The original
+specification (`Note.md`) and build plan (`PLAN.md`) were retired once everything in them was built and
+are gone. Older ADRs and `docs/STATUS.md` still cite them (`§7.7`, `D9`, `PLAN.md`), as history.
 
 ---
 
@@ -14,13 +15,13 @@ keyboard. That means:
 
 - **You own the git history.** Commit yourself, without being asked, whenever a coherent unit of work is
   done — do not wait for permission and do not leave the tree dirty at the end of a session.
-- **Keep working.** When a task finishes and the user is absent, continue with the next item in `PLAN.md`
+- **Keep working.** When a task finishes and the user is absent, continue with what `docs/STATUS.md` lists as not done
   rather than stopping to ask. Only stop for genuinely blocking, irreversible, or scope-changing decisions.
-- **Do not ask questions you can answer.** `Note.md` §1 (decisions D1–D16) settles the architecture.
+- **Do not ask questions you can answer.** The ADRs settle the architecture.
   If something is unspecified and non-blocking, pick the obvious option, implement it, and record it —
-  in `Note.md` if it is a spec-level decision, in an ADR if it is architectural, in the commit message otherwise.
+  in an ADR if it is architectural, in the commit message otherwise.
 - **Leave the repo runnable.** Never commit a state where `npm run typecheck` or `npm run lint:check` fails.
-- **Report honestly.** If something is stubbed, broken, or skipped, say so in the summary and in `PLAN.md`.
+- **Report honestly.** If something is stubbed, broken, or skipped, say so in the summary and in `docs/STATUS.md`.
 
 ## 1. Git conventions
 
@@ -30,9 +31,9 @@ keyboard. That means:
   Body: why, not what, when it is not obvious.
 - Commit granularity: one milestone task per commit where possible. Scaffolding may be one large commit.
 - Every commit ends with the `Co-Authored-By` trailer for the model that wrote it.
-- Never `git push` unless the user asked. The remote is `git.example.org/niklas.krieger/note`
-  and pushing needs a token — the instance has no SSH key here — so a push is something the user sets up,
-  not something a session can assume it has.
+- Never `git push` unless the user asked. The repository's home is `github.com/iste-sqa/note`, and
+  pushing needs a token the session does not have, so a push is something the user sets up, not
+  something a session can assume it has.
 - `package-lock.json` **is** committed (unlike mdeo-cloud), because the docker images build from it.
 
 ## 2. Repo layout
@@ -43,12 +44,13 @@ packages/container-model pure container/tree logic shared by both sides — no I
 packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
 packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
 packages/plugins/*      first-party plugins, each independently buildable and servable
-infra/                  docker compose, Dockerfiles, OpenTofu
+infra/                  docker compose, Dockerfiles
+charts/note/            the Helm chart that deploys a release (published with it, ADR 0129)
 docs/adr/               architecture decision records, numbered, kept current (edited, with a History line)
 scripts/                repo-level dev tooling
 ```
 
-New shared code goes in a package the moment it is needed twice. See `PLAN.md` ground rule 3.
+New shared code goes in a package the moment it is needed twice.
 
 ## 3. Code conventions (inherited from mdeo-cloud)
 
@@ -136,7 +138,7 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   excluded from the formatter and the linter, never hand-edited.
   If a primitive needs project-specific behaviour, wrap it in a component of ours outside `ui/`.
 
-## 4. Non-negotiables from the spec
+## 4. Non-negotiables
 
 These are the ones that are easy to violate by accident:
 
@@ -157,7 +159,7 @@ These are the ones that are easy to violate by accident:
    per container type, and is the file to update when a plugin gains an action. The operations live in
    `packages/server/src/agent/operations/` (there is no `tools.ts` any more) and a manifest that ships
    an unclassified capability or action fails `packages/server/test/manifests.test.ts`.
-6. Every container type implements the full contract in `Note.md` §5 — including `toText()` — before it
+6. Every container type implements the full container contract — including `toText()` — before it
    counts as done. Since ADR 0036 that means **server-side**: `GET /api/containers/:id/text` is the one
    door every reader goes through, and a type whose layout the platform does not own answers it from
    its plugin's service over `container.toText`. A browser-only `toText` is not a text projection.
@@ -170,6 +172,8 @@ docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, 
 npm run db:migrate           # apply Drizzle migrations
 npm run seed:admin           # create the first admin account (interactive/env-driven)
 npm run seed:sharing         # a second person who shares with you, and vice versa (ADR 0112)
+npm run demo                 # all of the above from a fresh clone, then plugins:sync and seed:demo
+npm run seed:demo            # sample tables, workflows, drawings, calendar, library (README, "A minimal instance")
 npm run dev                  # the whole stack; the client is built and served, not hot-reloaded
 npm run dev -- --plugins=document,mail   # only those plugins rebuild; ~11 GB less (see below)
 npm run dev -- --no-plugins  # no plugin rebuilds at all
@@ -452,20 +456,22 @@ tree-shook the evidence away.
 
 ### Releasing the platform (ADR 0129)
 
-Deploying an instance no longer builds anything. `.gitlab-ci.yml` builds the twelve images with
-kaniko **on a release tag** (`v1.2.3`) and pushes them to the GitLab project's registry;
-`infra/tofu` deploys `image_tag` and resolves it to a digest. So a change reaches a cluster by being
-tagged, and `git tag -a v1.2.3 && git push --tags` is the release — never a `git push` on its own,
-and never an apply from a working tree.
+Deploying an instance builds nothing. `.github/workflows/release.yml` builds the twelve images **on a
+release tag** (`v1.2.3`, or a GitHub release that creates one) and publishes them to GitHub's container
+registry as `ghcr.io/iste-sqa/note/<image>:<tag>`, then publishes the Helm chart in `charts/note` beside
+them as `oci://ghcr.io/iste-sqa/note/charts/note`, versioned as the tag, so the published chart deploys
+exactly those images (`image.tag` overrides it). So a change reaches a cluster by being tagged, and
+`git tag -a v1.2.3 && git push --tags` is the release, never a `git push` on its own. Bump `version`
+and `appVersion` in `charts/note/Chart.yaml` in the release commit, so a checkout deploys the release
+it is at. `scripts/check-chart.sh` (in `check.yml`) checks the chart against the images and the
+Dockerfile's `note-svc-*` names.
 
-Two consequences worth carrying around. **The registry keeps two tags per image**, by date, so a
-third release sweeps the oldest: the rollback target is the other live tag and nothing further back.
-And **the pipeline does not run the tests** — `npm run check` before the tag is the gate, because
-there is no second one.
-
-`infra/tofu/scripts/publish-images.sh` is the way to try an untagged change on a cluster: it builds
-with the local Docker daemon and pushes under a tag derived from the working tree. Against a shared
-project its tags count towards the two that are kept.
+The workflow runs `scripts/release-images.sh`, which builds every image, checks that each one is
+usable, and pushes only once all of them are. Run by hand without `--push` it is the same build and the
+same checks on the local Docker daemon, and naming images builds only those
+(`scripts/release-images.sh v0.0.0-try server plugin-table`). Every release stays in the registry;
+nothing sweeps old tags. The release workflow does not run the tests: `check.yml` runs them on the push
+to `main` that the tagged commit came from.
 
 ### Testing the offline half (`npm run test:offline`)
 
@@ -503,14 +509,13 @@ that changes how the shell **asks** for data, because that is the half it exists
 
 ## 6. When you finish a chunk of work
 
-**Nothing tests this repository but you.** `.gitlab-ci.yml` exists and runs on release tags only, and
-it builds the twelve images and proves they start — it runs no test at all, deliberately (ADR 0129:
-`npm test` over the whole workspace is OOM-killed on the machines this is worked on). So `npm run check`
-is the gate — build, lint, format, unit tests, end-to-end tests — and it is the only one. Run it before
-every commit. Do not add a `.github/workflows` directory.
+**`npm run check` is the gate** (build, lint, format, unit tests, end-to-end tests). Run it before
+every commit. `.github/workflows/check.yml` runs the same gate without the Playwright suites on every
+push to `main` and every pull request, so the end-to-end, desktop and offline suites are still only
+run here. `npm test` over the whole workspace is OOM-killed on the machines this is worked on, which is
+why §5's container gate leaves it out; on GitHub's runners it runs with two workers.
 
 1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.
 2. Commit.
-3. Update `PLAN.md` — tick off what is done, note deviations.
-4. Update `Note.md` if a decision changed.
-5. Write down anything the next session must know in `docs/STATUS.md`.
+3. Update the ADR, or write one, if a decision changed.
+4. Write down anything the next session must know in `docs/STATUS.md`.

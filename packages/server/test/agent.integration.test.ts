@@ -24,7 +24,7 @@ import type { AgentEvent, ApprovalRequest, ChatStep } from "@note/protocol";
 import type { LlmProvider } from "../src/agent/provider.js";
 
 /**
- * The agent against a real Postgres (Note.md §8.1, ADR 0009).
+ * The agent against a real Postgres (ADR 0009).
  *
  * What is worth testing here is the **tree**, because it is where the interesting behaviour lives:
  * an edit hangs a sibling rather than overwriting, switching a pointer restores a whole conversation,
@@ -671,8 +671,8 @@ describe("the tools", () => {
      * The regression this suite did not have (2026-08-19). `readText` tested `type === "document"`
      * and fell through to the search index for everything else — where `SearchService` had made the
      * same mistake, so the fallback held a title. Six types declare `document@1`; five of them were
-     * unreadable, which is why "summarise this thread" answered from subject lines, §7.8's "mirrored
-     * locally for agent access" produced a list of page names, and the agent could not read back a
+     * unreadable, which is why "summarise this thread" answered from subject lines, a wiki
+     * "mirrored locally for agent access" produced a list of page names, and the agent could not read back a
      * draft it had just written.
      *
      * The container is inserted rather than created, as the search suite does: a `mail-message` may
@@ -1292,7 +1292,7 @@ describe("changing the tree", () => {
 });
 
 /**
- * Stopping on a person (ADR 0035, PLAN M10.2).
+ * Stopping on a person (ADR 0035).
  *
  * The gate is a table — four classes, two modes — and what these check is that it is *the same* table
  * from both ends: that `ask` mode stops a `write`, that `auto` mode does not, that `confirm` stops

@@ -135,7 +135,7 @@ async function indexMessages(client: PluginServiceClient, threads: Set<string>):
         // A message in the trash is not a mirrored message. It matters in three places at once:
         // a flag must not be written onto one, emptying a mailbox must not re-delete one, and the
         // reconcile has to count it as absent — which is the whole of what makes a mail deleted
-        // here and still on the server come back, as a one-way mirror says it should (§4.3).
+        // here and still on the server come back, as a one-way mirror says it should.
         if (!message.parentId || !threads.has(message.parentId) || message.deletedAt) {
             continue;
         }

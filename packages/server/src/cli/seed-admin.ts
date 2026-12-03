@@ -8,7 +8,7 @@ import { createDatabase, type Database } from "../db/index.js";
 import { identities, users } from "../db/schema.js";
 
 /**
- * Creates the first administrator. There is no public signup (D15), so this is the only way an empty
+ * Creates the first administrator. There is no public signup, so this is the only way an empty
  * installation gets its first account; every further account comes from an invitation issued by it.
  *
  * Non-interactive when SEED_ADMIN_EMAIL/SEED_ADMIN_PASSWORD are set, which is how CI and the

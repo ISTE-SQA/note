@@ -466,8 +466,8 @@ describe("content written by a service", () => {
     });
 
     /**
-     * The markdown back out, marks and all — what a mirror's reader draws from. `/text` is the §5
-     * projection with the syntax taken out, which is right for search and wrong for rendering.
+     * The markdown back out, marks and all — what a mirror's reader draws from. `/text` is the
+     * text projection with the syntax taken out, which is right for search and wrong for rendering.
      */
     it("reads the markdown back for a viewer, unlike the plain-text projection", async () => {
         const { accountId } = await makeAccount();

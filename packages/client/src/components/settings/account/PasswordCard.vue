@@ -8,7 +8,7 @@ import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * Changing your own password (§6.4; the first of Milestone 5's four stubs).
+ * Changing your own password (the first of Milestone 5's four stubs).
  *
  * Three fields rather than two: the confirmation is not ceremony here, because a mistyped new
  * password on an account with no reset flow — this instance is invite-only and has no mail on the

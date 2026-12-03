@@ -1,7 +1,7 @@
 import type { AgentModel } from "@note/protocol";
 
 /**
- * What the agent needs from a language model, and nothing more (Note.md §8.1, PLAN M6.1).
+ * What the agent needs from a language model, and nothing more.
  *
  * All model traffic goes through **LiteLLM** in a real deployment; this interface exists so that the
  * turn loop never learns that. Two implementations ship: {@link MockProvider}, which is the
@@ -39,7 +39,7 @@ export interface LlmToolSpec {
 }
 
 /**
- * A JSON Schema the answer must fit (ADR 0037's `analyze`, PLAN M10 item 8).
+ * A JSON Schema the answer must fit (ADR 0037's `analyze`).
  *
  * Structured output rather than "reply with JSON" in the prompt, because the difference is whether
  * the shape is *guaranteed*: a workflow branches on a field, and a model that returned prose that
@@ -66,7 +66,7 @@ export interface LlmRequest {
 }
 
 /**
- * One round's output, as it arrives. `reasoning` is kept apart from `text` because §8.1 shows
+ * One round's output, as it arrives. `reasoning` is kept apart from `text` because the chat shows
  * thinking as its own block; a provider that has no separate reasoning stream simply never emits it.
  */
 export type ProviderEvent =

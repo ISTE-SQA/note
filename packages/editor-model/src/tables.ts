@@ -10,7 +10,7 @@ import type { Span } from "./ast.js";
  * - **Convert it**, where the text is a document somebody may edit. `table-import.ts` in the document
  *   plugin builds a real container from the cells and replaces the pipes with an embed.
  * - **Draw it**, where the text is markdown from an author who *cannot* make a container — the
- *   agent's answer, above all (§8.1). Its reply is written by a model and stored as text, so there is
+ *   agent's answer, above all. Its reply is written by a model and stored as text, so there is
  *   nothing to convert it into and nobody to do the converting; without this it renders as one long
  *   paragraph of pipes, which is what a table looks like when a product has forgotten to support one.
  *

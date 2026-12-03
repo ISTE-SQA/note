@@ -28,7 +28,7 @@ import type { Logger } from "../logger.js";
  * The `chat@1` document stays the authority for what was said, because that is what the conversation
  * is read from, what a version switch walks and what a fork copies (ADR 0009). The document is written once,
  * when the message settles, and then belongs to whoever is looking at it — the same one-way shape a
- * mirrored mail or chat message already has (§3.2). Editing the document does not rewrite history, and
+ * mirrored mail or chat message already has. Editing the document does not rewrite history, and
  * history does not overwrite the edit.
  *
  * ## Create once, and never take one away

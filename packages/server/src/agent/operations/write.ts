@@ -688,7 +688,7 @@ function noEditableFields(type: string, descriptor: ContainerTypeDescriptor | un
 }
 
 /**
- * Writes markdown into a container's CRDT document, server-side (D2: the server is a full peer).
+ * Writes markdown into a container's CRDT document, server-side (the server is a full peer).
  *
  * The write itself lives in `containers/content.ts`, because ADR 0010 gave it a second caller: a
  * plugin service filling a mail message it has just mirrored. The rule both callers share — the

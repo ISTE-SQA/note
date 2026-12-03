@@ -16,7 +16,7 @@ import { EditorView, ViewPlugin, keymap, type ViewUpdate } from "@codemirror/vie
 import { decodeEmbed } from "@note/editor-model";
 
 /**
- * A block embed is **one object**, and this is the state that says which one is selected (§7.1).
+ * A block embed is **one object**, and this is the state that says which one is selected.
  *
  * The card in the middle of a document is not text, but the line under it is: `!embed[<uuid>]` is
  * fourteen characters plus a uuid. Live preview replaces the whole line with an atomic block widget,

@@ -48,3 +48,10 @@ playwright-report
 
 # jscpd file reports (npm run dupes -- --reporters html)
 /.jscpd-report/
+
+# Kept out of every commit. infra/tofu held the OpenTofu configuration that deployed Note until
+# 2026-12-02 (the deployment is now the Helm chart in charts/note); a checkout that applied it
+# still has its state, tfvars and TLS key there, untracked, and the directory's own .gitignore went
+# with it. infra/signing holds the Android signing key (scripts/build-android-docker.mjs).
+/infra/tofu/
+/infra/signing/

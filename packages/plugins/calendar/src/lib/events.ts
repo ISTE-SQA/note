@@ -7,7 +7,7 @@ import type { Container } from "@note/protocol";
  * Reading a calendar's entries, which every view and `toText()` needs and none of them should each
  * invent.
  *
- * An entry is a **child container**, so the platform's own paging is what pages it (§5's lazy
+ * An entry is a **child container**, so the platform's own paging is what pages it (lazy
  * children, keyset-based since M1). The one thing this module adds is a ceiling: a view draws a
  * month, and a calendar with ten thousand entries in it must not turn opening a month into ten
  * thousand rows over the wire. It stops at {@link maxEntries} and says so, rather than either
@@ -256,7 +256,7 @@ export function entriesOn(entries: readonly CalendarEntry[], day: Date): Calenda
 }
 
 /**
- * The calendar's own text projection (§5): what the agent is told when it reads the calendar rather
+ * The calendar's own text projection: what the agent is told when it reads the calendar rather
  * than one event.
  *
  * Bounded to a window around today rather than the whole history, because the useful answer to "what

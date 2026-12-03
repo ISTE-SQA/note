@@ -13,7 +13,7 @@ import { useResizeObserver } from "@vueuse/core";
 import { computed, onBeforeUnmount, ref, useTemplateRef } from "vue";
 
 /**
- * One notification in the centre (Note.md §9).
+ * One notification in the centre.
  *
  * The row itself is the "open" affordance — a notification is about a container, and clicking the
  * thing you were told about is the gesture people already have.
@@ -35,7 +35,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef } from "vue";
  *
  * ### The glyph, and the line that used to be under the title
  *
- * Every row carried `Note itself · workflow.notify` as its last line. That is the mute key of §9 —
+ * Every row carried `Note itself · workflow.notify` as its last line. That is the mute key —
  * the pair the settings dialog matches a rule against — and as a *label* it was a lie by the time it
  * shipped: since ADR 0053 nothing notifies on its own initiative, so the kind is `workflow.notify` on
  * every row there is. A line that says the same fourteen characters under every notification is a

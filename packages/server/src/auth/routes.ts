@@ -289,7 +289,7 @@ function registerPeopleRoutes(app: FastifyInstance): void {
         })
     );
 
-    // --- administration (D15) -----------------------------------------------------------------------
+    // --- administration ----------------------------------------------------------------------------------
 
     /**
      * The account list, and the two things an administrator can do to one. `requireAdmin` throughout:

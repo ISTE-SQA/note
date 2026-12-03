@@ -2,7 +2,7 @@ import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs";
 import type { WorkflowGraph, WorkflowWaypoint } from "@note/protocol";
 
 /**
- * Tidying the canvas, with a real graph-drawing library (Note.md §8.2, ADR 0037).
+ * Tidying the canvas, with a real graph-drawing library (ADR 0037).
  *
  * ### Why this is not `layoutGraph`
  *

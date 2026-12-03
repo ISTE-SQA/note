@@ -37,7 +37,7 @@ export const defaultEditorConfig: EditorConfig = {
  * `enableExternalFonts` is **false**, and this is a security setting rather than a preference.
  *
  * A diagram may name a font by URL. Loading it would be plugin code fetching from an origin that is
- * not this one, which `connect-src 'self'` forbids (Note.md D4) — so the request would fail anyway,
+ * not this one, which `connect-src 'self'` forbids — so the request would fail anyway,
  * but it would fail per diagram, silently, and look like a bug in the diagram. Off means the fonts
  * that ship inside `@hylimo/fonts` as data URIs, which need no network at all.
  */

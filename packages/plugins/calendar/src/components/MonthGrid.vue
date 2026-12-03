@@ -28,7 +28,7 @@ import {
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 /**
- * The month (§7.9). Six weeks of day cells, with what happens on them drawn across the top of them.
+ * The month. Six weeks of day cells, with what happens on them drawn across the top of them.
  *
  * **An entry is one bar, not one chip per day it touches.** A conference from Tuesday to Thursday is
  * a single thing, and a month that repeats its title in three cells is a month where nothing tells

@@ -31,7 +31,7 @@ import { useTextMatches } from "./mail-list/text-matches";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
- * A folder, as the searchable list §7.6 asks for: one row per conversation, newest activity first.
+ * A folder, as a searchable list: one row per conversation, newest activity first.
  *
  * A row is a conversation, because that is what a folder holds (`mirror.ts`, ADR 0027). One line of
  * who, what and when, whether the conversation is one mail or fifteen — the only difference the
@@ -666,7 +666,7 @@ async function refresh(): Promise<void> {
 }
 
 /**
- * Where a thread opens (§7.6: "clicking a thread splits the pane").
+ * Where a thread opens: clicking one splits the pane.
  *
  * The split is drawn **here**, inside the folder's own view, rather than by asking the shell for a
  * second pane. That is the difference between a plugin arranging its own surface — which this is, and

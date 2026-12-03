@@ -2,7 +2,7 @@ import { logger } from "@/lib/logger";
 import type { Capability, CapabilityHandle, CapabilityRegistry, ContainerContext } from "@note/plugin-api";
 
 /**
- * The cross-plugin capability registry (Note.md §2.5).
+ * The cross-plugin capability registry.
  *
  * Plugins never import each other. A container type *provides* capabilities by name; another plugin
  * *requests* one by name and gets back a handle, or `undefined`. Resolution through the platform
@@ -13,7 +13,7 @@ import type { Capability, CapabilityHandle, CapabilityRegistry, ContainerContext
  * **Why there is no permission check here.** A capability call ultimately reads or writes containers,
  * and it does so through the same `ApiClient` the user's own clicks go through — a frontend plugin
  * acts *as the user*, carrying the user's access token, so `requirePermission` on the server is the
- * check (Note.md §2.4.3, CLAUDE.md §4.2). Adding a second, client-side check here would be a
+ * check (CLAUDE.md §4.2). Adding a second, client-side check here would be a
  * different implementation of the same rule, and the moment the two disagree the browser's copy is
  * the one that is wrong. What this module does enforce is that the provider is handed a context for a
  * container the caller could name, which the server then refuses to open if the user may not read it.
@@ -31,7 +31,7 @@ interface Provider {
  * **Several is not a bug for every capability.** It is for the ones with a single answer — two
  * plugins claiming `calendar.readInvitation` is a packaging mistake and `get` keeps taking the first,
  * as it always has. It is the whole point of the ones that gather: `contacts.search` is answered by
- * everything that knows people, and the answer is the union (§7.9). Which kind a name is, is decided
+ * everything that knows people, and the answer is the union. Which kind a name is, is decided
  * by the caller, through `get` or `all`.
  */
 const providers = new Map<string, Provider[]>();

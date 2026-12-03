@@ -7,7 +7,7 @@ import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 
 /**
- * Writing markdown into a container's content document, server-side (D2: the server is a full peer).
+ * Writing markdown into a container's content document, server-side (the server is a full peer).
  *
  * There are two callers and there should only ever be one implementation. The agent's
  * `create_container` / `edit_container` had this inline in `agent/tools.ts`; ADR 0010 adds a plugin

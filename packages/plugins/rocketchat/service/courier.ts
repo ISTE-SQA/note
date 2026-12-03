@@ -19,7 +19,7 @@ import type { Container } from "@note/protocol";
  *
  * ### Sealed, because the agent can write a draft
  *
- * The agent may draft and never send (`Note.md` §8, ADR 0035), and a draft's config is something it can
+ * The agent may draft and never send (ADR 0035), and a draft's config is something it can
  * write. A request that were only a field on the draft would therefore be a send the agent could make.
  * So the request is accepted through the `send` action — a push a person presses, which the agent has
  * no tool for — and recorded with an HMAC under this service's own secret. The sweep delivers only what

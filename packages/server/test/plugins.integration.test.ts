@@ -239,8 +239,13 @@ describe("installing", () => {
 
     it("refuses an id that is already installed from a different URL", async () => {
         await install();
-        // A second origin serving the same id: the registry must not let it take the id over.
-        const other = createServer((_request, response) => {
+        // A second origin serving the same id: the registry must not let it take the id over. Only the
+        // manifest, so that it reads as an unsigned plugin and not as a broken signature.
+        const other = createServer((request, response) => {
+            if (request.url !== "/plugin.json") {
+                response.writeHead(404).end();
+                return;
+            }
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify(fixtureManifest()));
         });

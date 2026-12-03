@@ -1,4 +1,4 @@
-# 0233 — A plugin serves its own bundle, and the platform keeps a copy
+# 0233 — A plugin serves its own bundle, signed, and the platform keeps a copy
 
 - **Status:** accepted
 - **Date:** 2026-12-03
@@ -22,10 +22,18 @@ screens were as available as whatever served its bundle. With one static nginx t
 rules out serving a bundle from a plugin's backend, which runs one replica with `Recreate` (two
 pollers would write the same mirror) and is down for the length of every upgrade.
 
+Moving the bundle into the backend also moves **who decides what code runs in every user's page**.
+Plugin code runs in the shell's page, with the user's authority. The shared origin was a static nginx
+that took no input from anywhere. A plugin backend is the most exposed process in a deployment: it
+dials arbitrary IMAP and HTTP servers and parses what comes back. A backend that is compromised could
+serve a changed `plugin.json` and changed code, the sweep would adopt it within seconds, and the
+platform would serve it to everybody. The read-only filesystem does not prevent that, because the
+process controls what its own listener answers.
+
 ## Decision
 
-**Every plugin serves its own bundle, and the platform keeps its own copy of every bundle it has
-adopted.**
+**Every plugin serves its own bundle, the platform keeps its own copy of every bundle it has
+adopted, and a signed plugin's installation is pinned to its publisher's key.**
 
 1. **The copy.** `PluginBundleCopy` (`packages/server/src/plugins/bundle-copy.ts`) stores each file a
    manifest names (`frontend.entry`, `css`, `files`) in object storage under
@@ -39,7 +47,8 @@ adopted.**
      whose fill failed, is filled by the next sweep.
    - On adoption the copy is pruned to the new build and the one before it, so a browser that
      loaded the previous entry can still import its lazy chunks. Uninstalling removes the copy.
-   - Every failure falls back to the origin. The copy can make a plugin more available, never less.
+   - For an unsigned plugin, a file the copy lacks is fetched from the origin. A signed plugin is
+     served from the copy and nowhere else (decision 8).
 2. **A plugin with a backend serves its bundle from the backend.** `serveRpc` answers
    `GET /plugin.json` and the files under the plugin's `dist/`, unauthenticated, beside `/rpc` and
    `/health`. The service image carries `dist/`.
@@ -58,8 +67,42 @@ PLUGIN=<name>`), with its own Deployment and Service. `note-plugin-origin` is go
    install route still refuses an id that is installed from another URL.
 7. **Development.** Plugin services serve their own bundles. `scripts/serve-plugins.mjs` serves only
    the frontend-only plugins and the two fixtures.
+8. **A publisher signs its bundle, and installing pins the key.** One rule for every plugin, whoever
+   wrote it. Rejected: a list of expected first-party builds baked into the server image (a second
+   place that knows the build, and a rule for Note's plugins only), and adopting only at deploy time
+   (it shortens the window and does not close it).
+   - **Signing.** The shared plugin build (`scripts/lib/plugin-signing.mjs`) writes `plugin.sig.json`:
+     the exact signed statement (the plugin's id, the SHA-256 of the exact `plugin.json` bytes and of
+     every file the manifest lists, and when it was signed), the publisher's Ed25519 public key, and
+     the signature. The statement travels as the string that was signed, so nothing is re-serialised.
+   - **Pinning.** Installing records the signature, and with it the key
+     (`plugin.signature`, migration `0013`). An installer may name the key it expects; `plugins:sync`
+     names `PLUGIN_PUBLISHER_KEY`, which the chart sets to Note's release key (`pluginPublisherKey`).
+     Otherwise the presented key is pinned and its fingerprint shown on the admin page.
+   - **Updates.** The sweep adopts a build only if it is signed by the pinned key and not signed
+     earlier than the build held, so an older signed build cannot be replayed. A signed installation
+     never becomes unsigned. A signature that is present and does not verify is refused, never read as
+     "unsigned". Changing the key is an administrator installing the plugin again.
+   - **Bytes.** The copy checks every file against the SHA-256 the publisher signed before storing it,
+     and records that hash as object metadata, so a later check is a `HEAD`. A build whose files do not
+     all match is not adopted. The proxy serves a signed plugin from the copy and nowhere else.
+   - **Unsigned plugins** install and update unchecked, as before, and the admin page says so. An
+     unsigned installation pins the key of the first signed build it adopts.
+   - **Where the key is.** Note's private key is the `PLUGIN_SIGNING_KEY` secret of the GitHub `release`
+     environment, which only `v*` tags may use. `scripts/release-images.sh` passes it to the image
+     build as a BuildKit secret (`RUN --mount=type=secret`), the one BuildKit feature the Dockerfile
+     uses, so it never reaches a layer; `--require-signed`, which the release workflow passes, refuses to
+     build without it and checks every plugin image for a signature. A build without the key produces
+     unsigned plugins, loudly, which `plugins:sync` then refuses. Development signs with a key made on
+     first use in `~/.config/note/plugin-signing-dev.pem`, so a checkout runs the production code path.
 
 ## Consequences
+
+- A compromised plugin backend cannot change the code or the manifest users get: without the
+  private key it can only serve something that is refused, and users keep the last verified copy.
+  What it can still do is what its service token allows, as before.
+- The key is now something to keep. If it leaks, a release that ships a new public key and an
+  upgrade re-pin every installation; until then, the leaked key can sign builds the platform accepts.
 
 - One plugin is one image, one Deployment and one URL. Its frontend and backend come from one build.
 - Four more small Deployments (one per frontend-only plugin), and one less. Each requests 32 MiB.
@@ -69,3 +112,5 @@ PLUGIN=<name>`), with its own Deployment and Service. `note-plugin-origin` is go
   the copy.
 - The proxy's reactive re-read on a 404 still exists, for an installation the copy does not hold.
   With the copy filled it rarely fires.
+- Rolling back to an older release is a re-install by `plugins:sync`, which may go back in time; the
+  sweep alone refuses the older builds.

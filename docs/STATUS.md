@@ -2,7 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-12-03: every plugin serves its own bundle, and the platform keeps a copy (ADR 0233).**
+**2026-12-03: every plugin serves its own bundle, signed, and the platform keeps a copy (ADR 0233).**
+
+- **Signing.** Every plugin build writes `plugin.sig.json` (Ed25519 over the manifest bytes and every
+  file's SHA-256, with a timestamp). Installing pins the key; the sweep adopts only builds signed by the
+  pinned key and not older; the copy stores only bytes that match; a signed plugin is served from the
+  copy only. Same rule for every plugin; unsigned plugins work as before, flagged on the admin page.
+- Note's public key is `pluginPublisherKey` in the chart (fingerprint
+  `1199b77587f898f1ee8d507feb1d5fb65c2be7c3d1d999ffb0c4aa50a9d7bd65`). The private key is the `PLUGIN_SIGNING_KEY`
+  secret of the GitHub `release` environment (the user set it up on 2026-12-03); the release workflow
+  runs in that environment and passes `--require-signed`. **Never seen run on GitHub**: the first tag
+  is the first test of the environment, its tag rule and the BuildKit secret on GitHub's builder.
+- Development signs with `~/.config/note/plugin-signing-dev.pem`, made on first build. On this box all
+  15 dev installations are now pinned to it (`plugins:sync` printed `re-pinned …`).
 
 - `note-plugin-origin` is gone. A plugin with a backend serves `plugin.json` and its `dist/` from
   that backend (`serveRpc`'s `bundle`); the five without one (chat, directory, document, file,

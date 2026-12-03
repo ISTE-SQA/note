@@ -766,6 +766,12 @@ export const pluginSchema = z.object({
     manifest: pluginManifestSchema,
     /** Whether a service token has been issued. The token itself is shown once, at issue time. */
     hasServiceToken: z.boolean(),
+    /**
+     * Who signed the installed build (ADR 0233): the SHA-256 fingerprint of the key the installation is
+     * pinned to, and when that build was signed. Null for an unsigned plugin, whose updates are not
+     * checked. Optional on the wire because a server older than the field sends nothing.
+     */
+    publisher: z.object({ fingerprint: z.string(), signedAt: z.iso.datetime() }).nullable().optional(),
     /** Per-instance plugin settings, validated against `manifest.settings.schema` by the UI. */
     settings: z.record(z.string(), z.unknown()),
     /**

@@ -7,7 +7,7 @@ import { api } from "@/state/auth";
 import { requestConfirmation } from "@/state/confirm";
 import { pluginFailureFor } from "@/state/plugins";
 import type { Plugin } from "@note/protocol";
-import { Trash2, TriangleAlert } from "@lucide/vue";
+import { ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
 
@@ -30,6 +30,15 @@ const busy = ref(false);
  * looking at this list is the person who can act on it.
  */
 const failure = computed(() => pluginFailureFor(props.plugin.id));
+
+/**
+ * The key the installation is pinned to (ADR 0233), in groups of four so an administrator can compare
+ * it with the fingerprint a publisher gives them.
+ */
+const fingerprint = computed(() => props.plugin.publisher?.fingerprint.match(/.{1,4}/g)?.join(" ") ?? "");
+const signedOn = computed(() =>
+    props.plugin.publisher ? new Date(props.plugin.publisher.signedAt).toLocaleDateString() : ""
+);
 
 async function run(action: () => Promise<void>): Promise<void> {
     busy.value = true;
@@ -81,6 +90,25 @@ function uninstall(): void {
                 </p>
                 <p class="mt-1 select-text break-all font-mono text-xs text-muted-foreground">{{ plugin.id }}</p>
                 <p class="select-text break-all font-mono text-xs text-muted-foreground">{{ plugin.url }}</p>
+                <p
+                    v-if="plugin.publisher"
+                    class="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground"
+                    data-slot="plugin-publisher"
+                >
+                    <ShieldCheck class="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                        Signed {{ signedOn }} by key
+                        <span class="select-text break-all font-mono">{{ fingerprint }}</span>
+                    </span>
+                </p>
+                <p
+                    v-else-if="plugin.publisher === null"
+                    class="mt-1 flex items-center gap-1.5 text-xs text-destructive"
+                    data-slot="plugin-unsigned"
+                >
+                    <ShieldAlert class="size-3.5 shrink-0" />
+                    Unsigned: nothing checks that an update to this plugin comes from its publisher.
+                </p>
             </div>
 
             <Switch

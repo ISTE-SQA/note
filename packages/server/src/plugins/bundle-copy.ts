@@ -3,6 +3,7 @@ import type { Readable } from "node:stream";
 import type { BlobStorage } from "../blobs/storage.js";
 import type { Logger } from "../logger.js";
 import type { FetchedResource, FetchLimits } from "./http.js";
+import { sha256 } from "./signature.js";
 
 /**
  * The platform's own copy of every installed plugin's bundle, in object storage (ADR 0233).
@@ -17,8 +18,9 @@ import type { FetchedResource, FetchLimits } from "./http.js";
  * Filled before a build is adopted, so by the time the registry names a file the copy has it; kept one
  * generation back, so a browser that loaded the previous entry can still import its lazy chunks; and
  * checked once per process per version, so an installation that predates the copy is filled on the
- * first sweep after the upgrade that introduced it. Every failure here falls back to the origin — the
- * copy can make a plugin more available and never less.
+ * first sweep after the upgrade that introduced it. For a signed plugin every file is checked against
+ * the SHA-256 its publisher signed, and the copy is the only place its files are served from; for an
+ * unsigned one, a file the copy lacks is fetched from the origin.
  */
 
 /** The part of {@link BlobStorage} the copy uses, so a test can hand it a map. */
@@ -93,28 +95,34 @@ export class PluginBundleCopy {
     ) {}
 
     /**
-     * Makes sure the copy holds every file of this build, fetching what it lacks from `baseUrl`.
+     * Makes sure the copy holds every file of this build, fetching what it lacks from `baseUrl`, and
+     * answers whether it does now.
      *
-     * Content-hashed files already in the store are skipped (a name is its content); the handful of
-     * unhashed ones — vendor fonts — are fetched again, because the same name may now be other bytes.
-     * Never throws: a failure is logged and retried on the next sweep, and the proxy falls back to the
-     * origin meanwhile.
+     * `signed` is the SHA-256 each file must have, from the publisher's signature (ADR 0233): a file
+     * whose bytes differ is refused, and the build is not complete. Without one, a content-hashed file
+     * already in the store is skipped (a name is its content) and an unhashed one is fetched again.
+     * Never throws: a failure is logged and retried on the next sweep.
      */
-    async keep(pluginId: string, baseUrl: string, manifest: PluginManifest, version: string): Promise<void> {
+    async keep(
+        pluginId: string,
+        baseUrl: string,
+        manifest: PluginManifest,
+        version: string,
+        signed?: Record<string, string>
+    ): Promise<boolean> {
         if (this.verified.get(pluginId) === version) {
-            return;
+            return true;
         }
         try {
-            await this.fill(pluginId, baseUrl, bundlePaths(manifest));
+            await this.fill(pluginId, baseUrl, bundlePaths(manifest), signed);
             this.verified.set(pluginId, version);
             this.failing.delete(pluginId);
+            return true;
         } catch (error) {
             const repeated = this.failing.get(pluginId) === version;
             this.failing.set(pluginId, version);
-            this.log[repeated ? "debug" : "warn"](
-                { err: error, pluginId, version },
-                "could not copy a plugin bundle; its files are served from the origin until it can be"
-            );
+            this.log[repeated ? "debug" : "warn"]({ err: error, pluginId, version }, "could not copy a plugin bundle");
+            return false;
         }
     }
 
@@ -161,19 +169,29 @@ export class PluginBundleCopy {
     }
 
     /** Fetches and stores every path the copy lacks, a few at a time. Throws on the first failure. */
-    private async fill(pluginId: string, baseUrl: string, paths: readonly string[]): Promise<void> {
+    private async fill(
+        pluginId: string,
+        baseUrl: string,
+        paths: readonly string[],
+        signed: Record<string, string> | undefined
+    ): Promise<void> {
         const queue = [...paths];
         const worker = async (): Promise<void> => {
             for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-                await this.copyOne(pluginId, baseUrl, path);
+                if (signed && !signed[path]) {
+                    throw new Error(`${path} is named by the manifest and not covered by its signature`);
+                }
+                await this.copyOne(pluginId, baseUrl, path, signed?.[path]);
             }
         };
         await Promise.all(Array.from({ length: Math.min(fillConcurrency, queue.length) }, worker));
     }
 
-    private async copyOne(pluginId: string, baseUrl: string, path: string): Promise<void> {
+    /** One file: skipped when the store already holds it, otherwise fetched, checked and stored. */
+    private async copyOne(pluginId: string, baseUrl: string, path: string, expected?: string): Promise<void> {
         const key = keyOf(pluginId, path);
-        if (isContentHashed(path) && (await this.store.head(key))) {
+        const held = await this.store.head(key);
+        if (expected ? held?.sha256 === expected : held && isContentHashed(path)) {
             return;
         }
         const resource = await this.source.fetchFromOrigin(`${baseUrl}${path}`, assetLimits);
@@ -183,6 +201,10 @@ export class PluginBundleCopy {
         if (!resource.contentType || !allowedAssetTypes.has(resource.contentType)) {
             throw new Error(`${baseUrl}${path} is ${resource.contentType ?? "untyped"}, not a bundle file`);
         }
-        await this.store.put(key, resource.body, resource.contentType);
+        const digest = sha256(resource.body);
+        if (expected && digest !== expected) {
+            throw new Error(`${baseUrl}${path} is not the file its publisher signed`);
+        }
+        await this.store.put(key, resource.body, resource.contentType, digest);
     }
 }

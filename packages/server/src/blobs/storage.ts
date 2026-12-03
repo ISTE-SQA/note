@@ -119,11 +119,18 @@ export class BlobStorage {
         );
     }
 
-    /** Size and type of an object, or undefined if it is not there. */
-    async head(key: string): Promise<{ size: number; contentType: string } | undefined> {
+    /**
+     * Size and type of an object, and the SHA-256 it was written with when {@link put} was given one,
+     * or undefined if it is not there.
+     */
+    async head(key: string): Promise<{ size: number; contentType: string; sha256?: string } | undefined> {
         try {
             const result = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
-            return { size: result.ContentLength ?? 0, contentType: result.ContentType ?? "application/octet-stream" };
+            return {
+                size: result.ContentLength ?? 0,
+                contentType: result.ContentType ?? "application/octet-stream",
+                ...(result.Metadata?.sha256 && { sha256: result.Metadata.sha256 })
+            };
         } catch (error) {
             if ((error as { name?: string }).name === "NotFound") {
                 return undefined;
@@ -160,10 +167,19 @@ export class BlobStorage {
         };
     }
 
-    /** Writes bytes the platform itself produced — a render's output, a thumbnail. */
-    async put(key: string, body: Uint8Array, contentType: string): Promise<void> {
+    /**
+     * Writes bytes the platform itself produced — a render's output, a thumbnail, a plugin bundle's
+     * copy. `sha256`, when given, is kept as object metadata for {@link head} to report.
+     */
+    async put(key: string, body: Uint8Array, contentType: string, sha256?: string): Promise<void> {
         await this.client.send(
-            new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType })
+            new PutObjectCommand({
+                Bucket: this.bucket,
+                Key: key,
+                Body: body,
+                ContentType: contentType,
+                ...(sha256 && { Metadata: { sha256 } })
+            })
         );
     }
 

@@ -1,10 +1,10 @@
-import type { Plugin } from "@note/protocol";
 import pino from "pino";
 import { BlobStorage } from "../blobs/storage.js";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db/index.js";
 import { PluginBundleCopy } from "../plugins/bundle-copy.js";
 import { PluginRegistry } from "../plugins/registry.js";
+import { fingerprintOfPem } from "../plugins/signature.js";
 import { RedisBus } from "../ws/bus.js";
 
 /**
@@ -130,26 +130,46 @@ function wantedUrls(config: ReturnType<typeof loadConfig>): Map<string, string> 
 }
 
 /**
- * Installs every wanted plugin that is not installed from its URL yet, and moves one installed from
- * another URL — the shared plugin origin every first-party plugin used to come from — to the URL that
- * serves it now. Answers how many it changed and whether any failed.
+ * The fingerprint of the key every plugin this run installs must be signed with: `PLUGIN_PUBLISHER_KEY`,
+ * a PEM public key, which the deployment sets to Note's (ADR 0233). Unset, which is development, each
+ * plugin keeps the key it presented when it was first installed.
+ */
+function expectedPublisher(): string | undefined {
+    const pem = process.env.PLUGIN_PUBLISHER_KEY?.trim();
+    return pem ? fingerprintOfPem(pem) : undefined;
+}
+
+/**
+ * Installs every wanted plugin, unless the installation already holds exactly the build its URL serves:
+ * a plugin not installed yet, one installed from another URL — the shared plugin origin every
+ * first-party plugin used to come from — and one not yet pinned to `expect`. Answers how many it changed
+ * and whether any failed.
  */
 async function installWanted(
     registry: PluginRegistry,
     urls: Map<string, string>,
-    installed: readonly Plugin[]
+    expect: string | undefined
 ): Promise<{ changed: number; failed: boolean }> {
+    const installed = await registry.list();
     let changed = 0;
     let failed = false;
     for (const url of urls.values()) {
-        if (installed.some((plugin) => plugin.url === url)) {
-            continue;
-        }
         try {
-            const plugin = await registry.install(url, true, { move: true });
+            const plugin = await registry.install(url, true, {
+                move: true,
+                unlessSame: true,
+                ...(expect && { expect })
+            });
             const before = installed.find((row) => row.id === plugin.id);
+            if (before?.updatedAt === plugin.updatedAt) {
+                continue;
+            }
             console.log(
-                before ? `moved ${plugin.id} from ${before.url} to ${url}` : `installed ${plugin.id} from ${url}`
+                !before
+                    ? `installed ${plugin.id} from ${url}`
+                    : before.url !== url
+                      ? `moved ${plugin.id} from ${before.url} to ${url}`
+                      : `re-pinned ${plugin.id} to ${plugin.publisher?.fingerprint ?? "no key"}`
             );
             changed += 1;
         } catch (error) {
@@ -185,7 +205,7 @@ async function main(): Promise<void> {
     // is still kept in step by the sweep above, and served from the copy. Taking one away is
     // `DELETE /api/plugins/:id`, deliberately: removing a container type from under its containers is
     // not this file's job.
-    const { changed, failed } = await installWanted(registry, wantedUrls(config), installed);
+    const { changed, failed } = await installWanted(registry, wantedUrls(config), expectedPublisher());
 
     // Only when something moved. A deploy re-runs this Job on every revision, and an announcement of
     // nothing is every connected browser tearing its plugins down and importing them again.

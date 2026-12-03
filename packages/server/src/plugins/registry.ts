@@ -1,5 +1,4 @@
 import {
-    pluginManifestSchema,
     type Plugin,
     type PluginBundle,
     type PluginChange,
@@ -11,7 +10,6 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { platformContainerTypes } from "../containers/registry.js";
 import type { ServicePrincipal } from "../auth/principal.js";
 import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
 import type { Database } from "../db/index.js";
@@ -20,8 +18,20 @@ import type { SecretBox } from "../crypto/secretbox.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { PluginBundleCopy } from "./bundle-copy.js";
+import { fetchBuild, type FetchedBuild } from "./fetch-build.js";
 import { manifestOf } from "./manifest.js";
 import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
+import { checkSuccession, storedSignature, type VerifiedSignature } from "./signature.js";
+
+/** How `install` may treat an installation that exists. */
+export interface InstallOptions {
+    /** `plugins:sync` only: move an installation of the same id from another URL here. */
+    move?: boolean;
+    /** The fingerprint of the only key the build may be signed with. */
+    expect?: string;
+    /** Do nothing when the installation already holds exactly this build from this URL. */
+    unlessSame?: boolean;
+}
 
 /**
  * The plugin registry. Installing a plugin means fetching `<url>/plugin.json`,
@@ -34,9 +44,6 @@ import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } f
  * build a URL that is not rooted at the plugin's own base.
  */
 
-/** Manifests are small. Anything larger than this is a misconfiguration or an attack. */
-const manifestMaxBytes = 512 * 1024;
-const manifestTimeoutMs = 10_000;
 /**
  * How long the platform waits for a plugin service to carry out an action.
  *
@@ -79,6 +86,8 @@ export class PluginRegistry {
     private sweep: Promise<number> | undefined;
     /** When the last sweep *started*, which is what the reactive path's cooldown is measured against. */
     private sweptAt = 0;
+    /** `plugin id → version` last refused by a sweep, so a refusal is logged once and not every tick. */
+    private readonly refused = new Map<string, string>();
 
     constructor(
         private readonly db: Database,
@@ -240,52 +249,67 @@ export class PluginRegistry {
     // --- mutations -----------------------------------------------------------------------------------
 
     /**
-     * Installs the plugin served at `url`, or re-installs one already installed from there.
+     * Installs the plugin served at `url`, or re-installs one already installed from there, pinning the
+     * key its build is signed with (ADR 0233). Installing is an administrator's act, so it may change the
+     * pinned key; `expect` makes it refuse any key but the one named.
      *
      * `move` is for `plugins:sync` and nothing else: it lets the deployment move a first-party plugin
      * it installed to the URL that now serves it (ADR 0233), keeping whether it is enabled. The route
-     * never passes it, so through the API an id installed from elsewhere is still refused.
+     * never passes it, so through the API an id installed from elsewhere is still refused. `unlessSame`
+     * makes it a no-op when the installation already holds exactly this build from this URL.
      */
-    async install(url: string, enabled = true, options: { move?: boolean } = {}): Promise<Plugin> {
+    async install(url: string, enabled = true, options: InstallOptions = {}): Promise<Plugin> {
         const base = normaliseUrl(url);
-        const manifest = await this.fetchManifest(base);
+        const build = await fetchBuild(this.fetchImpl, base);
+        const { manifest, signature } = build;
 
         const [existing] = await this.db.select().from(plugins).where(eq(plugins.id, manifest.id)).limit(1);
-        if (existing && existing.url !== base && !options.move) {
-            // Two origins claiming one id would silently take over each other's containers. Moving a
-            // plugin to a new URL is an uninstall followed by an install, and that is deliberate.
-            throw conflict(`Plugin ${manifest.id} is already installed from ${existing.url}`);
-        }
-        const keepEnabled = options.move && existing ? existing.enabled : enabled;
-        const [atUrl] = await this.db.select().from(plugins).where(eq(plugins.url, base)).limit(1);
-        if (atUrl && atUrl.id !== manifest.id) {
-            // The origin renamed itself. Refuse rather than let the unique index surface as a 500 —
-            // and rather than quietly stranding every container the old id created.
-            throw conflict(`${base} is already installed as ${atUrl.id}, which now calls itself ${manifest.id}`);
+        await this.checkInstall(base, manifest.id, existing, options.move === true);
+        checkSuccession(manifest.id, signature, {
+            held: storedSignature(existing?.signature ?? null),
+            installed: existing !== undefined,
+            ...(options.expect && { expect: options.expect }),
+            reinstall: true
+        });
+        if (options.unlessSame && existing && isSameBuild(existing, base, build)) {
+            return toDto(existing);
         }
 
-        await this.bundleCopy?.keep(manifest.id, base, manifest, versionOf(manifest));
+        const copied = await this.bundleCopy?.keep(manifest.id, base, manifest, versionOf(manifest), signature?.files);
+        if (signature && copied === false) {
+            throw badRequest(`${manifest.id}: its signed bundle could not be copied, so it is not installed`);
+        }
+        const keepEnabled = options.move && existing ? existing.enabled : enabled;
+        const values = { url: base, version: versionOf(manifest), manifest, signature: signature?.file ?? null };
         const [row] = await this.db
             .insert(plugins)
-            .values({
-                id: manifest.id,
-                url: base,
-                version: versionOf(manifest),
-                manifest,
-                enabled: keepEnabled,
-                settings: {}
-            })
+            .values({ id: manifest.id, ...values, enabled: keepEnabled, settings: {} })
             .onConflictDoUpdate({
                 target: plugins.id,
-                set: { url: base, version: versionOf(manifest), manifest, enabled: keepEnabled, updatedAt: new Date() }
+                set: { ...values, enabled: keepEnabled, updatedAt: new Date() }
             })
             .returning();
 
-        this.log.info({ pluginId: manifest.id, url: base, version: versionOf(manifest) }, "installed a plugin");
+        this.log.info({ pluginId: manifest.id, url: base, signedBy: signature?.fingerprint }, "installed a plugin");
         if (existing) {
             await this.bundleCopy?.prune(manifest.id, [manifestOf(existing), manifest]);
         }
         return this.announce(row!, existing ? "upgraded" : "installed");
+    }
+
+    /** The two refusals that keep one id to one URL and one URL to one id. */
+    private async checkInstall(base: string, id: string, existing: PluginRow | undefined, move: boolean) {
+        if (existing && existing.url !== base && !move) {
+            // Two origins claiming one id would silently take over each other's containers. Moving a
+            // plugin to a new URL is an uninstall followed by an install, and that is deliberate.
+            throw conflict(`Plugin ${id} is already installed from ${existing.url}`);
+        }
+        const [atUrl] = await this.db.select().from(plugins).where(eq(plugins.url, base)).limit(1);
+        if (atUrl && atUrl.id !== id) {
+            // The origin renamed itself. Refuse rather than let the unique index surface as a 500 —
+            // and rather than quietly stranding every container the old id created.
+            throw conflict(`${base} is already installed as ${atUrl.id}, which now calls itself ${id}`);
+        }
     }
 
     /**
@@ -336,19 +360,18 @@ export class PluginRegistry {
 
     /** One plugin's half of {@link syncFromOrigins}. Never throws. */
     private async resync(row: PluginRow): Promise<boolean> {
-        let manifest: PluginManifest;
+        let build: FetchedBuild;
         try {
-            manifest = await this.fetchManifest(row.url);
+            build = await fetchBuild(this.fetchImpl, row.url);
         } catch (error) {
             // Debug, not warn: an origin that is down is the normal state of a development checkout
             // between `npm run dev` starting the server and the plugin build finishing, and a warning
-            // per plugin per tick would be the loudest thing in the log.
-            this.log.debug(
-                { err: error, pluginId: row.id },
-                "could not re-read a plugin manifest; keeping the old one"
-            );
+            // per plugin per tick would be the loudest thing in the log. A signature that does not
+            // verify lands here too, and is kept out exactly as an unreadable manifest is.
+            this.log.debug({ err: error, pluginId: row.id }, "could not re-read a plugin build; keeping the old one");
             return false;
         }
+        const { manifest } = build;
         if (manifest.id !== row.id) {
             // The same refusal `install` makes, for the same reason: adopting this would strand every
             // container the old id created. It needs an administrator, so it is a warning.
@@ -358,18 +381,34 @@ export class PluginRegistry {
             );
             return false;
         }
+        const held = storedSignature(row.signature);
         if (isDeepStrictEqual(manifest, manifestOf(row))) {
             // Unchanged, and still the moment to check the copy: an installation that predates it, or
             // whose last fill failed, is filled here on the first sweep that can.
-            await this.bundleCopy?.keep(row.id, row.url, manifest, row.version);
+            await this.bundleCopy?.keep(row.id, row.url, manifest, row.version, held?.files);
             return false;
         }
+        return this.adopt(row, build, held);
+    }
 
-        // Copied before the row names it, so no browser is ever sent to a file only the origin has.
-        await this.bundleCopy?.keep(row.id, row.url, manifest, versionOf(manifest));
+    /**
+     * Adopts a rebuilt plugin: checked against the key the installation is pinned to (ADR 0233), copied
+     * before the row names it so no browser is sent to a file the copy lacks, then written and announced.
+     */
+    private async adopt(row: PluginRow, { manifest, signature }: FetchedBuild, held?: VerifiedSignature) {
+        try {
+            checkSuccession(row.id, signature, { held, installed: true, reinstall: false });
+        } catch (error) {
+            this.warnOnce(row.id, versionOf(manifest), error, "refused a plugin build its installation does not trust");
+            return false;
+        }
+        const copied = await this.bundleCopy?.keep(row.id, row.url, manifest, versionOf(manifest), signature?.files);
+        if (signature && copied === false) {
+            return false;
+        }
         const [updated] = await this.db
             .update(plugins)
-            .set({ version: versionOf(manifest), manifest, updatedAt: new Date() })
+            .set({ version: versionOf(manifest), manifest, signature: signature?.file ?? null, updatedAt: new Date() })
             .where(eq(plugins.id, row.id))
             .returning();
         this.log.info(
@@ -380,6 +419,14 @@ export class PluginRegistry {
         await this.bundleCopy?.prune(row.id, [manifestOf(row), manifest]);
         await this.announce(updated!, "upgraded");
         return true;
+    }
+
+    /** A refusal logged once per plugin and build, not once per sweep. */
+    private warnOnce(pluginId: string, version: string, error: unknown, message: string): void {
+        if (this.refused.get(pluginId) !== version) {
+            this.refused.set(pluginId, version);
+            this.log.warn({ err: error, pluginId, version }, message);
+        }
     }
 
     async setEnabled(id: string, enabled: boolean): Promise<Plugin> {
@@ -643,44 +690,6 @@ export class PluginRegistry {
 
     // --- internals -----------------------------------------------------------------------------------
 
-    private async fetchManifest(base: string): Promise<PluginManifest> {
-        const resource = await fetchCapped(this.fetchImpl, `${base}/plugin.json`, {
-            timeoutMs: manifestTimeoutMs,
-            maxBytes: manifestMaxBytes
-        });
-        if (resource.status !== 200) {
-            throw badRequest(`${base}/plugin.json responded with ${resource.status}`);
-        }
-
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(new TextDecoder().decode(resource.body));
-        } catch {
-            throw badRequest(`${base}/plugin.json is not valid JSON`);
-        }
-
-        const result = pluginManifestSchema.safeParse(parsed);
-        if (!result.success) {
-            const details: Record<string, string> = {};
-            for (const issue of result.error.issues) {
-                details[issue.path.join(".") || "(root)"] = issue.message;
-            }
-            throw badRequest(`${base}/plugin.json is not a valid plugin manifest`, details);
-        }
-
-        // `renders` is a claim about somebody else's type, so it is checked here rather than by the
-        // schema: only the platform's own types may be drawn by a bundle that did not declare them
-        // (ADR 0052). A plugin naming another plugin's type is refused outright.
-        const platform = new Set(platformContainerTypes());
-        const stolen = result.data.renders.filter((type) => !platform.has(type));
-        if (stolen.length > 0) {
-            throw badRequest(
-                `${base}/plugin.json says it renders ${stolen.join(", ")}, which the platform does not provide`
-            );
-        }
-        return result.data;
-    }
-
     private async announce(row: PluginRow, change: PluginChange): Promise<Plugin> {
         const registryVersion = await this.registryVersion();
         this.onChange?.({ pluginId: row.id, change, registryVersion });
@@ -732,6 +741,21 @@ function normaliseUrl(url: string): string {
     return parsed.toString().replace(/\/+$/, "");
 }
 
+/** Who signed the installed build, for the admin page; null for an unsigned plugin (ADR 0233). */
+function publisherOf(row: PluginRow): Plugin["publisher"] {
+    const signature = storedSignature(row.signature);
+    return signature ? { fingerprint: signature.fingerprint, signedAt: signature.signedAt } : null;
+}
+
+/** Whether an installation already holds exactly this build, from this URL, signed the same way. */
+function isSameBuild(row: PluginRow, base: string, build: FetchedBuild): boolean {
+    return (
+        row.url === base &&
+        isDeepStrictEqual(manifestOf(row), build.manifest) &&
+        isDeepStrictEqual(row.signature ?? null, build.signature?.file ?? null)
+    );
+}
+
 function toDto(row: PluginRow, userSettings: Record<string, unknown> = {}): Plugin {
     return {
         id: row.id,
@@ -740,6 +764,7 @@ function toDto(row: PluginRow, userSettings: Record<string, unknown> = {}): Plug
         enabled: row.enabled,
         manifest: manifestOf(row),
         hasServiceToken: row.serviceTokenHash !== null,
+        publisher: publisherOf(row),
         settings: row.settings,
         userSettings,
         installedAt: row.createdAt.toISOString(),

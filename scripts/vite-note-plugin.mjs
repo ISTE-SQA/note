@@ -4,6 +4,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
+import { signOrWarn } from "./lib/plugin-signing.mjs";
 
 /**
  * Every file under a directory, as paths relative to it.
@@ -287,6 +288,8 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                 delete rest.version;
                 const version = await versionOf(root, names, rest);
                 await writeFile(join(dir, "plugin.json"), `${JSON.stringify({ id, version, ...rest }, null, 2)}\n`);
+                // Signed last, over the files as they are on disk now (ADR 0233).
+                await signOrWarn(dir, id);
             }
         }
     ];

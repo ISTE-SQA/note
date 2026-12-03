@@ -92,6 +92,13 @@
       "when": 1791571110876,
       "tag": "0012_blob_alias",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796295630563,
+      "tag": "0013_plugin_signature",
+      "breakpoints": true
     }
   ]
 }

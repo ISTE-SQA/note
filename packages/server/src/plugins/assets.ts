@@ -60,13 +60,19 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
             // reaches this concatenation except a path the manifest itself allowlisted.
             // The platform's own copy first (ADR 0233), so the plugin's origin being down — its backend
             // mid-upgrade — costs nobody a screen. The origin is the fallback, never the other way round.
-            const copied = await app.pluginRegistry.bundleCopy?.open(row.id, path);
+            const copy = app.pluginRegistry.bundleCopy;
+            const copied = await copy?.open(row.id, path);
             if (copied) {
                 sendAssetHeaders(reply, path, copied.contentType);
                 if (copied.contentLength !== undefined) {
                     reply.header("content-length", copied.contentLength);
                 }
                 return reply.send(copied.body);
+            }
+            if (copy && row.signature) {
+                // A signed plugin is served from the copy and nowhere else: its files there were checked
+                // against what the publisher signed, and the origin's never are (ADR 0233).
+                throw notFound("No such plugin asset");
             }
 
             const resource = await app.pluginRegistry.fetchFromOrigin(`${row.url}${path}`, assetLimits);

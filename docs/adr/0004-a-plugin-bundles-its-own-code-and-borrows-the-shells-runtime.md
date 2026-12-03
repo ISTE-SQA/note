@@ -100,7 +100,7 @@ image. Fixing the plugins alone moved nothing until `@note/ui` and `@note/client
 `service/` and the `src/` files it imports — go into the bundle; every bare specifier is left an import
 (`packages: "external"`), so §3 still decides what the image installs and `check-runtime-deps.mjs` still
 checks what the bundle will load. `lib/`, not `dist/`, because `dist/` is the frontend bundle, which the
-service serves whole ([0233](0233-a-plugin-serves-its-own-bundle-and-the-platform-keeps-a-copy.md)).
+service serves whole ([0233](0233-a-plugin-serves-its-own-bundle-signed-and-the-platform-keeps-a-copy.md)).
 Development keeps `tsx watch`, for the reload; it applies the same esbuild transform.
 
 Until 2026-10-28 the image ran the TypeScript with a tsx installed globally, because `--omit=dev` drops it.

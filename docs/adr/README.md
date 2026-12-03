@@ -105,19 +105,19 @@ Nothing outstanding.
 
 ### Plugins
 
-| #                                                                             | Decision                                                                                               |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [0004](0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md)  | A plugin bundles its own code and borrows the shell's Vue, Loro and reka-ui                            |
-| [0010](0010-an-account-is-a-container-and-its-secrets-are-not.md)             | An account is a container, its secrets are not, and a service goes through the platform                |
-| [0023](0023-a-plugin-offers-actions-and-bulk-work-is-a-paced-job.md)          | A plugin offers actions on its containers, and bulk work against an upstream is a paced, stoppable job |
-| [0034](0034-three-questions-about-an-outbound-url.md)                         | A plugin service asks one of three questions about every outbound URL                                  |
-| [0052](0052-a-platform-type-can-have-a-plugins-face.md)                       | A platform type can have a plugin's face                                                               |
-| [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)                 | A mirror can be asked what it has not fetched: a bounded pull, off until an administrator turns it on  |
-| [0073](0073-a-lookup-fills-the-gaps-and-a-title-is-a-question.md)             | A lookup fills the gaps, and a title is a question                                                     |
-| [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md) | A plugin's version is its build, the platform adopts it unasked, and the copy fetches all of it        |
-| [0121](0121-a-stored-config-is-not-text.md)                                   | A stored config is not text, and a mirror that writes on every pass never stops                        |
-| [0221](0221-a-dropped-file-becomes-the-type-that-can-read-it.md)              | A dropped file becomes the type that can read it, and a folder becomes a directory                     |
-| [0233](0233-a-plugin-serves-its-own-bundle-and-the-platform-keeps-a-copy.md)  | A plugin serves its own bundle, and the platform keeps a copy of it                                    |
+| #                                                                                   | Decision                                                                                                |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| [0004](0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md)        | A plugin bundles its own code and borrows the shell's Vue, Loro and reka-ui                             |
+| [0010](0010-an-account-is-a-container-and-its-secrets-are-not.md)                   | An account is a container, its secrets are not, and a service goes through the platform                 |
+| [0023](0023-a-plugin-offers-actions-and-bulk-work-is-a-paced-job.md)                | A plugin offers actions on its containers, and bulk work against an upstream is a paced, stoppable job  |
+| [0034](0034-three-questions-about-an-outbound-url.md)                               | A plugin service asks one of three questions about every outbound URL                                   |
+| [0052](0052-a-platform-type-can-have-a-plugins-face.md)                             | A platform type can have a plugin's face                                                                |
+| [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)                       | A mirror can be asked what it has not fetched: a bounded pull, off until an administrator turns it on   |
+| [0073](0073-a-lookup-fills-the-gaps-and-a-title-is-a-question.md)                   | A lookup fills the gaps, and a title is a question                                                      |
+| [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md)       | A plugin's version is its build, the platform adopts it unasked, and the copy fetches all of it         |
+| [0121](0121-a-stored-config-is-not-text.md)                                         | A stored config is not text, and a mirror that writes on every pass never stops                         |
+| [0221](0221-a-dropped-file-becomes-the-type-that-can-read-it.md)                    | A dropped file becomes the type that can read it, and a folder becomes a directory                      |
+| [0233](0233-a-plugin-serves-its-own-bundle-signed-and-the-platform-keeps-a-copy.md) | A plugin serves its own bundle, signed and pinned to its publisher's key, and the platform keeps a copy |
 
 ### The assistant and workflows
 

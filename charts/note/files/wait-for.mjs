@@ -8,7 +8,7 @@
 //                                     database (the migrator's own rule: the newest journal `when`
 //                                     is <= max(created_at) in drizzle.__drizzle_migrations)
 //   wait-for.mjs job <name>           Job <name> in this namespace has succeeded; exits 1 if it failed
-//   wait-for.mjs rollout <name>       Deployment <name> has finished rolling out (no old replicas)
+//   wait-for.mjs rollout <name>…      every Deployment named has finished rolling out (no old replicas)
 //
 // It waits for ever; a pod stuck in Init names what it is waiting for in its log.
 import { readFile } from "node:fs/promises";
@@ -101,7 +101,18 @@ async function job(name) {
     return `job ${name} has not succeeded yet`;
 }
 
-async function rollout(name) {
+/** The first of several Deployments that has not finished rolling out, or null when none. */
+async function rollout(...names) {
+    for (const name of names) {
+        const reason = await rolledOut(name);
+        if (reason) {
+            return reason;
+        }
+    }
+    return null;
+}
+
+async function rolledOut(name) {
     const found = await kube(`/apis/apps/v1/namespaces/{namespace}/deployments/${name}`);
     if (!found) {
         return `deployment ${name} does not exist yet`;

@@ -2,7 +2,7 @@
 Two service accounts, each allowed exactly what one Job needs, by name.
 note-bootstrap: the service-tokens Job. Holds every plugin credential while it runs, so it may touch
 one Secret and read the one Job it waits for.
-note-bootstrap-wait: the plugins-sync Job, which waits for the plugin origin's rollout.
+note-bootstrap-wait: the plugins-sync Job, which waits for every plugin Deployment's rollout.
 */ -}}
 {{- if gt (len (include "note.enabledPluginBackends" . | fromJson)) 0 }}
 apiVersion: v1
@@ -65,7 +65,7 @@ metadata:
 rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    resourceNames: ["note-plugin-origin"]
+    resourceNames: {{ include "note.pluginDeployments" . }}
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-30
-- **Revised:** 2026-09-13
+- **Revised:** 2026-12-03
 - **Absorbs:** 0105, 0106, 0131, 0152
 - **Related:** [0004](0004-a-plugin-bundles-its-own-code-and-borrows-the-shells-runtime.md), [0041](0041-the-local-copy-holds-what-the-server-answered-sealed-at-rest.md), [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md), [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0101](0101-installers-and-updates-come-from-the-instance.md)
 
@@ -147,3 +147,4 @@ The shell cache uses the same idea — a build stamp in `native-contract.json`, 
 - 2026-08-31 — The plugin copy keys on the registry version; `LocalStore.clear()` empties `meta` (was ADR 0106, plugin half; the shell half is in 0002).
 - 2026-09-06 — `GET /api/plugins/bundles` with per-plugin fingerprints replaces the admin route and per-file checks; per-plugin prune (was ADR 0131).
 - 2026-09-13 — The build writes the version; refresh route, button and badge removed; shared `isContentHashed`; registry version in milliseconds; passes record their start version (was ADR 0152).
+- 2026-12-03 — The platform keeps its own copy of every bundle and the proxy serves from it; a stale-asset 404 now happens only for a build the copy does not hold (ADR 0233).

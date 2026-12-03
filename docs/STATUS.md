@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-03: every plugin serves its own bundle, and the platform keeps a copy (ADR 0233).**
+
+- `note-plugin-origin` is gone. A plugin with a backend serves `plugin.json` and its `dist/` from
+  that backend (`serveRpc`'s `bundle`); the five without one (chat, directory, document, file,
+  workflow) are a `plugin-static` nginx image each. Sixteen images now, not twelve.
+- The server copies every bundle it adopts into object storage (`plugin-assets/<id>/…`) **before** it
+  adopts it, keeps one generation back, and the asset proxy serves from the copy with the origin as
+  fallback. That is what makes the move safe: plugin backends run `Recreate` and are down for every
+  upgrade, and that no longer costs anybody a screen.
+- A service without a token serves its bundle and waits; in the chart the token is a mounted file
+  (`NOTE_SERVICE_TOKEN_FILE`), so `plugins-sync` → `service-tokens` → running service needs no restart.
+  **Not yet seen on a real cluster**: that the kubelet projects a Secret key added after the pod
+  started (with `items` and `optional: true`) is the one assumption here no test on this box covers.
+- `plugins:sync` moves installations off the old origin URL. Done on this box's dev database: all
+  eight backends moved to `127.0.0.1:43xx`, the copy holds 1239 files for 15 plugins. Run
+  `npm run plugins:sync` once after pulling, with `npm run dev` up.
+- `backend.baseUrl` is optional and defaults to the install URL; the eight `*_SERVICE_URL` build
+  arguments are gone.
+- Rolling a cluster back past this release needs the plugin rows pointed back at the origin first
+  (chart README, "From a release with `note-plugin-origin`").
+- `release-images.sh v0.0.0-try plugin-document plugin-calendar` built and checked both new image kinds
+  here, and each served its `plugin.json` over HTTP. The other fourteen images were not built.
+
 **2026-12-03: `check.yml`'s test job green but for its last test; the chart can join a shared cluster.**
 
 - The `test` job's first run failed 132 tests: a fresh database has no plugins, so every container

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-11
-- **Revised:** 2026-10-28
+- **Revised:** 2026-12-03
 - **Absorbs:** 0026, 0038
 - **Related:** [0129](0129-the-images-come-from-the-projects-registry.md), [0102](0102-a-plugins-version-is-its-build-and-the-copy-fetches-all-of-it.md), [0015](0015-a-drawing-is-an-id-keyed-map-and-a-stroke-in-flight-is-presence.md), [0052](0052-a-platform-type-can-have-a-plugins-face.md), [0085](0085-a-diagram-is-a-program-and-one-language-server-draws-every-one.md)
 
@@ -99,7 +99,8 @@ image. Fixing the plugins alone moved nothing until `@note/ui` and `@note/client
 `lib/service.js` beside it, and the service image runs that with `node`. Only the plugin's own modules —
 `service/` and the `src/` files it imports — go into the bundle; every bare specifier is left an import
 (`packages: "external"`), so §3 still decides what the image installs and `check-runtime-deps.mjs` still
-checks what the bundle will load. `lib/`, not `dist/`, because the plugin origin serves `dist/` whole.
+checks what the bundle will load. `lib/`, not `dist/`, because `dist/` is the frontend bundle, which the
+service serves whole ([0233](0233-a-plugin-serves-its-own-bundle-and-the-platform-keeps-a-copy.md)).
 Development keeps `tsx watch`, for the reload; it applies the same esbuild transform.
 
 Until 2026-10-28 the image ran the TypeScript with a tsx installed globally, because `--omit=dev` drops it.
@@ -138,3 +139,4 @@ to an image from before this change still starts.
 - 2026-08-15 — `@note/ui` and a shared Tailwind sheet adopted into plugin roots; `reka-ui` joins the shared runtime (was ADR 0026).
 - 2026-08-19 — Bundled packages declare no runtime dependencies (was ADR 0038).
 - 2026-10-28 — A plugin's backend is bundled by esbuild and run by `node`; the image's global tsx is gone.
+- 2026-12-03 — A plugin's backend serves its own `dist/`; the shared plugin origin is gone (ADR 0233).

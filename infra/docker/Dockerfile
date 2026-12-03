@@ -1,6 +1,6 @@
-# Every deployable in this repository is built from this one file, as a stage each — twelve images:
-# the API server, the shell, the plugin origin, the export renderer, and one per plugin backend, of
-# which there are eight. The alternative, a Dockerfile per package, would rebuild `npm ci` and
+# Every deployable in this repository is built from this one file, as a stage each — sixteen images:
+# the API server, the shell, the export renderer, and one per first-party plugin, of which there are
+# thirteen (eight with a backend, five served by nginx alone). The alternative, a Dockerfile per package, would rebuild `npm ci` and
 # `tsc -b` once per image, and this is a workspace with project references where nothing can be built
 # alone anyway.
 #
@@ -91,28 +91,6 @@ RUN npm ci --no-audit --no-fund
 FROM deps AS build
 WORKDIR /app
 
-# A plugin manifest names its own backend's URL, and `vite build` bakes that value into the
-# `plugin.json` it emits (see any `manifest.ts`). The platform reads it to route RPC, so it has to be
-# the address the *server* will use — an in-cluster Service name, not anything the browser knows.
-# These are build arguments and not runtime environment for that reason: by the time the plugin is
-# installed, the manifest is already a stored artefact.
-ARG MAIL_SERVICE_URL=http://note-svc-mail:4311
-ARG ROCKETCHAT_SERVICE_URL=http://note-svc-rocketchat:4312
-ARG MEDIAWIKI_SERVICE_URL=http://note-svc-mediawiki:4313
-ARG LITERATURE_SERVICE_URL=http://note-svc-literature:4314
-ARG TABLE_SERVICE_URL=http://note-svc-table:4315
-ARG DRAWING_SERVICE_URL=http://note-svc-excalidraw:4316
-ARG CALENDAR_SERVICE_URL=http://note-svc-calendar:4317
-ARG HYLIMO_SERVICE_URL=http://note-svc-hylimo:4318
-ENV MAIL_SERVICE_URL=${MAIL_SERVICE_URL} \
-    ROCKETCHAT_SERVICE_URL=${ROCKETCHAT_SERVICE_URL} \
-    MEDIAWIKI_SERVICE_URL=${MEDIAWIKI_SERVICE_URL} \
-    LITERATURE_SERVICE_URL=${LITERATURE_SERVICE_URL} \
-    TABLE_SERVICE_URL=${TABLE_SERVICE_URL} \
-    DRAWING_SERVICE_URL=${DRAWING_SERVICE_URL} \
-    CALENDAR_SERVICE_URL=${CALENDAR_SERVICE_URL} \
-    HYLIMO_SERVICE_URL=${HYLIMO_SERVICE_URL}
-
 COPY tsconfig.json tsconfig.build.json ./
 COPY scripts/ scripts/
 COPY packages/ packages/
@@ -120,26 +98,15 @@ COPY packages/ packages/
 # The repo's own build: project references first, then every plugin bundle, then the shell.
 RUN npm run build
 
-# The plugin origin's document root, assembled here rather than by a COPY per plugin in the stage
-# that serves it.
-#
-# The reason is that the list was wrong three plugins running: `chat`, `hylimo` and `workflow` were
-# written, built, and known to `plugins:sync`, and the origin served none of them — which is not a
-# build failure but an instance where the sidebar works and every container of those types 404s.
-# A loop over what the build actually emitted cannot drift from it.
-#
-# `plugin.json` is what `PluginRegistry.install` fetches, so a bundle without one is useless to the
-# platform; failing here beats discovering it from a 404 in an install job ten minutes later.
+# Every plugin's bundle has its `plugin.json`, which is what `PluginRegistry.install` fetches: a
+# bundle without one is useless to the platform, and failing here beats discovering it from a 404 in
+# an install Job ten minutes later. Each plugin's image serves its own `dist/` (ADR 0233).
 RUN set -eu; \
     for dist in packages/plugins/*/dist; do \
-        name=$(basename "$(dirname "$dist")"); \
         if [ ! -f "$dist/plugin.json" ]; then \
-            echo "plugin '$name' built no plugin.json — the origin would serve a manifest-less bundle" >&2; \
+            echo "plugin '$(basename "$(dirname "$dist")")' built no plugin.json" >&2; \
             exit 1; \
         fi; \
-        mkdir -p /origin/"$name"; \
-        cp -a "$dist/." /origin/"$name"/; \
-        echo "origin: $name"; \
     done
 
 
@@ -295,6 +262,10 @@ COPY --from=build /app/packages/plugin-sdk-server/dist         packages/plugin-s
 # it sits — the mail service asks `createRequire(import.meta.url)` for mailparser.
 COPY --from=build /app/packages/plugins/${PLUGIN}/lib          packages/plugins/${PLUGIN}/lib/
 
+# The plugin's own frontend bundle, which the service serves beside `/rpc` (ADR 0233): the platform
+# installs the plugin from this service's URL and copies the bundle from here.
+COPY --from=build /app/packages/plugins/${PLUGIN}/dist         packages/plugins/${PLUGIN}/dist/
+
 COPY infra/docker/check-runtime-deps.mjs /opt/
 RUN node --experimental-import-meta-resolve /opt/check-runtime-deps.mjs packages/plugins/${PLUGIN}
 
@@ -367,17 +338,16 @@ EXPOSE 8080
 
 
 # ---------------------------------------------------------------------------------------------
-# plugin-origin — every plugin bundle on an origin of its own, `/<name>/` each, exactly as
-# `scripts/serve-plugins.mjs` lays them out in development. It is deliberately not reachable from
-# outside the cluster: the browser only ever sees plugin assets through the platform's proxy (D4),
-# so a route to this Service would create the cross-origin path the proxy exists to prevent.
+# plugin-static — one image per plugin with no backend, selected with `--build-arg PLUGIN=<name>`:
+# nginx serving that plugin's `dist/` at `/` (ADR 0233). A plugin with a backend is served by its
+# backend instead (plugin-service above).
 #
-# One COPY of the tree the build stage assembled, so that a plugin added to the repository is served
-# by the next image without anything here being edited. What still has to be edited is the
-# `firstParty` list in `packages/server/src/cli/sync-plugins.ts`: that list decides what gets
-# *installed*, this stage decides what gets *served*, and the two are different questions.
+# Deliberately not reachable from outside the cluster: the browser only ever sees plugin assets
+# through the platform's proxy (D4), so a route to one of these would create the cross-origin path the
+# proxy exists to prevent.
 # ---------------------------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.31-alpine AS plugin-origin
-COPY infra/docker/nginx-plugin-origin.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /origin /usr/share/nginx/html
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS plugin-static
+ARG PLUGIN
+COPY infra/docker/nginx-plugin-static.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/packages/plugins/${PLUGIN}/dist /usr/share/nginx/html
 EXPOSE 8080

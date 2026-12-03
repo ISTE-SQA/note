@@ -1,28 +1,34 @@
-{{- /* Every plugin bundle, served in-cluster only. No route reaches it: plugin assets reach the browser through the platform's proxy, because connect-src 'self' is what stops a plugin phoning home. */ -}}
+{{- /*
+The first-party plugins with no backend: an nginx image each, serving that plugin's bundle (ADR 0233).
+In-cluster only. No route reaches them: plugin assets reach the browser through the platform's proxy,
+from its own copy, because connect-src 'self' is what stops a plugin phoning home.
+*/ -}}
+{{- range $name, $spec := (include "note.pluginStatics" . | fromYaml) }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: note-plugin-origin
-  namespace: {{ .Release.Namespace }}
+  name: note-plugin-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "note.componentLabels" (list . "plugin-origin") | nindent 4 }}
+    {{- include "note.componentLabels" (list $ (printf "plugin-%s" $name)) | nindent 4 }}
 spec:
-  replicas: {{ .Values.pluginOrigin.replicas }}
+  replicas: {{ $.Values.pluginStatic.replicas }}
   selector:
     matchLabels:
-      {{- include "note.selectorLabels" "plugin-origin" | nindent 6 }}
+      {{- include "note.selectorLabels" (printf "plugin-%s" $name) | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "note.podLabels" (list . "plugin-origin") | nindent 8 }}
+        {{- include "note.podLabels" (list $ (printf "plugin-%s" $name)) | nindent 8 }}
       annotations:
-        note/revision: {{ include "note.revision" . | quote }}
+        note/revision: {{ include "note.revision" $ | quote }}
     spec:
-      {{- include "note.imagePullSecrets" . | nindent 6 }}
-      {{- include "note.scheduling" . | nindent 6 }}
+      {{- include "note.imagePullSecrets" $ | nindent 6 }}
+      {{- include "note.scheduling" $ | nindent 6 }}
       containers:
         - name: nginx
-          {{- include "note.imageFields" (list . "plugin-origin") | nindent 10 }}
+          {{- include "note.imageFields" (list $ (printf "plugin-%s" $name)) | nindent 10 }}
           # nginx-unprivileged: uid 101; its pid file and temp paths are all under /tmp.
           {{- include "note.containerSecurityContext" 101 | nindent 10 }}
           ports:
@@ -36,12 +42,12 @@ spec:
             periodSeconds: 20
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /plugin.json
               port: 8080
             initialDelaySeconds: 2
             periodSeconds: 5
           resources:
-            {{- toYaml .Values.pluginOrigin.resources | nindent 12 }}
+            {{- toYaml $.Values.pluginStatic.resources | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -53,14 +59,15 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: note-plugin-origin
-  namespace: {{ .Release.Namespace }}
+  name: note-plugin-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "note.componentLabels" (list . "plugin-origin") | nindent 4 }}
+    {{- include "note.componentLabels" (list $ (printf "plugin-%s" $name)) | nindent 4 }}
 spec:
   selector:
-    {{- include "note.selectorLabels" "plugin-origin" | nindent 4 }}
+    {{- include "note.selectorLabels" (printf "plugin-%s" $name) | nindent 4 }}
   ports:
     - name: http
       port: 80
       targetPort: 8080
+{{- end }}

@@ -2,6 +2,44 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-04, later — `v0.99.3` is on cluster6 and the file plugin does not install, because nginx
+does not know what a `.mjs` file is.** Twelve of thirteen plugins moved to their own services,
+signed, with their bundles copied into object storage. `dev.note.file` failed, kept the URL it had —
+`note-plugin-origin`, which the same upgrade deleted — and so every file container is broken while
+the rest of the instance is fine. Fixed in `infra/docker/nginx-plugin-static.conf`; the fix needs a
+release to reach a cluster.
+
+- **The error, which took a script to read**: `plugins-sync` said
+  `docx-source-worker-drR8U_2t.mjs is application/octet-stream, not a bundle file`, and then
+  `its signed bundle could not be copied, so it is not installed`. nginx's bundled
+  `mime.types` maps `js` and has no entry for `mjs`, so the three `.mjs` workers the file plugin ships
+  were served as `application/octet-stream`, which is not in `allowedAssetTypes`
+  (`plugins/bundle-copy.ts`) — and a bundle that cannot be copied is not installed **at all**, so the
+  failure is total rather than partial. The file plugin is the only one that ships `.mjs`, which is
+  why it was the only one affected.
+- **`plugin-sdk-server` had this right all along.** Its `contentTypes` map names `.mjs` explicitly, so
+  a plugin served by its own backend was never affected. Only the nginx path, added with ADR 0233 for
+  the five plugins that have no backend, did not know. Two implementations of the same thing, one of
+  them right.
+- **A `types` block inside `server` replaces the inherited map rather than extending it**, so the fix
+  is `include /etc/nginx/mime.types;` and then `types { text/javascript mjs; }` in the same context.
+  Without the include it would serve css, wasm, json and png as octet-stream too, which is the same
+  bug for twelve more plugins. Checked by running the real image with the patched config: `.mjs` is
+  `text/javascript`, and `.js`, `.css`, `.wasm` and `plugin.json` are unchanged.
+- **A failed bootstrap Job takes its own log with it.** `restartPolicy: OnFailure` means container
+  restarts count against `backoffLimit`, the controller deletes the pod when the Job gives up, and
+  this cluster has no log collector, so `kubectl logs job/<name>` answers only
+  `timed out waiting for the condition`. The error above was readable only by running the CLI again
+  somewhere it would
+  survive — `scripts/sync-plugins-verbose.ps1` in the cluster repository. Worth considering
+  `restartPolicy: Never` with `backoffLimit`, which keeps each attempt's pod.
+- **PowerShell strips double quotes out of a native command's arguments**, and it bites anywhere, not
+  just in a jsonpath: a shell script passed to `kubectl exec … sh -c` lost every `"`, so embedded
+  JavaScript arrived as `require(fs)` and died on "Invalid regular expression flags". `kubectl cp` is
+  no way round it either — it splits each path on `:` to find the remote side, so a Windows local path
+  makes both sides look remote. What works is base64: the whole payload travels as one token with no
+  quote, space or newline in it.
+
 **2026-12-04 — desktop 1.0.41 and android 1.0.23 published; the `v0.99.3` deploy is prepared and not
 yet run.** Both artefacts are byte-verified on the instance: the installer is 140,648,290 bytes with
 `latest.yml`'s sha512 matching the local file and a download through the public address matching it

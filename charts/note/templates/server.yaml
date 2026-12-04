@@ -65,8 +65,8 @@ spec:
             - name: LLM_MODELS
               value: {{ . | quote }}
             {{- end }}
-            # Deliberately unset: PLUGIN_BOOTSTRAP_URLS. Installing plugins on boot would trust the
-            # plugin origin at every start; the plugins-sync Job does it once per release.
+            # Deliberately unset: PLUGIN_BOOTSTRAP_URLS. Installing plugins on boot would trust every
+            # plugin's URL at every start; the plugins-sync Job does it once per release.
             {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY" "RENDER_SERVICE_TOKEN" "REDIS_URL")) | nindent 12 }}
             {{- include "note.optionalSecretEnv" (list . (list "SECRETS_KEY" "LLM_API_KEY" "FCM_SERVICE_ACCOUNT")) | nindent 12 }}
             {{- with .Values.server.extraEnv }}

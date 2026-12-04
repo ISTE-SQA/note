@@ -45,7 +45,6 @@ export const manifest = {
     description: "Internal MediaWiki sites, mirrored into the tree as readable pages.",
     icon: "book-open",
     backend: {
-        baseUrl: process.env.MEDIAWIKI_SERVICE_URL ?? "http://127.0.0.1:4313",
         events: ["container.changed"]
     },
     /**

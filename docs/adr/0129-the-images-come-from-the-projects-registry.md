@@ -36,13 +36,14 @@ in `charts/note` beside them (`oci://ghcr.io/iste-sqa/note/charts/note`), versio
 deploys a tag, `image.tag`, by default its `appVersion`, so the published chart defaults to the registry and
 the release its images were published for.
 
-- **One script does the work**, `scripts/release-images.sh`: it builds the four platform images and one per
-  plugin with a backend (every `packages/plugins/*/service`, so the list is not kept twice), runs a check in
+- **One script does the work**, `scripts/release-images.sh`: it builds the three platform images and one per
+  first-party plugin (every directory under `packages/plugins` but the two fixtures, so the list is not kept
+  twice; ADR 0233), runs a check in
   each, and pushes only once every image is built and checked. A release whose eighth image fails publishes
   none, rather than a set that does not fit together. Run by hand without `--push`, it is the same build.
 - **The checks ask what the CMD needs**: the server resolves every declared dependency, a plugin service is
-  started under a timeout and its output searched for a failed import, the plugin origin serves a
-  `plugin.json` per bundle. An image can build green and be unusable, because `npm ci` treats a workspace
+  started under a timeout and its output searched for a failed import, and every plugin image holds its
+  bundle's `plugin.json`. An image can build green and be unusable, because `npm ci` treats a workspace
   whose directory is absent as one that does not exist.
 - **Every release stays in the registry.** Nothing sweeps old tags, so a rollback can go back as far as
   needed.
@@ -69,3 +70,5 @@ the release its images were published for.
 - 2026-12-02: The repository moved to GitHub. GitHub Actions builds the images and publishes them to GHCR,
   checked before any is pushed, and every release is kept; `.gitlab-ci.yml`, the registry cleanup and
   `infra/tofu` are gone. The deployment is the Helm chart in `charts/note`, published with each release.
+- 2026-12-03: `plugin-origin` is gone; every first-party plugin is an image of its own, sixteen in all
+  (ADR 0233).

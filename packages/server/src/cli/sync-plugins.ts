@@ -1,7 +1,10 @@
 import pino from "pino";
+import { BlobStorage } from "../blobs/storage.js";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db/index.js";
+import { PluginBundleCopy } from "../plugins/bundle-copy.js";
 import { PluginRegistry } from "../plugins/registry.js";
+import { fingerprintOfPem } from "../plugins/signature.js";
 import { RedisBus } from "../ws/bus.js";
 
 /**
@@ -45,22 +48,27 @@ import { RedisBus } from "../ws/bus.js";
  * every open browser reloads the affected plugin, exactly as if the install had come through a route.
  */
 
-/** The first-party plugins, and where `scripts/serve-plugins.mjs` puts them. */
-const firstParty = [
-    "calendar",
-    "chat",
-    "directory",
-    "document",
-    "excalidraw",
-    "file",
-    "hylimo",
-    "literature",
-    "mail",
-    "mediawiki",
-    "rocketchat",
-    "table",
-    "workflow"
-];
+/**
+ * The first-party plugins, and where development serves each (ADR 0233): a plugin with a service is
+ * served by that service, on the port its `<env>_SERVICE_PORT` names; the others by
+ * `scripts/serve-plugins.mjs`, at `/<name>` on the plugin origin. A deployment names every URL itself
+ * in `PLUGIN_URLS`, and installs only what it names there.
+ */
+const firstParty: Record<string, { env: string; port: number } | null> = {
+    calendar: { env: "CALENDAR", port: 4317 },
+    chat: null,
+    directory: null,
+    document: null,
+    excalidraw: { env: "DRAWING", port: 4316 },
+    file: null,
+    hylimo: { env: "HYLIMO", port: 4318 },
+    literature: { env: "LITERATURE", port: 4314 },
+    mail: { env: "MAIL", port: 4311 },
+    mediawiki: { env: "MEDIAWIKI", port: 4313 },
+    rocketchat: { env: "ROCKETCHAT", port: 4312 },
+    table: { env: "TABLE", port: 4315 },
+    workflow: null
+};
 
 /**
  * The two fixtures, which are **not** first-party plugins and must never reach a real instance.
@@ -95,54 +103,122 @@ function installFixtures(config: ReturnType<typeof loadConfig>): boolean {
     return config.NODE_ENV === "development" || process.argv.includes("--fixtures");
 }
 
-async function main(): Promise<void> {
-    const config = loadConfig();
-    const { db, close } = createDatabase(config);
-    const log = pino({ level: "warn" });
-    const registry = new PluginRegistry(db, log);
-
+/**
+ * Which plugin to install from which URL: `PLUGIN_URLS` (a JSON object, name to URL) when the
+ * deployment sets it, otherwise every first-party plugin where development serves it. The fixtures
+ * come from the plugin origin either way, and only when {@link installFixtures} says so.
+ */
+function wantedUrls(config: ReturnType<typeof loadConfig>): Map<string, string> {
     const origin = process.env.PLUGIN_ORIGIN_URL ?? `http://127.0.0.1:${process.env.PLUGIN_ORIGIN_PORT ?? 4310}`;
-    let failed = false;
-
-    const installed = await registry.list();
-    // Everything already installed, exactly as the running server's own clock does it: re-read, and
-    // adopted only where the origin moved. An origin that cannot be read keeps its registration — the
-    // rule the clock follows, because an origin mid-restart must not cost a working plugin anything.
-    let changed = await registry.syncFromOrigins("plugins:sync");
-    console.log(
-        changed === 0
-            ? `all ${installed.length} installed plugins are in step with their origins`
-            : `adopted ${changed} rebuilt plugin${changed === 1 ? "" : "s"}`
+    const configured = process.env.PLUGIN_URLS;
+    const urls = new Map<string, string>(
+        configured
+            ? Object.entries(JSON.parse(configured) as Record<string, string>)
+            : Object.entries(firstParty).map(([name, service]) => [
+                  name,
+                  service
+                      ? `http://127.0.0.1:${process.env[`${service.env}_SERVICE_PORT`] ?? service.port}`
+                      : `${origin}/${name}`
+              ])
     );
-
-    // A fixture already installed is still kept in step by the sweep above — taking one away from an
-    // instance that has it is `DELETE /api/plugins/:id`, deliberately, because this file's job is to
-    // keep builds in step and removing a container type from under its containers is not that.
-    const wanted = [...firstParty, ...(installFixtures(config) ? fixtures : [])];
-
-    const known = new Set(installed.map((plugin) => plugin.id));
-    for (const name of wanted) {
-        const url = `${origin}/${name}`;
-        if (installed.some((plugin) => plugin.url === url)) {
-            continue;
+    if (installFixtures(config)) {
+        for (const name of fixtures) {
+            urls.set(name, `${origin}/${name}`);
         }
+    }
+    return urls;
+}
+
+/**
+ * The fingerprint of the key every plugin this run installs must be signed with: `PLUGIN_PUBLISHER_KEY`,
+ * a PEM public key, which the deployment sets to Note's (ADR 0233). Unset, which is development, each
+ * plugin keeps the key it presented when it was first installed.
+ */
+function expectedPublisher(): string | undefined {
+    const pem = process.env.PLUGIN_PUBLISHER_KEY?.trim();
+    return pem ? fingerprintOfPem(pem) : undefined;
+}
+
+/**
+ * Installs every wanted plugin, unless the installation already holds exactly the build its URL serves:
+ * a plugin not installed yet, one installed from another URL — the shared plugin origin every
+ * first-party plugin used to come from — and one not yet pinned to `expect`. Answers how many it changed
+ * and whether any failed.
+ */
+async function installWanted(
+    registry: PluginRegistry,
+    urls: Map<string, string>,
+    expect: string | undefined
+): Promise<{ changed: number; failed: boolean }> {
+    const installed = await registry.list();
+    let changed = 0;
+    let failed = false;
+    for (const url of urls.values()) {
         try {
-            const plugin = await registry.install(url);
-            // A plugin whose id was installed from a *different* origin is a conflict the registry
-            // raises for us; this only reports the ones that were genuinely new.
-            console.log(`${known.has(plugin.id) ? "reinstalled" : "installed"} ${plugin.id} from ${url}`);
+            const plugin = await registry.install(url, true, {
+                move: true,
+                unlessSame: true,
+                ...(expect && { expect })
+            });
+            const before = installed.find((row) => row.id === plugin.id);
+            if (before?.updatedAt === plugin.updatedAt) {
+                continue;
+            }
+            console.log(
+                !before
+                    ? `installed ${plugin.id} from ${url}`
+                    : before.url !== url
+                      ? `moved ${plugin.id} from ${before.url} to ${url}`
+                      : `re-pinned ${plugin.id} to ${plugin.publisher?.fingerprint ?? "no key"}`
+            );
             changed += 1;
         } catch (error) {
             failed = true;
             console.error(`could not install ${url}: ${(error as Error).message}`);
         }
     }
+    return { changed, failed };
+}
+
+async function main(): Promise<void> {
+    const config = loadConfig();
+    const { db, close } = createDatabase(config);
+    const log = pino({ level: "warn" });
+    const registry = new PluginRegistry(db, log);
+    // The copy is filled here too (ADR 0233): this is what adopts a deploy's builds first, so it is what
+    // has to put their files in the store before any browser is told about them.
+    const storage = new BlobStorage(config, log);
+    registry.bundleCopy = new PluginBundleCopy(storage, registry, log);
+    // A fresh checkout or CI has no bucket until something makes one, and this may run before the
+    // server ever has: the same development-only step the server takes at boot. A deployment's
+    // bucket is the ensure-bucket Job's, which this one waits for.
+    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
+        await storage.ensureBucket();
+    }
+
+    const installed = await registry.list();
+    // Everything already installed, exactly as the running server's own clock does it: re-read, and
+    // adopted only where the origin moved. An origin that cannot be read keeps its registration — the
+    // rule the clock follows, because an origin mid-restart must not cost a working plugin anything.
+    const adopted = await registry.syncFromOrigins("plugins:sync");
+    console.log(
+        adopted === 0
+            ? `all ${installed.length} installed plugins are in step with their origins`
+            : `adopted ${adopted} rebuilt plugin${adopted === 1 ? "" : "s"}`
+    );
+
+    // A plugin already installed and no longer wanted — a fixture, a backend the chart turned off —
+    // is still kept in step by the sweep above, and served from the copy. Taking one away is
+    // `DELETE /api/plugins/:id`, deliberately: removing a container type from under its containers is
+    // not this file's job.
+    const { changed, failed } = await installWanted(registry, wantedUrls(config), expectedPublisher());
 
     // Only when something moved. A deploy re-runs this Job on every revision, and an announcement of
     // nothing is every connected browser tearing its plugins down and importing them again.
-    if (changed > 0) {
+    if (adopted + changed > 0) {
         await announce(config, log, await registry.registryVersion());
     }
+    storage.close();
     await close();
     if (failed) {
         process.exitCode = 1;

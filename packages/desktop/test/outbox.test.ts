@@ -44,9 +44,12 @@ let upstream: Server | undefined;
 /** Every RPC the stand-in platform received, so a test can count sends rather than infer them. */
 let calls: { key: string | undefined; body: string }[] = [];
 let answer = 200;
+/** Every DELETE the stand-in platform received, by path. */
+let deletes: string[] = [];
 
 async function startServer(port: number): Promise<void> {
     calls = [];
+    deletes = [];
     upstream = createServer((request, response) => {
         const chunks: Buffer[] = [];
         request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -60,7 +63,17 @@ async function startServer(port: number): Promise<void> {
                 response.end(
                     answer === 200
                         ? JSON.stringify({ result: { sent: true } })
-                        : JSON.stringify({ code: "not_found", message: "That room is gone." })
+                        : JSON.stringify({ error: { code: "not_found", message: "That room is gone." } })
+                );
+                return;
+            }
+            if (request.method === "DELETE") {
+                deletes.push(request.url ?? "");
+                response.writeHead(answer, { "content-type": "application/json" });
+                response.end(
+                    answer === 200
+                        ? "{}"
+                        : JSON.stringify({ error: { code: "not_found", message: "No such container" } })
                 );
                 return;
             }
@@ -226,6 +239,30 @@ describe("when there is a network again", () => {
         // And it is not tried again on the next sweep.
         await courier.drain();
         expect(calls).toHaveLength(1);
+    });
+
+    /**
+     * A delete queued offline for something that went meanwhile — a RocketChat draft its service
+     * deleted once the message was sent. The 404 is the delete's own end, not a refusal: it used to
+     * sit in "Waiting to send" as "The server answered 404." for good.
+     */
+    it("counts a 404 on a delete as done, since the thing is gone", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        outbox.add({
+            method: "DELETE",
+            path: "/api/containers/01a0-draft",
+            payload: null,
+            label: "Delete Draft message",
+            containerId: "01a0-draft"
+        });
+
+        answer = 404;
+        await startServer(port);
+        await courier.drain();
+
+        expect(deletes).toEqual(["/api/containers/01a0-draft"]);
+        expect(outbox.count()).toEqual({ waiting: 0, failed: 0 });
     });
 
     it("keeps the order it was written in, per container", async () => {

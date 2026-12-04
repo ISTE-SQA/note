@@ -18,20 +18,31 @@ The chart is released with Note: a release tag `v1.2.3` publishes the images and
 `oci://ghcr.io/iste-sqa/note/charts/note` version `1.2.3` with `appVersion` `v1.2.3`, so the published
 chart deploys exactly the images published beside it (`.github/workflows/release.yml`).
 
-| Workload             | Image                   | Notes                                   |
-| -------------------- | ----------------------- | --------------------------------------- |
-| `note-server`        | `server`                | Fastify API and WebSocket gateway       |
-| `note-client`        | `client`                | the shell, static files behind nginx    |
-| `note-plugin-origin` | `plugin-origin`         | every plugin bundle; never routed       |
-| `note-svc-<name>`    | `plugin-<name>`         | eight plugin backends, ports 4311–4318  |
-| `note-render`        | `render`                | export renderer with Chromium; optional |
-| `note-pg`            | CloudNativePG `Cluster` | or an external database                 |
-| `note-redis`         | `redis:8-alpine`        | WS fan-out bus and BullMQ queues        |
-| `note-rustfs`        | `rustfs/rustfs:1.0.0`   | S3-compatible object storage, pinned    |
+| Workload             | Image                   | Notes                                    |
+| -------------------- | ----------------------- | ---------------------------------------- |
+| `note-server`        | `server`                | Fastify API and WebSocket gateway        |
+| `note-client`        | `client`                | the shell, static files behind nginx     |
+| `note-svc-<name>`    | `plugin-<name>`         | eight plugin backends, ports 4311–4318   |
+| `note-plugin-<name>` | `plugin-<name>`         | five frontend-only plugins; never routed |
+| `note-render`        | `render`                | export renderer with Chromium; optional  |
+| `note-pg`            | CloudNativePG `Cluster` | or an external database                  |
+| `note-redis`         | `redis:8-alpine`        | WS fan-out bus and BullMQ queues         |
+| `note-rustfs`        | `rustfs/rustfs:1.0.0`   | S3-compatible object storage, pinned     |
 
-Names are fixed, not derived from the release name: the plugin images bake
-`http://note-svc-<name>:<port>` into their manifests at build time, and a cluster migrated from
-OpenTofu keeps every name it had. **One release per namespace.**
+Each plugin serves its own bundle (ADR 0233): a plugin with a backend from that backend, the five
+without one (chat, directory, document, file, workflow) from an nginx image each. The `plugins-sync`
+Job installs each from its in-cluster URL, and the server keeps a copy of every bundle in object
+storage, so a backend that is restarting costs nobody a screen.
+
+Every bundle in a Note release is signed with Note's release key, and `plugins-sync` pins each
+installation to the key in `pluginPublisherKey`. From then on the server adopts only builds signed by
+that key and not older than the one it holds, and serves only bytes the signature covers. A plugin
+backend that is compromised can therefore not change the code users run. A fork that builds its own
+images signs them with its own key (`PLUGIN_SIGNING_KEY` for `scripts/release-images.sh`) and sets its
+public half here; images built without a key carry unsigned plugins, which `plugins-sync` refuses.
+
+Names are fixed, not derived from the release name, so a cluster migrated from OpenTofu keeps every
+name it had. **One release per namespace.**
 
 ## Prerequisites
 
@@ -267,6 +278,24 @@ be pinned on its own, by tag or digest: `--set images.server.digest=sha256:…`.
 A tag must never be re-pushed: with `IfNotPresent` a node that already pulled it keeps serving the old
 copy. If one is, pin the digest.
 
+### From a release with `note-plugin-origin`
+
+Releases before ADR 0233 served every plugin bundle from one `note-plugin-origin`. The upgrade removes
+it and needs nothing by hand: `plugins-sync` moves each installed plugin to the URL that serves it now
+(`moved dev.note.mail from … to …` in its log), and the server copies every bundle into object storage
+as it adopts it. Values that set `pluginOrigin` are ignored now; the same settings are `pluginStatic`.
+
+Rolling back past that release needs the plugin rows pointed back at the origin first, because the
+older server has no copy and reads every file from the URL a row names. Before `helm rollback`:
+
+```sh
+kubectl -n note exec note-pg-1 -- psql -U postgres -d note -c \
+  "update plugin set url = 'http://note-plugin-origin.note.svc.cluster.local/' || substr(id, 10)
+   where id like 'dev.note.%'"
+```
+
+The older release's `plugins-sync` then re-reads every manifest from the origin.
+
 ### How the bootstrap is ordered
 
 Five steps run as ordinary Jobs, named `note-<step>-<tag>-<hash>`: a new release or a changed spec is
@@ -274,24 +303,26 @@ a new Job, which Helm creates and the previous one pruned; an unchanged one is l
 idempotent. Ordering is by init containers (`files/wait-for.mjs`, run from the server image), not by
 Helm hooks, so it holds on a fresh install, an upgrade, a rollback and with `--wait`:
 
-| Step                   | Waits for                                                |
-| ---------------------- | -------------------------------------------------------- |
-| `ensure-bucket`        | rustfs answering on 9000                                 |
-| `ensure-backup-bucket` | rustfs (only with backups to the instance's own rustfs)  |
-| `migrate`              | Postgres answering (and CNPG's `note-pg-app` Secret)     |
-| `plugins-sync`         | every migration applied; `note-plugin-origin` rolled out |
-| `service-tokens`       | the `plugins-sync` Job of the same release succeeded     |
-| `seed-admin`           | every migration applied                                  |
-| **`note-server` pods** | every migration in their image applied                   |
-| `note-svc-*` pods      | their key in `note-plugin-service-tokens`                |
+| Step                   | Waits for                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `ensure-bucket`        | rustfs answering on 9000                                                               |
+| `ensure-backup-bucket` | rustfs (only with backups to the instance's own rustfs)                                |
+| `migrate`              | Postgres answering (and CNPG's `note-pg-app` Secret)                                   |
+| `plugins-sync`         | every migration applied; `ensure-bucket` succeeded; every plugin Deployment rolled out |
+| `service-tokens`       | the `plugins-sync` Job of the same release succeeded                                   |
+| `seed-admin`           | every migration applied                                                                |
+| **`note-server` pods** | every migration in their image applied                                                 |
+| `note-svc-*` pods      | nothing: they serve their bundle until their key appears                               |
 
 So the migration always runs before the server rolls: new server pods sit in `Init` (old ones keep
 serving) until `drizzle.__drizzle_migrations` holds the newest migration their image ships. The
 service-token Job only mints tokens for keys missing from the Secret; re-issuing would invalidate the
-tokens running backends hold. Hooks were not used because plugin backends cannot become ready before
-their tokens exist, which deadlocks `helm install --wait` with post-install hooks.
+tokens running backends hold. A backend reads its token from the Secret mounted as a file, and serves
+its plugin's bundle and nothing else until the key is there: `plugins-sync` installs the plugin from
+it, the token Job mints the key, and the running pod picks it up without a restart. Hooks were not used
+because those three steps have to interleave with the workloads' own rollout.
 
-`kubectl -n note logs <pod> -c wait-migrations` (or `wait-postgres`, `wait-plugin-origin`, …) says
+`kubectl -n note logs <pod> -c wait-migrations` (or `wait-postgres`, `wait-plugins`, …) says
 what a waiting pod is waiting for. Jobs are deleted `bootstrap.ttlSecondsAfterFinished` (1 h) after
 finishing; the next upgrade re-creates and re-runs them, which is harmless.
 
@@ -379,8 +410,8 @@ namespace. Take a backup and know where it is before starting.
 
    ```sh
    for r in secret/note-app secret/note-plugin-service-tokens secret/note-backup \
-            deploy/note-server deploy/note-client deploy/note-plugin-origin deploy/note-render \
-            sts/note-redis sts/note-rustfs svc/note-server svc/note-client svc/note-plugin-origin \
+            deploy/note-server deploy/note-client deploy/note-render \
+            sts/note-redis sts/note-rustfs svc/note-server svc/note-client \
             svc/note-redis svc/note-rustfs cronjob/note-rustfs-backup \
             sa/note-bootstrap role/note-bootstrap rolebinding/note-bootstrap \
             cluster.postgresql.cnpg.io/note-pg objectstore.barmancloud.cnpg.io/note-backups \

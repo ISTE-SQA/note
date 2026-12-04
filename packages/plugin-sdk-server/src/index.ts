@@ -17,6 +17,7 @@
  * await service.start();
  * ```
  */
+export { bundleBeside } from "./bundle.js";
 export { backoffDelay, defaultBackoff, parseRetryAfter, sleep, type BackoffOptions } from "./backoff.js";
 // `PluginIdentity` is deliberately not re-exported: it is protocol, and a second export path for a
 // wire type is how the two copies eventually disagree. Import it from `@note/protocol`.
@@ -57,6 +58,7 @@ export {
     type TextProjectionService
 } from "./projection.js";
 export { canonical, courierRetryDelay, courierRetryDelays, sealHolds, sealRequest } from "./sealed.js";
+export { waitForToken, type TokenWaitOptions } from "./token.js";
 export { serveRpc, type RpcHandler, type RpcHandlers, type RpcServer, type RpcServerOptions } from "./rpc.js";
 export {
     escapeSnippet,

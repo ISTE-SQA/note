@@ -1153,6 +1153,14 @@ export const plugins = pgTable(
          * Nothing else in the system is both that broad and permanent.
          */
         serviceTokenExpiresAt: timestamp("service_token_expires_at", { withTimezone: true }),
+        /**
+         * The publisher's signature of the build installed now (ADR 0233), exactly as `plugin.sig.json`
+         * served it, or null for an unsigned plugin. Its key is the one this installation is pinned to:
+         * an update must carry the same key and a signature no older, and a signed installation never
+         * becomes unsigned again. Kept whole, so it can be checked again, and so the bundle copy knows
+         * the SHA-256 every file must have.
+         */
+        signature: json("signature").$type<{ statement: string; publicKey: string; signature: string }>(),
         createdAt,
         updatedAt
     },

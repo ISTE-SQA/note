@@ -2,6 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-03: every plugin serves its own bundle, signed, and the platform keeps a copy (ADR 0233).**
+
+- **Signing.** Every plugin build writes `plugin.sig.json` (Ed25519 over the manifest bytes and every
+  file's SHA-256, with a timestamp). Installing pins the key; the sweep adopts only builds signed by the
+  pinned key and not older; the copy stores only bytes that match; a signed plugin is served from the
+  copy only. Same rule for every plugin; unsigned plugins work as before, flagged on the admin page.
+- Note's public key is `pluginPublisherKey` in the chart (fingerprint
+  `1199b77587f898f1ee8d507feb1d5fb65c2be7c3d1d999ffb0c4aa50a9d7bd65`). The private key is the `PLUGIN_SIGNING_KEY`
+  secret of the GitHub `release` environment (the user set it up on 2026-12-03); the release workflow
+  runs in that environment and passes `--require-signed`. **Never seen run on GitHub**: the first tag
+  is the first test of the environment, its tag rule and the BuildKit secret on GitHub's builder.
+- Development signs with `~/.config/note/plugin-signing-dev.pem`, made on first build. On this box all
+  15 dev installations are now pinned to it (`plugins:sync` printed `re-pinned …`).
+
+- `note-plugin-origin` is gone. A plugin with a backend serves `plugin.json` and its `dist/` from
+  that backend (`serveRpc`'s `bundle`); the five without one (chat, directory, document, file,
+  workflow) are a `plugin-static` nginx image each. Sixteen images now, not twelve.
+- The server copies every bundle it adopts into object storage (`plugin-assets/<id>/…`) **before** it
+  adopts it, keeps one generation back, and the asset proxy serves from the copy with the origin as
+  fallback. That is what makes the move safe: plugin backends run `Recreate` and are down for every
+  upgrade, and that no longer costs anybody a screen.
+- A service without a token serves its bundle and waits; in the chart the token is a mounted file
+  (`NOTE_SERVICE_TOKEN_FILE`), so `plugins-sync` → `service-tokens` → running service needs no restart.
+  **Not yet seen on a real cluster**: that the kubelet projects a Secret key added after the pod
+  started (with `items` and `optional: true`) is the one assumption here no test on this box covers.
+- `plugins:sync` moves installations off the old origin URL. Done on this box's dev database: all
+  eight backends moved to `127.0.0.1:43xx`, the copy holds 1239 files for 15 plugins. Run
+  `npm run plugins:sync` once after pulling, with `npm run dev` up.
+- `backend.baseUrl` is optional and defaults to the install URL; the eight `*_SERVICE_URL` build
+  arguments are gone.
+- Rolling a cluster back past this release needs the plugin rows pointed back at the origin first
+  (chart README, "From a release with `note-plugin-origin`").
+- `release-images.sh v0.0.0-try plugin-document plugin-calendar` built and checked both new image kinds
+  here, and each served its `plugin.json` over HTTP. The other fourteen images were not built.
+
 **2026-12-03 — cluster6 is deployed by Helm, not OpenTofu, and runs `v0.99.1` from GHCR.** The chart
 in `charts/note` has now been installed on a real cluster, which it never had been. Release `note`
 revision 3, `deployed`: twelve workloads on `ghcr.io/iste-sqa/note/*:v0.99.1` with 0 restarts,

@@ -1,6 +1,7 @@
 import { isContentHashed, type PluginManifest } from "@note/protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { absentIfNotFound, AppError, notFound } from "../http/errors.js";
+import { allowedAssetTypes, assetLimits } from "./bundle-copy.js";
 import { manifestOf } from "./manifest.js";
 
 /**
@@ -28,29 +29,6 @@ import { manifestOf } from "./manifest.js";
  * reload would order a dozen passes over the origins to reach the same conclusion twice.
  */
 export const staleAssetCooldownMs = 2_000;
-
-/** Big enough for Monaco or Excalidraw in one file, small enough to bound memory. */
-const assetMaxBytes = 32 * 1024 * 1024;
-const assetTimeoutMs = 20_000;
-
-/**
- * What a plugin bundle is allowed to be made of. Anything else — HTML above all, which is what an
- * origin serves when it means "404" — is refused rather than passed through, so this route can never
- * become a way to serve arbitrary markup from the platform's own origin.
- */
-const allowedContentTypes = new Set([
-    "application/javascript",
-    "text/javascript",
-    "application/json",
-    "application/wasm",
-    "text/css",
-    "image/svg+xml",
-    "image/png",
-    "image/jpeg",
-    "image/webp",
-    "font/woff2",
-    "application/font-woff2"
-]);
 
 /** For a content-hashed name (`isContentHashed`, shared with the desktop app's copy). */
 const immutable = "public, max-age=31536000, immutable";
@@ -80,10 +58,24 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
 
             // Rooted at the plugin's own base URL and nowhere else: nothing derived from the request
             // reaches this concatenation except a path the manifest itself allowlisted.
-            const resource = await app.pluginRegistry.fetchFromOrigin(`${row.url}${path}`, {
-                timeoutMs: assetTimeoutMs,
-                maxBytes: assetMaxBytes
-            });
+            // The platform's own copy first (ADR 0233), so the plugin's origin being down — its backend
+            // mid-upgrade — costs nobody a screen. The origin is the fallback, never the other way round.
+            const copy = app.pluginRegistry.bundleCopy;
+            const copied = await copy?.open(row.id, path);
+            if (copied) {
+                sendAssetHeaders(reply, path, copied.contentType);
+                if (copied.contentLength !== undefined) {
+                    reply.header("content-length", copied.contentLength);
+                }
+                return reply.send(copied.body);
+            }
+            if (copy && row.signature) {
+                // A signed plugin is served from the copy and nowhere else: its files there were checked
+                // against what the publisher signed, and the origin's never are (ADR 0233).
+                throw notFound("No such plugin asset");
+            }
+
+            const resource = await app.pluginRegistry.fetchFromOrigin(`${row.url}${path}`, assetLimits);
             if (resource.status !== 200) {
                 if (resource.status === 404 && namedByManifest(manifestOf(row), path)) {
                     // **The signal, and the reason this is worth doing here.** The manifest sent the
@@ -104,26 +96,31 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
                 }
                 throw notFound("No such plugin asset");
             }
-            if (!resource.contentType || !allowedContentTypes.has(resource.contentType)) {
+            if (!resource.contentType || !allowedAssetTypes.has(resource.contentType)) {
                 throw new AppError(
                     "unsupported_media_type",
                     `A plugin may not serve ${resource.contentType ?? "an untyped response"} through the asset proxy`
                 );
             }
 
-            // `nosniff` because the proxy is the last thing between plugin bytes and the browser's
-            // parser: sniffing would let a mislabelled file become something else entirely.
-            reply.header("content-type", resource.contentType);
-            reply.header("x-content-type-options", "nosniff");
-            // Over helmet's `same-site`, for this route only: the sandbox (ADR 0225) loads a plugin's
-            // bundle from an opaque origin, which is same-site with nothing, so over HTTPS Chromium
-            // refused the script (`ERR_BLOCKED_BY_RESPONSE.NotSameSite`; plain-HTTP dev let it by).
-            // It gives away nothing — the route is public by design, see the file comment.
-            reply.header("cross-origin-resource-policy", "cross-origin");
-            reply.header("cache-control", isContentHashed(path) ? immutable : "no-cache");
+            sendAssetHeaders(reply, path, resource.contentType);
             return reply.send(Buffer.from(resource.body));
         }
     );
+}
+
+/** The headers every served bundle file carries, whether it came from the copy or the origin. */
+function sendAssetHeaders(reply: FastifyReply, path: string, contentType: string): void {
+    // `nosniff` because the proxy is the last thing between plugin bytes and the browser's
+    // parser: sniffing would let a mislabelled file become something else entirely.
+    reply.header("content-type", contentType);
+    reply.header("x-content-type-options", "nosniff");
+    // Over helmet's `same-site`, for this route only: the sandbox (ADR 0225) loads a plugin's
+    // bundle from an opaque origin, which is same-site with nothing, so over HTTPS Chromium
+    // refused the script (`ERR_BLOCKED_BY_RESPONSE.NotSameSite`; plain-HTTP dev let it by).
+    // It gives away nothing — the route is public by design, see the file comment.
+    reply.header("cross-origin-resource-policy", "cross-origin");
+    reply.header("cache-control", isContentHashed(path) ? immutable : "no-cache");
 }
 
 /**

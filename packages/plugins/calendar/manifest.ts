@@ -118,7 +118,6 @@ export const manifest = {
     description: "A local calendar with month, week and day views, and events other plugins can create.",
     icon: "calendar",
     backend: {
-        // Overridden at build time by CALENDAR_SERVICE_URL; this is where `npm run dev` puts it.
         //
         // Milestone 9 shipped this plugin with no service at all, and the comment at the top of this
         // file said why: a calendar the user owns has nothing to fetch. ADR 0036 gave it the other
@@ -126,7 +125,6 @@ export const manifest = {
         // plugin knows how to read one. It answers `container.toText`, and since ADR 0153 it also
         // fires `calendar.eventUpcoming` below — by polling its own type once a minute rather than by
         // watching changes, so it still asks for no events.
-        baseUrl: process.env.CALENDAR_SERVICE_URL ?? "http://127.0.0.1:4317",
         events: []
     },
     /**

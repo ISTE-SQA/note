@@ -168,9 +168,7 @@ export class Courier {
             return "wait";
         }
 
-        if (response.ok || (response.status === 409 && item.method === "POST")) {
-            // A 409 on a create is the row already being there, which is what an interrupted replay
-            // looks like — the id was the caller's (ADR 0045), so "already exists" means "done".
+        if (done(item, response)) {
             // Read before the item goes, for the one kind of call whose answer this machine keeps.
             if (this.options.delivered) {
                 const answer: unknown = await response.json().catch((error: unknown) => {
@@ -230,11 +228,40 @@ export class Courier {
     }
 }
 
-/** The platform's error shape, or the status when it is not one. */
+/**
+ * Whether an answer means the item has done what it was queued to do — which is more than `ok`.
+ *
+ * A 409 on a create is the row already being there, which is what an interrupted replay looks like:
+ * the id was the caller's (ADR 0045), so "already exists" means "done". A 404 on a delete is the
+ * same thing from the other side — the container is not there, which is what the delete was for.
+ * Usually something else got there first: a RocketChat draft is deleted by its service once the
+ * message goes, so a delete queued for it offline arrives to nothing. Until 2026-12-03 that 404 was
+ * a refusal, and the item sat in "Waiting to send" as "The server answered 404." with nothing anyone
+ * could do about it but press Discard. A 404 can also be a container this account may no longer
+ * read; the delete cannot happen then either, and the copy dropped the row when it was queued.
+ */
+function done(item: OutboxItem, response: Response): boolean {
+    return (
+        response.ok ||
+        (response.status === 409 && item.method === "POST") ||
+        (response.status === 404 && item.method === "DELETE")
+    );
+}
+
+/**
+ * The platform's error shape — `{ error: { code, message } }`, `ApiError` in `@note/protocol`, and the
+ * same over the socket — or the status when it is not one. Until 2026-12-03 this read `message` at the
+ * top level, which the platform never sends, so every refusal read "The server answered 4xx." The flat
+ * shape is still read, for an answer that is not the platform's own.
+ */
 async function describe(response: Response): Promise<string> {
     try {
-        const body = (await response.json()) as { message?: string; code?: string };
-        return body.message ?? body.code ?? `The server answered ${response.status}.`;
+        const body = (await response.json()) as { error?: { message?: string; code?: string } } & {
+            message?: string;
+            code?: string;
+        };
+        const said = body.error ?? body;
+        return said.message ?? said.code ?? `The server answered ${response.status}.`;
     } catch {
         return `The server answered ${response.status}.`;
     }

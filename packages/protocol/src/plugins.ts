@@ -529,8 +529,11 @@ export const pluginFrontendSchema = z.object({
 });
 
 export const pluginBackendSchema = z.object({
-    /** Where the plugin's service lives. Only ever called server-side. */
-    baseUrl: z.url(),
+    /**
+     * Where the plugin's service lives. Only ever called server-side. Omitted, it is the URL the plugin
+     * was installed from — a backend that serves its own bundle has no other address (ADR 0233).
+     */
+    baseUrl: z.url().optional(),
     /** Platform events the service wants pushed to it over its authenticated WebSocket. */
     events: z.array(z.string().min(1).max(120)).default([]),
     /**
@@ -763,6 +766,12 @@ export const pluginSchema = z.object({
     manifest: pluginManifestSchema,
     /** Whether a service token has been issued. The token itself is shown once, at issue time. */
     hasServiceToken: z.boolean(),
+    /**
+     * Who signed the installed build (ADR 0233): the SHA-256 fingerprint of the key the installation is
+     * pinned to, and when that build was signed. Null for an unsigned plugin, whose updates are not
+     * checked. Optional on the wire because a server older than the field sends nothing.
+     */
+    publisher: z.object({ fingerprint: z.string(), signedAt: z.iso.datetime() }).nullable().optional(),
     /** Per-instance plugin settings, validated against `manifest.settings.schema` by the UI. */
     settings: z.record(z.string(), z.unknown()),
     /**

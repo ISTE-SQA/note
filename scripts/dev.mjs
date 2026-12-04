@@ -53,8 +53,9 @@ function chosenPlugins(argv) {
 const chosen = chosenPlugins(process.argv.slice(2));
 
 /**
- * A plugin's service, run as `npm run -w <workspace> service`. Optional, because a service token
- * nobody has issued yet is the normal state of a fresh checkout.
+ * A plugin's service, run as `npm run -w <workspace> service`. It also serves its plugin's bundle
+ * (ADR 0233), and does so without a token too, so the plugin can be installed before one is issued.
+ * Optional all the same: a service that crashes must not take the editor with it.
  */
 function pluginService(name, workspace) {
     return { name, color: "[34m", command: "npm", args: ["run", "-w", workspace, "service"], optional: true };
@@ -94,17 +95,18 @@ const processes = [
         args: ["run", "dev:client"],
         waitFor: "packages/client/dist/index.html"
     },
-    // The plugins are served from a separate origin in development too, so the asset proxy and the
-    // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
+    // The plugins with no service of their own are served from a separate origin, as each is from
+    // its own static image in production, so the asset proxy and the CSP are exercised here too.
+    // A plugin with a service is served by that service (ADR 0233).
     { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
     // The render service. Chromium is launched on the first job, not at startup, so an
     // instance nobody exports from costs a Node process and nothing else.
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
 
-    // The two plugin *services*. Each needs a service token, which an admin issues once
-    // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
-    // token nobody has issued yet is the normal state of a fresh checkout, and mail being
-    // unconfigured is no reason for the editor to stop working.
+    // The plugin *services*. Each needs a service token, which an admin issues once
+    // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Until then a service
+    // serves its plugin's bundle and refuses every call, so mail being unconfigured is no reason for
+    // the editor to stop working.
     pluginService("mail-svc", "@note/plugin-mail"),
     pluginService("chat-svc", "@note/plugin-rocketchat"),
     pluginService("wiki-svc", "@note/plugin-mediawiki"),

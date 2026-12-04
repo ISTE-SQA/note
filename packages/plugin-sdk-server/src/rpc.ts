@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { PluginRpcEnvelope } from "@note/protocol";
+import { answerBundle } from "./bundle.js";
 import { silentLogger, type Logger } from "./logger.js";
 
 /**
@@ -31,6 +32,12 @@ export interface RpcServerOptions {
     /** Keyed by action name. An action with no handler is a 404, not a silent success. */
     handlers: RpcHandlers;
     logger?: Logger;
+    /**
+     * The plugin's built `dist/` directory (`bundleBeside(import.meta.url)`), served unauthenticated
+     * at `/plugin.json` and `/assets/*` so the platform can install the plugin from this service's URL
+     * (ADR 0233). Omitted, the service serves no bundle.
+     */
+    bundle?: string;
 }
 
 export interface RpcServer {
@@ -71,7 +78,7 @@ async function readBody(request: IncomingMessage): Promise<string> {
 }
 
 /**
- * Answers one request: `/health` unauthenticated, `POST /rpc` with the service token, its envelope
+ * Answers one request: `/health` and the bundle unauthenticated, `POST /rpc` with the service token, its envelope
  * dispatched to the handler for its action. Every outcome is answered with a JSON reply.
  */
 async function answerRpc(
@@ -84,6 +91,9 @@ async function answerRpc(
     // runtime has no credential to offer.
     if (request.method === "GET" && request.url === "/health") {
         send(response, 200, { status: "ok" });
+        return;
+    }
+    if (options.bundle && (await answerBundle(request, response, options.bundle))) {
         return;
     }
     if (request.method !== "POST" || request.url !== "/rpc") {
@@ -127,7 +137,7 @@ async function answerRpc(
 
 /**
  * The HTTP server a plugin service answers the platform's RPC calls on, with an unauthenticated
- * `/health` beside it.
+ * `/health` and, given `bundle`, the plugin's own frontend bundle beside it.
  */
 export function serveRpc(options: RpcServerOptions): RpcServer {
     const logger = options.logger ?? silentLogger;

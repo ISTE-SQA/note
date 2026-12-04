@@ -143,7 +143,10 @@ beforeAll(async () => {
         PLUGIN_BOOTSTRAP_URLS: "",
         // The clock is off so these tests drive the sweep themselves. Left on, a tick landing between
         // an arrangement and its assertion would adopt the manifest the test was about to check for.
-        PLUGIN_AUTO_REFRESH_MS: "0"
+        PLUGIN_AUTO_REFRESH_MS: "0",
+        // A real store, so the bundle copy (ADR 0233) is exercised and not silently failing over.
+        S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
+        S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
     } as NodeJS.ProcessEnv);
 
     const owned = createDatabase(config);
@@ -236,8 +239,13 @@ describe("installing", () => {
 
     it("refuses an id that is already installed from a different URL", async () => {
         await install();
-        // A second origin serving the same id: the registry must not let it take the id over.
-        const other = createServer((_request, response) => {
+        // A second origin serving the same id: the registry must not let it take the id over. Only the
+        // manifest, so that it reads as an unsigned plugin and not as a broken signature.
+        const other = createServer((request, response) => {
+            if (request.url !== "/plugin.json") {
+                response.writeHead(404).end();
+                return;
+            }
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify(fixtureManifest()));
         });
@@ -251,6 +259,30 @@ describe("installing", () => {
             });
             expect(response.statusCode).toBe(409);
         } finally {
+            await new Promise<void>((resolve) => other.close(() => resolve()));
+        }
+    });
+
+    it("moves an installation to a new URL only for plugins:sync, and keeps it disabled", async () => {
+        await install();
+        await app.server.pluginRegistry.setEnabled(pluginId, false);
+        // The same build at a second address — what a plugin's own service is to the shared origin it
+        // used to be served from (ADR 0233).
+        const other = createServer((request, response) => {
+            void fetch(`${originUrl}${request.url ?? "/"}`).then(async (upstream) => {
+                response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "" });
+                response.end(Buffer.from(await upstream.arrayBuffer()));
+            });
+        });
+        await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+        const otherUrl = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+        try {
+            const moved = await app.server.pluginRegistry.install(otherUrl, true, { move: true });
+            expect(moved.url).toBe(otherUrl);
+            expect(moved.enabled).toBe(false);
+        } finally {
+            await app.server.pluginRegistry.install(originUrl, true, { move: true });
+            await app.server.pluginRegistry.setEnabled(pluginId, true);
             await new Promise<void>((resolve) => other.close(() => resolve()));
         }
     });
@@ -389,15 +421,61 @@ describe("keeping up with the origin", () => {
         }
     });
 
+    it("serves a file the origin has deleted from the platform's copy", async () => {
+        await install();
+        const stale = fixtureEntry;
+        fixtureEntry = "/assets/entry-66554433.js";
+        try {
+            // What an upgrade looks like to a browser that loaded the old entry, and to every browser
+            // while a plugin's backend is between two pods: the origin no longer has the file.
+            const response = await app.server.inject({ method: "GET", url: `/api/plugins/${pluginId}/assets${stale}` });
+            expect(response.statusCode).toBe(200);
+            expect(response.body).toBe("export const hello = 1;\n");
+            expect(response.headers["cache-control"]).toContain("immutable");
+        } finally {
+            fixtureEntry = stale;
+        }
+    });
+
+    it("keeps the generation before the one it adopts, and drops the one before that", async () => {
+        await install();
+        const copy = app.server.pluginRegistry.bundleCopy!;
+        const first = fixtureEntry;
+        try {
+            for (const [entry, version] of [
+                ["/assets/entry-11223344.js", "4.0.0"],
+                ["/assets/entry-22334455.js", "5.0.0"]
+            ] as const) {
+                fixtureEntry = entry;
+                fixtureVersion = version;
+                await app.server.pluginRegistry.syncFromOrigins("test");
+            }
+            const held = async (path: string) => {
+                const asset = await copy.open(pluginId, path);
+                asset?.body.destroy();
+                return asset !== undefined;
+            };
+            expect(await held(first)).toBe(false);
+            expect(await held("/assets/entry-11223344.js")).toBe(true);
+            expect(await held("/assets/entry-22334455.js")).toBe(true);
+        } finally {
+            fixtureEntry = first;
+            fixtureVersion = "1.0.0";
+            await app.server.pluginRegistry.syncFromOrigins("test");
+        }
+    });
+
     /**
-     * The reactive half. The platform proxies every asset request, so a 404 for a file its own
-     * manifest named is proof — available to nobody else, and at the exact moment it becomes true —
-     * that the registration is older than the build.
+     * The reactive half, for an installation the copy does not hold — a store that was down when the
+     * build was adopted. The platform proxies every asset request, so a 404 for a file its own manifest
+     * named is proof that the registration is older than the build.
      */
     it("re-reads the manifest when it serves a 404 for an asset it promised", async () => {
         await install();
         const stale = fixtureEntry;
         fixtureEntry = "/assets/entry-55443322.js";
+        const copy = app.server.pluginRegistry.bundleCopy;
+        app.server.pluginRegistry.bundleCopy = undefined;
         try {
             // The cooldown is registry state, and the tests above this one have just swept. Without
             // waiting it out, whether the proxy's trigger fires depends on how fast they ran — which
@@ -421,6 +499,7 @@ describe("keeping up with the origin", () => {
                 .toBe(fixtureEntry);
         } finally {
             fixtureEntry = stale;
+            app.server.pluginRegistry.bundleCopy = copy;
         }
     });
 });
@@ -940,5 +1019,7 @@ describe("uninstalling", () => {
             url: `/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`
         });
         expect(asset.statusCode).toBe(404);
+        // And its copy is gone from the store, not merely unreachable.
+        expect(await app.server.pluginRegistry.bundleCopy!.open(pluginId, "/assets/entry-a1b2c3d4.js")).toBeUndefined();
     });
 });

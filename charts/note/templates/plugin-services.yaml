@@ -1,7 +1,8 @@
 {{- /*
 The plugin backends: an image each, holding only what cannot live anywhere else (open IMAP
-connections, poll timers). No database or object-store credential: there is nothing for one to open.
-Service names and ports are fixed — the plugin manifests name http://note-svc-<name>:<port>.
+connections, poll timers), and the plugin's own bundle, which it serves (ADR 0233). No database or
+object-store credential: there is nothing for one to open. Service names and ports are fixed; the
+plugins-sync Job installs each plugin from http://note-svc-<name>.<namespace>.svc.cluster.local:<port>.
 */ -}}
 {{- range $name, $spec := (include "note.enabledPluginBackends" . | fromJson) }}
 {{- $v := index $.Values.pluginServices $name | default dict }}
@@ -51,13 +52,12 @@ spec:
             - name: {{ $spec.env }}_SERVICE_PORT
               value: {{ $port | toString | quote }}
             {{- include "note.pluginServiceEnv" (list $ $name) | nindent 12 }}
-            # Only this backend's own key. Until the service-tokens Job has written it, the pod waits
-            # in CreateContainerConfigError rather than crash-looping without a token.
-            - name: NOTE_SERVICE_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: note-plugin-service-tokens
-                  key: {{ $name }}
+            # Only this backend's own key, as a file (ADR 0233). The service serves its plugin's bundle
+            # before it has a token — the plugins-sync Job installs from it, and only then can a token
+            # be issued — and the file appears in the running pod once the service-tokens Job writes
+            # the key, so no restart is needed.
+            - name: NOTE_SERVICE_TOKEN_FILE
+              value: /var/run/note/token
             {{- with (concat ($.Values.pluginServiceDefaults.extraEnv | default list) ($v.extraEnv | default list)) }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -78,10 +78,21 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: token
+              mountPath: /var/run/note
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 128Mi
+        # Optional: the key does not exist until the service-tokens Job mints it.
+        - name: token
+          secret:
+            secretName: note-plugin-service-tokens
+            optional: true
+            items:
+              - key: {{ $name }}
+                path: token
 ---
 apiVersion: v1
 kind: Service

@@ -213,7 +213,7 @@ docker build -f infra/docker/Dockerfile.check --target check .    # the same thi
 config that npm understands there — it prints `Unknown project config` and installs whatever was
 published minutes ago — so the cooldown the `.npmrc` exists to enforce has never been in force in
 that shell. And `npm install` **rewrites `package-lock.json`**, stripping the `libc` fields from the
-optional platform packages, which is the file the twelve images build from.
+optional platform packages, which is the file the sixteen images build from.
 
 The desktop installer never needed it either: `npm run desktop:build` is a wrapper around one
 `docker build -f infra/docker/Dockerfile.desktop --target artifacts`, and that command is the thing
@@ -358,8 +358,9 @@ Three things follow that are worth knowing:
   source; `@note/protocol`, `@note/plugin-api`, `@note/editor-model` and `@note/container-model`
   publish `./dist`, so the signal for those is `tsc -b --watch` finishing.
 - **`npm run dev -- --plugins=document` still exists**, and is now about noise rather than memory.
-  An unselected plugin is still served — `scripts/serve-plugins.mjs` reads each plugin's `dist` per
-  request and does not care what is watching it — you just rebuild it by hand.
+  An unselected plugin is still served — its service, or `scripts/serve-plugins.mjs` for a plugin with
+  none (ADR 0233), reads its `dist` per request and does not care what is watching it — you just
+  rebuild it by hand.
 - **`--warm=shell-build`** brings one resident watcher back, for a session spent on the shell's CSS
   where the rebuild is the cost that matters. About a gigabyte, for a rebuild roughly twice as fast.
 
@@ -456,15 +457,15 @@ tree-shook the evidence away.
 
 ### Releasing the platform (ADR 0129)
 
-Deploying an instance builds nothing. `.github/workflows/release.yml` builds the twelve images **on a
+Deploying an instance builds nothing. `.github/workflows/release.yml` builds the sixteen images **on a
 release tag** (`v1.2.3`, or a GitHub release that creates one) and publishes them to GitHub's container
 registry as `ghcr.io/iste-sqa/note/<image>:<tag>`, then publishes the Helm chart in `charts/note` beside
 them as `oci://ghcr.io/iste-sqa/note/charts/note`, versioned as the tag, so the published chart deploys
 exactly those images (`image.tag` overrides it). So a change reaches a cluster by being tagged, and
 `git tag -a v1.2.3 && git push --tags` is the release, never a `git push` on its own. Bump `version`
 and `appVersion` in `charts/note/Chart.yaml` in the release commit, so a checkout deploys the release
-it is at. `scripts/check-chart.sh` (in `check.yml`) checks the chart against the images and the
-Dockerfile's `note-svc-*` names.
+it is at. `scripts/check-chart.sh` (in `check.yml`) checks the chart against the images, and that every
+plugin is installed from a Service the chart has.
 
 The workflow runs `scripts/release-images.sh`, which builds every image, checks that each one is
 usable, and pushes only once all of them are. Run by hand without `--push` it is the same build and the

@@ -1,4 +1,4 @@
-import { consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
+import { bundleBeside, consoleLogger, serveTextProjection } from "@note/plugin-sdk-server";
 import { LoroDoc } from "loro-crdt";
 import { readSource, writeSource } from "../src/lib/source.js";
 
@@ -26,10 +26,11 @@ import { readSource, writeSource } from "../src/lib/source.js";
 
 const logger = consoleLogger("hylimo");
 
-const service = serveTextProjection({
+const service = await serveTextProjection({
     pluginId: "dev.note.hylimo",
     env: "HYLIMO",
     defaultPort: 4318,
+    bundle: bundleBeside(import.meta.url),
     logger,
     async project({ containerId, client }) {
         const { snapshot } = await client.getContainerCrdt(containerId);

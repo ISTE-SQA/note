@@ -7,7 +7,8 @@
 # ---------------------------------------------------------------------------------------------
 
 # Every Note image is `<registry>/<repository>/<image>:<tag>`, where <image> is server, client,
-# plugin-origin, render or plugin-<name>. This is where Note's release workflow publishes them.
+# render or plugin-<name>, one per first-party plugin. This is where Note's release workflow
+# publishes them.
 image:
   registry: ghcr.io
   repository: iste-sqa/note
@@ -18,8 +19,8 @@ image:
   # keeps serving the old copy: pin a digest below, or use Always.
   pullPolicy: IfNotPresent
 
-# Per-image overrides, keyed by image name: `server`, `client`, `plugin-origin`, `render`,
-# `plugin-mail`, … Each may set `registry`, `repository` (full path without the registry),
+# Per-image overrides, keyed by image name: `server`, `client`, `render`, `plugin-mail`,
+# `plugin-document`, … Each may set `registry`, `repository` (full path without the registry),
 # `tag`, `digest` (`sha256:…`, appended to the reference) and `pullPolicy`. Example:
 #   images:
 #     server: { digest: "sha256:0123…" }
@@ -157,9 +158,20 @@ client:
     requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi }
     limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 512Mi }
 
-# Serves every plugin bundle in-cluster. Deliberately never routed: the browser gets plugin assets
-# only through the platform's proxy (/api/plugins/:id/assets/*).
-pluginOrigin:
+# The key every plugin `plugins-sync` installs must be signed with (ADR 0233): Note's release key,
+# which signs the bundles in the images of every Note release. Each installation is pinned to it, and
+# from then on the platform adopts only builds signed by it, never older than the one it holds. A fork
+# that builds its own images signs them with its own key and puts its public half here.
+pluginPublisherKey: |
+  -----BEGIN PUBLIC KEY-----
+  MCowBQYDK2VwAyEAFyY/HQrBHx4YcQPIt43ECNa+TOPn2TY4wtDEXESdpjU=
+  -----END PUBLIC KEY-----
+
+# The plugins with no backend (chat, directory, document, file, workflow): an nginx each, serving
+# that plugin's bundle in-cluster (ADR 0233). A plugin with a backend is served by its backend, below.
+# Deliberately never routed: the browser gets plugin assets only through the platform's proxy
+# (/api/plugins/:id/assets/*), from the platform's own copy.
+pluginStatic:
   replicas: 1
   resources:
     requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi }

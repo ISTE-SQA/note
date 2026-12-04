@@ -16,6 +16,7 @@ import {
     signInApi,
     type Admin
 } from "./fixtures.js";
+import { pluginServices, serviceUrl } from "../scripts/lib/plugin-services.mjs";
 
 /**
  * Every first-party plugin the suite depends on, in no particular order: none of them depends on
@@ -186,7 +187,8 @@ async function installPlugins(admin: Admin): Promise<void> {
     for (const name of firstParty) {
         const response = await admin.api.post("/api/plugins", {
             headers: { authorization: `Bearer ${admin.token}` },
-            data: { url: `${pluginOrigin}/${name}` }
+            // A plugin with a service is installed from that service, which serves its bundle (ADR 0233).
+            data: { url: name in pluginServices ? serviceUrl(name) : `${pluginOrigin}/${name}` }
         });
         if (!response.ok()) {
             // Not fatal: a suite that needs this plugin will fail with its own message, which is more

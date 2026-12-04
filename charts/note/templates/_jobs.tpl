@@ -37,6 +37,10 @@ spec:
     {{- include "note.scriptsVolume" . | nindent 4 }}
 {{- end -}}
 
+{{- define "note.job.ensureBucket.name" -}}
+{{- include "note.jobName" (list . "ensure-bucket" (include "note.job.ensureBucket.pod" .)) -}}
+{{- end -}}
+
 {{- define "note.job.migrate.pod" -}}
 metadata:
   labels:
@@ -72,14 +76,16 @@ metadata:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
 spec:
   restartPolicy: OnFailure
-  # May read the plugin origin's Deployment, nothing else.
+  # May read the plugin Deployments and the ensure-bucket Job, nothing else.
   serviceAccountName: note-bootstrap-wait
   {{- include "note.imagePullSecrets" . | nindent 2 }}
   {{- include "note.scheduling" . | nindent 2 }}
   initContainers:
     {{- include "note.waitContainer" (dict "root" . "name" "wait-migrations" "args" (list "migrations") "db" true) | nindent 4 }}
-    # The origin must be serving the new bundles before anything is re-pointed at them.
-    {{- include "note.waitContainer" (dict "root" . "name" "wait-plugin-origin" "args" (list "rollout" "note-plugin-origin") "kube" true) | nindent 4 }}
+    # The bundle copy lives in the bucket (ADR 0233): installing a signed plugin copies it there first.
+    {{- include "note.waitContainer" (dict "root" . "name" "wait-bucket" "args" (list "job" (include "note.job.ensureBucket.name" .)) "kube" true) | nindent 4 }}
+    # Every plugin must be serving its new bundle before anything is re-pointed at it (ADR 0233).
+    {{- include "note.waitContainer" (dict "root" . "name" "wait-plugins" "args" (prepend (include "note.pluginDeployments" . | fromJsonArray) "rollout") "kube" true) | nindent 4 }}
   containers:
     # Installs the first-party plugins and re-points installed ones at this build (bundles are
     # content-hashed, so a skipped sync is every container of that type 404ing). Publishes
@@ -90,9 +96,15 @@ spec:
       {{- include "note.containerSecurityContext" 1000 | nindent 6 }}
       env:
         {{- include "note.dataEnv" . | nindent 8 }}
-        - name: PLUGIN_ORIGIN_URL
-          value: {{ include "note.pluginOriginURL" . | quote }}
-        {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "REDIS_URL")) | nindent 8 }}
+        # Where each plugin is installed from: its backend, or its static image (ADR 0233).
+        - name: PLUGIN_URLS
+          value: {{ include "note.pluginURLs" . | quote }}
+        # The only key their builds may be signed with; each installation is pinned to it.
+        - name: PLUGIN_PUBLISHER_KEY
+          value: {{ .Values.pluginPublisherKey | quote }}
+        # The bundle copy (ADR 0233): what this Job adopts, it copies into the store first.
+        {{- include "note.storageEnv" . | nindent 8 }}
+        {{- include "note.secretEnv" (list . (list "AUTH_SECRET" "REDIS_URL" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY")) | nindent 8 }}
       volumeMounts:
         - name: tmp
           mountPath: /tmp

@@ -7,8 +7,9 @@
 # The contract, read from where it is decided rather than from a second list:
 #   - every image `scripts/release-images.sh` publishes is deployed as `ghcr.io/iste-sqa/note/<image>:<appVersion>`
 #     by default, and `image.tag` moves all of them;
-#   - every plugin backend URL the shell's build bakes in (`ARG *_SERVICE_URL` in infra/docker/Dockerfile)
-#     is a Service of that name on that port.
+#   - every first-party plugin (a directory under packages/plugins, the two fixtures aside) is installed
+#     by the plugins-sync Job, from a URL that is a Service of that name on that port, pinned to the key
+#     in `pluginPublisherKey` (ADR 0233).
 #
 # Writes the rendered manifests to $OUT (default: a temporary directory) for a validator to read.
 set -euo pipefail
@@ -30,8 +31,15 @@ done
 $helm template note $chart --namespace note --set image.tag=v9.9.9 > "$out/tag-override.yaml"
 
 app=$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' $chart/Chart.yaml)
-images=(server client plugin-origin render)
-for dir in packages/plugins/*/service; do images+=("plugin-$(basename "$(dirname "$dir")")"); done
+# Not plugins, and never deployed: the end-to-end suite's fixtures (sync-plugins.ts says why).
+fixtures=" disposable probe "
+plugins=()
+for dir in packages/plugins/*/; do
+    name=$(basename "$dir")
+    [[ $fixtures == *" $name "* ]] || plugins+=("$name")
+done
+images=(server client render)
+for plugin in "${plugins[@]}"; do images+=("plugin-$plugin"); done
 for image in "${images[@]}"; do
     grep -q "image: \"ghcr.io/iste-sqa/note/$image:$app\"" "$out/default.yaml" ||
         { echo "the chart does not deploy ghcr.io/iste-sqa/note/$image:$app" >&2; exit 1; }
@@ -40,6 +48,12 @@ for image in "${images[@]}"; do
 done
 if grep -q ":$app\"" "$out/tag-override.yaml"; then echo "image.tag left $app behind" >&2; exit 1; fi
 
+urls=$(grep -A1 'name: PLUGIN_URLS' "$out/default.yaml" | sed -n 's/^ *value: //p' | tr -d "'\\\\")
+for plugin in "${plugins[@]}"; do
+    grep -q "\"$plugin\":" <<< "$urls" || { echo "the plugins-sync Job does not install $plugin" >&2; exit 1; }
+done
+grep -A1 'name: PLUGIN_PUBLISHER_KEY' "$out/default.yaml" | grep -q 'BEGIN PUBLIC KEY' ||
+    { echo "the plugins-sync Job names no key the plugins must be signed with" >&2; exit 1; }
 services=0
 while read -r name port; do
     awk -v n="$name" -v p="$port" '
@@ -47,9 +61,11 @@ while read -r name port; do
         svc && $1=="name:" && $2==n {found=1}
         found && $1=="port:" {if ($2==p) ok=1; found=0}
         END {exit ok?0:1}' "$out/default.yaml" ||
-        { echo "the Dockerfile bakes in http://$name:$port, and the chart has no such Service" >&2; exit 1; }
+        { echo "plugins-sync installs from http://$name:$port, and the chart has no such Service" >&2; exit 1; }
     services=$((services + 1))
-done < <(sed -n 's#^ARG [A-Z]*_SERVICE_URL=http://\(note-svc-[a-z]*\):\([0-9]*\)$#\1 \2#p' infra/docker/Dockerfile)
-[ "$services" -gt 0 ] || { echo "no *_SERVICE_URL build arguments found in infra/docker/Dockerfile" >&2; exit 1; }
+done < <(grep -oE 'http://note-[a-z-]+\.note\.svc\.cluster\.local(:[0-9]+)?' <<< "$urls" |
+    sed -E 's#^http://([a-z-]+)\.note\.svc\.cluster\.local:?([0-9]*)$#\1 \2#; s# $# 80#')
+[ "$services" -eq "${#plugins[@]}" ] ||
+    { echo "plugins-sync installs from $services URLs, for ${#plugins[@]} plugins" >&2; exit 1; }
 
 echo "chart: ${#images[@]} images at $app, $services plugin Services, rendered to $out"

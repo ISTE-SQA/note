@@ -26,7 +26,7 @@
         "images": {
             "type": "object",
             "propertyNames": {
-                "pattern": "^(server|client|plugin-origin|render|plugin-(calendar|excalidraw|hylimo|literature|mail|mediawiki|rocketchat|table))$"
+                "pattern": "^(server|client|render|plugin-(calendar|chat|directory|document|excalidraw|file|hylimo|literature|mail|mediawiki|rocketchat|table|workflow))$"
             },
             "additionalProperties": {
                 "type": "object",
@@ -264,7 +264,11 @@
             },
             "additionalProperties": false
         },
-        "pluginOrigin": {
+        "pluginPublisherKey": {
+            "type": "string",
+            "pattern": "^-----BEGIN PUBLIC KEY-----"
+        },
+        "pluginStatic": {
             "type": "object",
             "properties": {
                 "replicas": {

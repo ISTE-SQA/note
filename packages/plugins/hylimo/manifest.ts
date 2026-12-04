@@ -24,10 +24,8 @@ export const manifest = {
     description: "UML and other diagrams written as code, edited as pictures, rendered live.",
     icon: "shapes",
     backend: {
-        // Overridden at build time by HYLIMO_SERVICE_URL; this is where `npm run dev` puts it.
         // Answers `container.toText` with the diagram's source — see `service/main.ts` for why the
         // source is the projection rather than the labels in the picture.
-        baseUrl: process.env.HYLIMO_SERVICE_URL ?? "http://127.0.0.1:4318",
         events: []
     },
     triggers: [],

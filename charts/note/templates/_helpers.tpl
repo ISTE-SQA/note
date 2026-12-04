@@ -132,8 +132,30 @@ securityContext:
 http://note-server.{{ .Release.Namespace }}.svc.cluster.local:8080
 {{- end -}}
 
-{{- define "note.pluginOriginURL" -}}
-http://note-plugin-origin.{{ .Release.Namespace }}.svc.cluster.local
+{{/* Where the platform installs each first-party plugin from, as JSON {name: url} (ADR 0233): a
+     plugin with a backend from that backend, which serves its bundle, and the rest from a static
+     image each. A backend that is turned off is not installed. */}}
+{{- define "note.pluginURLs" -}}
+{{- $out := dict -}}
+{{- range $name, $spec := (include "note.enabledPluginBackends" . | fromJson) -}}
+{{- $_ := set $out $name (printf "http://note-svc-%s.%s.svc.cluster.local:%d" $name $.Release.Namespace (int $spec.port)) -}}
+{{- end -}}
+{{- range $name, $spec := (include "note.pluginStatics" . | fromYaml) -}}
+{{- $_ := set $out $name (printf "http://note-plugin-%s.%s.svc.cluster.local" $name $.Release.Namespace) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/* Every Deployment that serves a plugin's bundle, as a JSON list: what the sync Job waits for. */}}
+{{- define "note.pluginDeployments" -}}
+{{- $out := list -}}
+{{- range $name, $spec := (include "note.enabledPluginBackends" . | fromJson) -}}
+{{- $out = append $out (printf "note-svc-%s" $name) -}}
+{{- end -}}
+{{- range $name, $spec := (include "note.pluginStatics" . | fromYaml) -}}
+{{- $out = append $out (printf "note-plugin-%s" $name) -}}
+{{- end -}}
+{{- toJson $out -}}
 {{- end -}}
 
 {{- define "note.s3Endpoint" -}}
@@ -166,6 +188,16 @@ table: { env: TABLE, port: 4315, pluginId: dev.note.table }
 excalidraw: { env: DRAWING, port: 4316, pluginId: dev.note.excalidraw }
 calendar: { env: CALENDAR, port: 4317, pluginId: dev.note.calendar }
 hylimo: { env: HYLIMO, port: 4318, pluginId: dev.note.hylimo }
+{{- end -}}
+
+{{/* The first-party plugins with no backend: each is a static image of its own, nginx serving its
+     `dist/` (ADR 0233). The fixtures (`probe`, `disposable`) are not plugins and never deployed. */}}
+{{- define "note.pluginStatics" -}}
+chat: { pluginId: dev.note.chat }
+directory: { pluginId: dev.note.directory }
+document: { pluginId: dev.note.document }
+file: { pluginId: dev.note.file }
+workflow: { pluginId: dev.note.workflow }
 {{- end -}}
 
 {{/* The enabled backends, as JSON {name: spec}. */}}

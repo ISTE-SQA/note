@@ -1,8 +1,8 @@
 apiVersion: v2
 name: note
 description: >-
-  Note — the collaborative workspace platform: API server, shell, plugin origin, export renderer and
-  plugin backends, with CloudNativePG, Redis and RustFS beside them.
+  Note — the collaborative workspace platform: API server, shell, export renderer and its plugins,
+  each serving its own bundle, with CloudNativePG, Redis and RustFS beside them.
 type: application
 # Released with Note: a tag `v1.2.3` publishes the images and this chart as version 1.2.3 with
 # appVersion v1.2.3 (.github/workflows/release.yml), whatever these two lines say. Bump them in the

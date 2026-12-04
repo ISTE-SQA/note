@@ -61,12 +61,13 @@ jobs:
       # Every container type but the built-in floor is a plugin's, and the registry reads them from
       # the `plugin` table, which a fresh database has empty: without this, every suite that makes a
       # document, a table or a mailbox fails on "Unknown container type". The same two steps as
-      # `npm run demo` and the deployment's sync Job: serve the built dists on their own origin, then
-      # install from it. The origin stays up for the tests, as it is under `npm run dev`.
+      # `npm run demo` and the deployment's sync Job: serve every plugin where a deployment does (a
+      # plugin with a service from that service, ADR 0233), then install from there. They stay up
+      # for the tests, as they are under `npm run dev`.
       - name: Install the plugins
         run: |
-          nohup node scripts/serve-plugins.mjs > "$RUNNER_TEMP/serve-plugins.log" 2>&1 &
-          for _ in $(seq 30); do
+          nohup node scripts/serve-plugins.mjs --with-services > "$RUNNER_TEMP/serve-plugins.log" 2>&1 &
+          for _ in $(seq 90); do
             curl -sf -o /dev/null http://127.0.0.1:4310/directory/plugin.json && break
             sleep 1
           done

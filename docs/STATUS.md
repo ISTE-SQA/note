@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-04, end of the round — cluster6 runs `v0.99.4`, all thirteen plugins installed, and the
+migration from OpenTofu is finished.** Release revision 8. The `.mjs` fix works end to end: the
+worker that broke `v0.99.3` answers 200 as `text/javascript`, `dev.note.file` is on its own service
+at `b8535a3cfca58d18`, and **13/13 plugin entries and 13/13 stylesheets answer 200** through the
+public address. All five bootstrap Jobs completed, including the two that failed on `v0.99.3`. The
+site and `/api/health` answer 200, `note-pg` is healthy, 22 pods are running, and the only restarts
+are the twelve-day-old ones on the Postgres instances. Two `level: 50` lines were logged during the
+rollout — the asset proxy reaching the deleted `note-plugin-origin` before `plugins-sync` adopted
+the file plugin — and nothing since.
+
+NetworkPolicies are on, which was the last step of the migration: Note's own three from the chart
+(`note-same-namespace`, `note-from-gateway`, `note-pg`), `palladio-from-gateway`, and a
+`default-deny-ingress` in each of `note` and `palladio`. Note answers with all six in place.
+
+- **`Get-Content -Raw` is not a safe way to read a file you are about to write back.** Windows
+  PowerShell 5.1 decodes a BOM-less file as the system ANSI codepage, so a UTF-8 em dash comes back
+  as the three cp1252 characters it resembles and writing it as UTF-8 stores six bytes. The script
+  that flips one value in a YAML file turned `251 — which` into `251 â€” which` in the same file's
+  comment. `[System.IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)` round-trips byte-identically;
+  the cluster repository's scripts all use it now.
+- **What is still not done on that cluster**, carried from earlier entries so it does not get lost:
+  no backups of any kind, because the Barman Cloud plugin is not installed; Palladio is blocked on
+  its HARICA certificate and a `read_registry` token, so the Gateway has two listeners and not
+  three; and both public certificates are renewed by hand, with `note-tls` expiring 2027-04-03 and
+  the 100-day rule starting 2027-03-15.
+
 **2026-12-04, later — `v0.99.3` is on cluster6 and the file plugin does not install, because nginx
 does not know what a `.mjs` file is.** Twelve of thirteen plugins moved to their own services,
 signed, with their bundles copied into object storage. `dev.note.file` failed, kept the URL it had —

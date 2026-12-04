@@ -2,6 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-04 — desktop 1.0.41 and android 1.0.23 published; the `v0.99.3` deploy is prepared and not
+yet run.** Both artefacts are byte-verified on the instance: the installer is 140,648,290 bytes with
+`latest.yml`'s sha512 matching the local file and a download through the public address matching it
+again, and the APK is 98,819,576 bytes, likewise. Both are the newest the instance offers
+(`/api/desktop/releases`). 1.0.41 exists for `3802aa85`, a desktop main-process fix, which reaches
+nobody without an installer (ADR 0101). The `releases:write` token was revoked afterwards — 0 usable
+tokens, counting `revoked_at` and `expires_at` rather than the 43 rows `/api/tokens` lists, which is
+every publish token since September.
+
+- **Termux had swept the Node pin, and the build says so itself.**
+  `nodejs-lts 24.22.3: 404. Termux keeps only current versions; bump the pin in node-runtime.json`
+  — which is exactly the failure ADR 0211's pinning exists to produce. Two had moved: `nodejs-lts` to **24.23.0** and `libsqlite`
+  to **3.54.1-2**, both ABIs; the other five are unchanged. Versions, filenames and hashes come from
+  the live stable index, and all fourteen files were checked to answer 200 before rebuilding.
+- **`npm run android:build` refuses while the signing key is in `infra/tofu/`**, as of the move on
+  2026-12-02, so the key had to go to `infra/signing/` first. Both directories are gitignored, so
+  this is invisible until the build stops.
+- **The deploy to `v0.99.3` is prepared, verified and not applied.** `cluster6` is still on `v0.99.1`
+  at release revision 4. What was checked, read-only: all sixteen images pullable from GHCR (twelve
+  last week — ADR 0233 adds five static plugin images and drops `plugin-origin`); `note-app` keeps
+  all 11 keys with nothing dropped or changed, through a server-side dry run, which can `lookup`
+  where `helm template` cannot; the StatefulSets' `volumeClaimTemplates` untouched. Redis and RustFS
+  restart once because the chart's secret-checksum helper changed, not the secret.
+- **Docker Desktop rewrites kubectl's `current-context` to `docker-desktop` whenever its Kubernetes
+  starts**, which is a deploy script refusing to run for a reason that has nothing to do with the
+  cluster. The cluster scripts now pass `--context` (`--kube-context`) on every call instead of
+  checking which context is current, so nothing outside them can aim them anywhere. Its cluster is
+  otherwise unused here; turning Kubernetes off in Docker Desktop removes the problem at the source.
+- **`scripts/publish-desktop-release.mjs` cannot run from a checkout with no `node_modules`**, and
+  npm must not be run on this workstation, so publishing needs a one-export shim for
+  `@note/protocol` (`releasePlatforms`) somewhere Node's resolution walks into — `../node_modules/`
+  above the repo works. Verified byte-identical against `packages/protocol/src/releases.ts` and
+  deleted after the upload. A `releasePlatforms` that drifts from the real one would publish an
+  artefact under a platform the server rejects, so the comparison is the point.
+
 **2026-12-03: every plugin serves its own bundle, signed, and the platform keeps a copy (ADR 0233).**
 
 - **Signing.** Every plugin build writes `plugin.sig.json` (Ed25519 over the manifest bytes and every
@@ -91,9 +126,9 @@ its certificate.
   that cluster.
 - **Pod Security on `note` can be `baseline` and not `restricted`**, because `note-redis` and
   `note-rustfs` run their upstream images with no container `securityContext`
-  (`allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true,
-  seccompProfile`). Everything else in the namespace already satisfies `restricted`. Giving those two
-  a `securityContext` in the chart is a small change that would let the namespace be `restricted`.
+  (`allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile`).
+  Everything else in the namespace already satisfies `restricted`. Giving those two a
+  `securityContext` in the chart is a small change that would let the namespace be `restricted`.
 - **`disableHTTP2: true` on the NGF data plane is set by hand and recorded in no repository.** It is
   carried into the shared Gateway's proxy now, but nobody knows why it is off. Helm's merge patch
   nulls a field like that, so the scripts re-apply it.

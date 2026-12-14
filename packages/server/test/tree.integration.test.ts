@@ -10,7 +10,7 @@ import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
-import { LoroDoc } from "loro-crdt";
+import { LoroDoc, type TreeID } from "loro-crdt";
 
 /**
  * The containment tree as a CRDT (ADR 0003), against a real Postgres.
@@ -459,6 +459,167 @@ describe("a peer's placement is checked before it is believed (ADR 0112)", () =>
         await asPeer((peerTree) => peerTree.place(page, to));
 
         expect((await columns(page)).parentId).toBe(to);
+    });
+});
+
+/**
+ * **A peer's update cannot put a cycle into `parent_id`** (14 December review, M3).
+ *
+ * The attack: a second, parentless node naming folder A, with a node naming folder B beneath it,
+ * where the columns hold A under B. The document has no cycle, but its placements say "A is a root,
+ * B is under A"; reconcile skipped the first and wrote the second, and every ACL walk on either
+ * folder then never ended. The crafted ops come from two peers so that both nodes' ids sort before
+ * the server's and answer for their containers (`ContainerTree.twins`).
+ */
+describe("a peer's placement cannot close a cycle (14 December review, M3)", () => {
+    const cycler = { id: uuidv7(), email: `${prefix}-cycler@example.test` };
+    let cyclerRootId: string;
+
+    /** One peer's raw Loro edit against a root's tree document, applied as that peer's update. */
+    async function fromPeer(docId: string, peerId: bigint, mutate: (doc: LoroDoc) => void): Promise<void> {
+        const peer = new LoroDoc();
+        peer.setPeerId(peerId);
+        peer.import(await crdt.exportFrom(docId, "tree", undefined));
+        peer.getTree("containers").enableFractionalIndex(2);
+        const before = peer.oplogVersion();
+        mutate(peer);
+        peer.commit();
+        await crdt.applyUpdate(docId, "tree", peer.export({ mode: "update", from: before }), "a-peer");
+    }
+
+    async function asPeer(mutation: (peerTree: ContainerTree) => void): Promise<void> {
+        await fromPeer(rootId, 7n, (doc) => mutation(new ContainerTree(doc, rootId)));
+        await crdt.settleNow(rootId, "tree");
+        await crdt.settleNow(rootId, "tree");
+    }
+
+    beforeAll(async () => {
+        await db.insert(users).values({
+            id: cycler.id,
+            email: cycler.email,
+            displayName: cycler.email,
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db.insert(identities).values({ id: uuidv7(), userId: cycler.id, provider: "local", subject: cycler.id });
+        cyclerRootId = (await service.ensureUserRoot(cycler.id)).id;
+    });
+
+    it("ignores a parentless node and what hangs beneath it", async () => {
+        const make = async (parentId: string, title: string): Promise<string> =>
+            (
+                await service.create(cycler.id, {
+                    type: "directory",
+                    parentId,
+                    title,
+                    icon: null,
+                    config: null,
+                    linkTo: null
+                })
+            ).id;
+        const outer = await make(cyclerRootId, "CycleOuter");
+        const inner = await make(outer, "CycleInner");
+        await crdt.settleNow(cyclerRootId, "tree");
+
+        let fakeInner: TreeID | undefined;
+        await fromPeer(cyclerRootId, 1n, (doc) => {
+            const node = doc.getTree("containers").createNode();
+            node.data.set("containerId", inner);
+            fakeInner = node.id;
+        });
+        await fromPeer(cyclerRootId, 2n, (doc) => {
+            const node = doc.getTree("containers").getNodeByID(fakeInner!)!.createNode();
+            node.data.set("containerId", outer);
+        });
+        await crdt.settleNow(cyclerRootId, "tree");
+        await crdt.settleNow(cyclerRootId, "tree");
+
+        // The shape the attack needs, or this test proves nothing.
+        const placed = await placements(cyclerRootId);
+        expect(placed.get(inner)?.parentId).toBeNull();
+        expect(placed.get(outer)?.parentId).toBe(inner);
+        // The columns did not follow, and the walk ends.
+        expect((await columns(inner)).parentId).toBe(outer);
+        expect((await columns(outer)).parentId).toBe(cyclerRootId);
+        expect(await app.server.aclService.resolve(cycler.id, inner)).toBe("admin");
+    });
+
+    it("refuses a placement that only a refused one would have made safe, and reverts it", async () => {
+        const upper = await makeDirectory(rootId, "SwapUpper");
+        const lower = await makeDirectory(upper, "SwapLower");
+        const bin = await makeDirectory(rootId, "SwapBin");
+        await service.remove(owner.id, bin);
+
+        // The lower folder into the trash (refused), and the upper one beneath it: alone, the second
+        // would make each the other's parent.
+        await asPeer((peerTree) => {
+            peerTree.place(lower, bin);
+            peerTree.place(upper, lower);
+        });
+
+        expect((await columns(upper)).parentId).toBe(rootId);
+        expect((await columns(lower)).parentId).toBe(upper);
+        const placed = await placements(rootId);
+        expect(placed.get(upper)?.parentId).toBe(rootId);
+        expect(placed.get(lower)?.parentId).toBe(upper);
+    });
+
+    it("still takes a swap of two folders' nesting, in whichever order it reaches them", async () => {
+        const upper = await makeDirectory(rootId, "SwapA");
+        const lower = await makeDirectory(upper, "SwapB");
+
+        await asPeer((peerTree) => {
+            peerTree.place(lower, rootId);
+            peerTree.place(upper, lower);
+        });
+
+        expect((await columns(lower)).parentId).toBe(rootId);
+        expect((await columns(upper)).parentId).toBe(lower);
+    });
+
+    it("stamps a peer's delete with the server's clock, and survives a stamp that is not a date", async () => {
+        const backdated = await makeDirectory(rootId, "Backdated");
+        const garbled = await makeDirectory(rootId, "Garbled");
+        const before = Date.now();
+
+        await asPeer((peerTree) => {
+            peerTree.setDeleted(backdated, "2000-01-01T00:00:00.000Z");
+            peerTree.setDeleted(garbled, "not a date");
+        });
+
+        for (const id of [backdated, garbled]) {
+            const { deletedAt } = await columns(id);
+            expect(deletedAt?.getTime()).toBeGreaterThanOrEqual(before - 1_000);
+        }
+    });
+
+    it("ends every walk up a cycle that is already in the columns", async () => {
+        const left = await makeDirectory(rootId, "LoopLeft");
+        const right = await makeDirectory(rootId, "LoopRight");
+        await crdt.settleNow(rootId, "tree");
+        const acl = app.server.aclService;
+        await db.insert(aclGrants).values({
+            id: uuidv7(),
+            containerId: left,
+            subjectType: "user",
+            subjectId: cycler.id,
+            level: "view",
+            createdBy: owner.id
+        });
+        try {
+            await db.update(containers).set({ parentId: right }).where(eq(containers.id, left));
+            await db.update(containers).set({ parentId: left }).where(eq(containers.id, right));
+
+            expect(await acl.resolve(owner.id, left)).toBe("admin");
+            expect(await acl.resolve(cycler.id, right)).toBe("view");
+            expect((await acl.listInheritedGrants(right)).map((grant) => grant.container_id)).toEqual([left]);
+            expect(await acl.subtreeMembers(left, [right])).toEqual(new Set([right]));
+            expect((await acl.sharedWithUser(cycler.id)).map((shared) => shared.containerId)).toEqual([]);
+        } finally {
+            await db.update(containers).set({ parentId: rootId }).where(eq(containers.id, left));
+            await db.update(containers).set({ parentId: rootId }).where(eq(containers.id, right));
+            await db.delete(aclGrants).where(eq(aclGrants.containerId, left));
+        }
     });
 });
 

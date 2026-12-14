@@ -8,6 +8,8 @@ import type { Logger } from "../logger.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent } from "./service.js";
 import { restoreSubtree, trashSubtree } from "./service/trashing.js";
+import { closesCycle, rootedPlacements } from "./tree/guards.js";
+import { childrenByParent, readRegion, type RegionRow } from "./tree/region.js";
 
 /**
  * The containment tree, as the thing that decides it (ADR 0003).
@@ -44,15 +46,20 @@ import { restoreSubtree, trashSubtree } from "./service/trashing.js";
  */
 const rebuildBatch = 2_000;
 
-/** A container's structural columns, as the mirror wants to see them. */
-interface RegionRow {
-    id: string;
-    type: string;
-    parentId: string | null;
-    sortKey: string;
-    deletedAt: Date | null;
-    /** Whether this is a link to something in the trash — collateral of that delete, like a child. */
-    targetTrashed: boolean;
+/** What one {@link TreeService.reconcile} carries from placement to placement. */
+interface ReconcileState {
+    docId: string;
+    /** The region's rows, kept current as placements are written, so each step sees the one before. */
+    rows: Map<string, RegionRow>;
+    /** The containers whose placement climbs to the document's root (`rootedPlacements`). */
+    rooted: Set<string>;
+    changes: ContainerChangeEvent[];
+    /** Placements the document has to be talked out of, and what to put back. */
+    reverts: { containerId: string; parentId: string }[];
+    /** Nodes naming a container that exists and is somebody else's region's business. */
+    strays: Set<string>;
+    /** Placements that would close a cycle in the columns as they stood when they were reached. */
+    cyclic: ContainerPlacement[];
 }
 
 /** A create waiting for its tree document — see `TreeService.place`. */
@@ -72,23 +79,6 @@ export interface TreeDeps {
     log: Logger;
     /** Where an update the server itself made goes, so open sockets see it. Wired by the app. */
     publish: (containerId: string, payload: Uint8Array) => void;
-}
-
-/** A region's rows under their parents, siblings in sort-key order (id breaking ties), the root's own row left out. */
-function childrenByParent(rows: RegionRow[], docId: string): Map<string, RegionRow[]> {
-    const byParent = new Map<string, RegionRow[]>();
-    for (const row of rows) {
-        if (row.id === docId || row.parentId === null) {
-            continue;
-        }
-        const siblings = byParent.get(row.parentId) ?? [];
-        siblings.push(row);
-        byParent.set(row.parentId, siblings);
-    }
-    for (const siblings of byParent.values()) {
-        siblings.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : 1));
-    }
-    return byParent;
 }
 
 /** Keeps the containment tree's Loro documents and the `parent_id` / `sort_key` columns in step. */
@@ -484,59 +474,122 @@ export class TreeService {
      * the stray node — one naming a container that has a row but lives in another region — is
      * detached. A node naming a container with no row at all is still left alone, for the reason
      * above.
+     *
+     * ### Nor is a placement that would close a cycle (14 December review, M3)
+     *
+     * The document cannot hold a cycle; its placements can describe one, through a second node for
+     * a container (`tree/guards.ts`). So a placement is believed only when its chain in the document
+     * climbs to this document's root, and only when its new parent does not have it among its
+     * ancestors **in the columns as they stand at that step** — a placement applied earlier in this
+     * same loop has already moved them. One that would close a cycle waits for the rest of the loop
+     * (a swap of two folders' nesting is two placements in either order) and is refused only if it
+     * still would.
      */
     async reconcile(docId: string): Promise<ContainerChangeEvent[]> {
         const doc = await this.deps.crdt.document(docId, "tree");
-        const tree = new ContainerTree(doc, docId);
-        const rows = new Map((await this.region(docId)).map((row) => [row.id, row]));
-        const changes: ContainerChangeEvent[] = [];
-        /** Placements the document has to be talked out of, and what to put back. */
-        const reverts: { containerId: string; parentId: string }[] = [];
-        /** Nodes naming a container that exists and is somebody else's region's business. */
-        const strays = new Set<string>();
+        const placements = new ContainerTree(doc, docId).placements();
+        const state: ReconcileState = {
+            docId,
+            rows: new Map((await readRegion(this.deps.db, docId)).map((row) => [row.id, row])),
+            rooted: rootedPlacements(placements, docId),
+            changes: [],
+            reverts: [],
+            strays: new Set(),
+            cyclic: []
+        };
 
-        for (const placement of tree.placements()) {
-            if (placement.containerId === docId || placement.parentId === null) {
-                // The document's own root is placed by whatever holds *it*, not by this document.
-                continue;
-            }
-            if (this.held.has(placement.containerId)) {
-                // A server write is between the document and the columns for it (`hold`).
-                this.deferred.set(placement.containerId, docId);
-                continue;
-            }
-            const row = rows.get(placement.containerId);
-            if (!row) {
-                await this.noteUnheld(docId, placement.containerId, strays);
-                continue;
-            }
-
-            const parent = rows.get(placement.parentId);
-
-            if (row.parentId !== placement.parentId) {
-                const refusal = await this.refuses(row, parent);
-                if (refusal) {
-                    this.deps.log.warn(
-                        { docId, containerId: row.id, parentId: placement.parentId, refusal },
-                        "a peer's placement was refused and reverted"
-                    );
-                    if (row.parentId !== null) {
-                        reverts.push({ containerId: row.id, parentId: row.parentId });
-                    }
-                    continue;
-                }
-            }
-
-            changes.push(...(await this.applyPlacement(placement, row, parent)));
+        for (const placement of placements) {
+            await this.settlePlacement(state, placement);
         }
+        await this.settleCyclic(state);
 
-        if (reverts.length > 0 || strays.size > 0) {
+        if (state.reverts.length > 0 || state.strays.size > 0) {
             // One write, after the columns: this publishes an update and the settle it causes runs
             // this method again, which then finds the document and the columns agreeing.
-            await this.putBack(docId, reverts, strays);
+            await this.putBack(docId, state.reverts, state.strays);
         }
 
-        return changes;
+        return state.changes;
+    }
+
+    /** One placement of {@link reconcile}'s loop: skipped, refused, put off as cyclic, or written. */
+    private async settlePlacement(state: ReconcileState, placement: ContainerPlacement): Promise<void> {
+        const { docId, rows } = state;
+        if (placement.containerId === docId || placement.parentId === null) {
+            // The document's own root is placed by whatever holds *it*, not by this document — and a
+            // parentless node naming anything else is a tree beside this one, see `rootedPlacements`.
+            return;
+        }
+        if (!state.rooted.has(placement.containerId)) {
+            this.deps.log.warn(
+                { docId, containerId: placement.containerId, parentId: placement.parentId },
+                "a peer's placement hangs from a node outside the document's root and was ignored"
+            );
+            return;
+        }
+        if (this.held.has(placement.containerId)) {
+            // A server write is between the document and the columns for it (`hold`).
+            this.deferred.set(placement.containerId, docId);
+            return;
+        }
+        const row = rows.get(placement.containerId);
+        if (!row) {
+            await this.noteUnheld(docId, placement.containerId, state.strays);
+            return;
+        }
+        const parent = rows.get(placement.parentId);
+        if (row.parentId !== placement.parentId) {
+            const refusal = await this.refuses(row, parent);
+            if (refusal) {
+                this.refuse(state, row, placement, refusal);
+                return;
+            }
+            if (closesCycle((id) => rows.get(id)?.parentId, row.id, placement.parentId)) {
+                state.cyclic.push(placement);
+                return;
+            }
+        }
+        state.changes.push(...(await this.applyPlacement(placement, row, parent)));
+    }
+
+    /**
+     * The placements {@link settlePlacement} put off because they would have closed a cycle, asked
+     * again now that the rest of the loop has moved the columns — repeatedly, while that makes
+     * progress — and refused, like any other refusal, if they still would.
+     */
+    private async settleCyclic(state: ReconcileState): Promise<void> {
+        let pending = state.cyclic;
+        while (pending.length > 0) {
+            const still: ContainerPlacement[] = [];
+            for (const placement of pending) {
+                const row = state.rows.get(placement.containerId)!;
+                if (closesCycle((id) => state.rows.get(id)?.parentId, row.id, placement.parentId!)) {
+                    still.push(placement);
+                } else {
+                    const parent = state.rows.get(placement.parentId!);
+                    state.changes.push(...(await this.applyPlacement(placement, row, parent)));
+                }
+            }
+            if (still.length === pending.length) {
+                for (const placement of still) {
+                    const row = state.rows.get(placement.containerId)!;
+                    this.refuse(state, row, placement, "the container would be inside its own subtree");
+                }
+                return;
+            }
+            pending = still;
+        }
+    }
+
+    /** Logs a refused placement and queues the document's revert to what the columns say. */
+    private refuse(state: ReconcileState, row: RegionRow, placement: ContainerPlacement, refusal: string): void {
+        this.deps.log.warn(
+            { docId: state.docId, containerId: row.id, parentId: placement.parentId, refusal },
+            "a peer's placement was refused and reverted"
+        );
+        if (row.parentId !== null) {
+            state.reverts.push({ containerId: row.id, parentId: row.parentId });
+        }
     }
 
     /**
@@ -569,7 +622,8 @@ export class TreeService {
         row: RegionRow,
         parent: RegionRow | undefined
     ): Promise<ContainerChangeEvent[]> {
-        const moves = row.parentId !== placement.parentId || row.sortKey !== placement.sortKey;
+        const from = row.parentId;
+        const moves = from !== placement.parentId || row.sortKey !== placement.sortKey;
         if (moves) {
             const written = await this.deps.db
                 .update(containers)
@@ -586,6 +640,9 @@ export class TreeService {
                 this.deps.log.debug({ containerId: row.id }, "a row moved while the tree settled; left to the next");
                 return [];
             }
+            // The columns as the rest of this reconcile must see them (`closesCycle`).
+            row.parentId = placement.parentId;
+            row.sortKey = placement.sortKey;
         }
         const deletion = await this.reconcileDeletion(placement, row, parent);
         if (!moves) {
@@ -594,7 +651,7 @@ export class TreeService {
         const restored = deletion.some(
             (event) => event.containerId === placement.containerId && event.change === "restored"
         );
-        const incidental = restored ? "restore" : row.parentId === placement.parentId ? "reorder" : undefined;
+        const incidental = restored ? "restore" : from === placement.parentId ? "reorder" : undefined;
         const moved: ContainerChangeEvent = {
             containerId: placement.containerId,
             parentId: placement.parentId,
@@ -658,8 +715,11 @@ export class TreeService {
         const shouldBeDeleted = placement.deletedAt !== null;
         const subject = { containerId: placement.containerId, parentId: placement.parentId };
         if (shouldBeDeleted && row.deletedAt === null) {
-            const deletedAt = new Date(placement.deletedAt!);
-            const others = await trashSubtree(this.deps.db, this.deps.log, placement.containerId, deletedAt);
+            // **The server's clock, not the peer's stamp** (14 December review, M3). The flag says
+            // *that* it was deleted; when is this server's to say. A back-dated stamp had the
+            // retention sweep purge the subtree within the hour, and one that is not a date at all
+            // threw out of every settle of the document from then on.
+            const others = await trashSubtree(this.deps.db, this.deps.log, placement.containerId, new Date());
             return [{ ...subject, change: "deleted" }, ...others];
         } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
             const others = await restoreSubtree(this.deps.db, this.deps.log, placement.containerId, "own");
@@ -676,7 +736,15 @@ export class TreeService {
     ): Promise<void> {
         await this.write(docId, (held) => {
             for (const revert of reverts) {
-                held.place(revert.containerId, revert.parentId);
+                try {
+                    held.place(revert.containerId, revert.parentId);
+                } catch (error) {
+                    // A move the tree refuses — the old parent is beneath the node now — or a parent
+                    // the document no longer has. The columns were never moved, so leaving this one
+                    // node as it is costs a warning per settle, where throwing lost every other revert
+                    // and every stray with it.
+                    this.deps.log.warn({ err: error, docId, ...revert }, "could not revert a refused placement");
+                }
             }
             for (const stray of strays) {
                 // Childless by now: whatever a peer hung under it has just been moved back.
@@ -728,7 +796,7 @@ export class TreeService {
      * build of a root's document, and the repair when one has drifted.
      */
     async rebuild(docId: string): Promise<void> {
-        const byParent = childrenByParent(await this.region(docId), docId);
+        const byParent = childrenByParent(await readRegion(this.deps.db, docId), docId);
 
         const placed: ContainerPlacement[] = [];
         await this.write(docId, (tree) => {
@@ -824,43 +892,6 @@ export class TreeService {
             await this.rebuild(docId);
             return attempt();
         }
-    }
-
-    /** The containers one root governs: itself, and every descendant. */
-    private async region(docId: string): Promise<RegionRow[]> {
-        const rows = await this.deps.db.execute<{
-            id: string;
-            type: string;
-            parent_id: string | null;
-            sort_key: string;
-            // A raw `execute` hands back whatever the driver made of the column, which for a
-            // timestamptz is a `Date` on one path and the string on another. Normalised below rather
-            // than trusted, because the difference only shows up in a branch that is rarely taken.
-            deleted_at: Date | string | null;
-            target_trashed: boolean;
-        }>(sql`
-            with recursive region as (
-                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at, c.link_target_id
-                from ${containers} c
-                where c.id = ${docId}
-                union all
-                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at, c.link_target_id
-                from ${containers} c
-                join region on c.parent_id = region.id
-            )
-            select region.id, region.type, region.parent_id, region.sort_key, region.deleted_at,
-                coalesce(target.deleted_at is not null, false) as target_trashed
-            from region
-            left join ${containers} target on target.id = region.link_target_id
-        `);
-        return rows.map((row) => ({
-            id: row.id,
-            type: row.type,
-            parentId: row.parent_id,
-            sortKey: row.sort_key,
-            deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at),
-            targetTrashed: row.target_trashed
-        }));
     }
 
     /**

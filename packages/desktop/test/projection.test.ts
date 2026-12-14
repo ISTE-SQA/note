@@ -419,6 +419,42 @@ describe("the projection", () => {
     });
 
     /**
+     * **And offline search says what the row says** (2026-12-14). The container upsert refused the
+     * older row, while the search row beside it took its title anyway — so the copy listed the new
+     * name and found the container only under the old one.
+     */
+    it("keeps an older row's title out of offline search too", async () => {
+        const searchTitle = async (): Promise<string | undefined> =>
+            (
+                await database.query<{ title: string }>("select title from search_document where container_id = $1", [
+                    note
+                ])
+            )[0]?.title;
+        // The index is written by the harvest of what the copy keeps (a listing), not by the push.
+        const listed = async (row: Container): Promise<void> => {
+            projection.absorb("application/json", json({ items: [row] }));
+            await projection.flush();
+        };
+        await listed(container({ title: "Renamed", rev: 7 }));
+        expect(await searchTitle()).toBe("Renamed");
+        await listed(container({ title: "Before the rename", rev: 6 }));
+        expect((await rowFor(note))?.title).toBe("Renamed");
+        expect(await searchTitle()).toBe("Renamed");
+        // A search hit from an index that has not caught up with the rename is a mention, and the
+        // container table already ignores those for a row it holds in full.
+        projection.absorb("application/json", json({ hits: [{ id: note, type: "document", title: "Stale hit" }] }));
+        await projection.flush();
+        expect(await searchTitle()).toBe("Renamed");
+        // A row this machine asserts moves it, and an older one heard afterwards does not move it back.
+        await projection.apply([container({ title: "Made here" })], { asserted: true });
+        await listed(container({ title: "Before the rename", rev: 6 }));
+        expect(await searchTitle()).toBe("Made here");
+        // And a newer one still does.
+        await listed(container({ title: "Wednesday meeting", rev: 8 }));
+        expect(await searchTitle()).toBe("Wednesday meeting");
+    });
+
+    /**
      * **A long write lets the rest of the process in between its statements** (2026-09-16).
      *
      * PGlite resolves a query without ever giving the event loop a turn, so a copy's worth of

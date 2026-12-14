@@ -320,40 +320,58 @@ async function searchable(db: LocalDatabase, containers: readonly Harvested[]): 
     if (before.length === 0) {
         return;
     }
+    // The titles as written, not as sent: a row the copy holds in full keeps its own (see below).
     const after = new Map(
         (
-            await db.query<{ container_id: string; path: string }>(
-                "select container_id, path from search_document where container_id = any($1::uuid[])",
+            await db.query<{ container_id: string; title: string; path: string }>(
+                "select container_id, title, path from search_document where container_id = any($1::uuid[])",
                 [before.map((row) => row.container_id)]
             )
-        ).map((row) => [row.container_id, row.path])
+        ).map((row) => [row.container_id, row])
     );
-    const titles = new Map(containers.map((container) => [container.id, container.title]));
     const changed = before
-        .filter((row) => row.title !== titles.get(row.container_id) || row.path !== after.get(row.container_id))
+        .filter((row) => {
+            const now = after.get(row.container_id);
+            return row.title !== now?.title || row.path !== now?.path;
+        })
         .map((row) => row.container_id);
     if (changed.length > 0) {
         await db.write(refreshPathsSql("$1::uuid[]", true), [changed]);
     }
 }
 
+/**
+ * The search rows themselves, **as the container table has them** wherever it holds the row in full
+ * (2026-12-14).
+ *
+ * The container upsert refuses a row older than the one it holds (`notOlder`), and a mention may not
+ * touch a complete row at all. This write used to take the title it was handed regardless, so the
+ * same out-of-order catch-up page that the container table refused still put the old name back into
+ * offline search — and a search hit from a server index that had not caught up with a rename did the
+ * same. Reading the complete row back, which `writeRows` has just written or kept, makes the search
+ * row say what the container says: newer, or asserted here, never older. A mention of a container
+ * the copy does not hold in full is taken as it comes, as it always was.
+ */
 async function writeSearchable(db: LocalDatabase, containers: readonly Harvested[]): Promise<void> {
     const params: unknown[] = [];
     const tuples = containers.map((container) => {
-        const at = params.length;
-        params.push(
+        const [id, type, title, updated, created, shown] = bindAll(params, [
             container.id,
             container.type,
             container.title,
             container.updatedAt,
             container.shownCreatedAt,
             container.shownUpdatedAt
-        );
-        return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6})`;
+        ]);
+        return `(${id}::uuid, ${type}::text, ${title}::text, ${updated}::timestamptz, ${created}::timestamptz, ${shown}::timestamptz)`;
     });
     await db.write(
         `insert into search_document (container_id, type, title, updated_at, shown_created_at, shown_updated_at)
-             values ${tuples.join(", ")}
+             select v.id, coalesce(c.type, v.type), coalesce(c.title, v.title), coalesce(c.updated_at, v.updated_at),
+                    coalesce(c.source_created_at, c.created_at, v.shown_created_at),
+                    coalesce(c.source_updated_at, c.source_created_at, c.updated_at, v.shown_updated_at)
+               from (values ${tuples.join(", ")}) as v (id, type, title, updated_at, shown_created_at, shown_updated_at)
+               left join container c on c.id = v.id and c.complete
              on conflict (container_id) do update set
                 type = excluded.type,
                 title = excluded.title,

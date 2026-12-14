@@ -579,7 +579,12 @@ watch(totalHeight, () =>
         scrollbar is honest, and each rendered row sits at its index. Everything below the visible run
         costs an object in an array rather than a component.
     -->
-    <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown">
+    <!--
+        `isolate`: the pinned rows' z-indices order them among themselves and must not reach the page,
+        where they stood above a plugin's dialog backdrop (drawn inside the plugin's mount, ADR 0004)
+        as white strips.
+    -->
+    <div ref="host" class="relative isolate" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown">
         <!--
             The strip above the pinned rows (`sticky.ts`). They stand `inset` below the edge, where the
             first row stands with the list at its top, so a level pins exactly where its own row was —

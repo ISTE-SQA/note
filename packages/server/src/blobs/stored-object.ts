@@ -1,4 +1,5 @@
 import { decompressStream, parseRange, sliceStream } from "@note/compression";
+import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { BlobRow } from "../db/schema.js";
 import type { Logger } from "../logger.js";
@@ -79,10 +80,13 @@ export class StoredObjects {
     /**
      * Whether an incoming upload is, byte for byte, the object already stored under this digest.
      *
-     * Read in lockstep rather than buffered: the two streams are consumed together and the comparison
-     * stops at the first byte that differs, so a mismatched upload is refused without either file
-     * being held in memory. The stored object also bounds how much of the incoming one is read — once
-     * it ends, one more chunk decides whether the uploader was sending more than they claimed.
+     * Read in lockstep rather than buffered, so neither file is held in memory — and **answered only
+     * at the end** (security review 2026-12-14, L18). The comparison used to stop at the first byte
+     * that differed, so a wrong byte ended the request at once and a right one waited for the next:
+     * anyone holding a digest could read a small file out of the instance a byte at a time. Now the
+     * whole upload is read and hashed whatever it holds, up to the file's length, and only then is
+     * anything decided. Longer than the file is refused as soon as it is, which says nothing the
+     * uploader did not already know.
      */
     async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
         // What the *object* should weigh, which is not what the file weighs once it has been
@@ -99,7 +103,7 @@ export class StoredObjects {
         }
         const stored = await this.openStored(row);
         try {
-            return await identicalStreams(body, stored.body);
+            return await sameFile(body, stored.body, row);
         } finally {
             stored.body.destroy();
             body.destroy();
@@ -131,44 +135,75 @@ export class StoredObjects {
 }
 
 /**
- * Compares two streams byte for byte, to the end of both.
+ * Whether `upload` is the stored file: every byte the same, as long as it, and hashing to its digest —
+ * decided only once the whole upload has been read, never at the first byte that differs.
  *
- * Written out rather than delegated to a digest, because a digest is exactly what this exists not to
- * trust. It holds one chunk from each side and advances by the shorter of the two, so neither file is
- * ever fully in memory and a difference at byte zero costs one chunk of each.
+ * Compared and not only hashed, because a digest is exactly what this exists not to trust; hashed as
+ * well, because that costs nothing on the way past. An upload longer than the row's `size` is refused
+ * once it is, so the bound on what is read is the file's own length.
  */
-async function identicalStreams(left: Readable, right: Readable): Promise<boolean> {
-    const a = left[Symbol.asyncIterator]();
-    const b = right[Symbol.asyncIterator]();
-    let bufA = Buffer.alloc(0);
-    let bufB = Buffer.alloc(0);
-
-    for (;;) {
-        while (bufA.length === 0) {
-            const next = await a.next();
-            if (next.done) {
-                break;
-            }
-            bufA = Buffer.from(next.value as Uint8Array);
-        }
-        while (bufB.length === 0) {
-            const next = await b.next();
-            if (next.done) {
-                break;
-            }
-            bufB = Buffer.from(next.value as Uint8Array);
-        }
-        if (bufA.length === 0 || bufB.length === 0) {
-            // One of them is exhausted. Identical only if the other is too — a file that is a prefix
-            // of another file is not that file.
-            return bufA.length === 0 && bufB.length === 0;
-        }
-        const step = Math.min(bufA.length, bufB.length);
-        if (!bufA.subarray(0, step).equals(bufB.subarray(0, step))) {
+async function sameFile(upload: Readable, stored: Readable, row: Pick<BlobRow, "size" | "sha256">): Promise<boolean> {
+    const hash = createHash("sha256");
+    const reference = new StoredCursor(stored);
+    let received = 0;
+    let same = true;
+    for await (const chunk of upload as AsyncIterable<Uint8Array>) {
+        received += chunk.byteLength;
+        if (received > row.size) {
             return false;
         }
-        bufA = bufA.subarray(step);
-        bufB = bufB.subarray(step);
+        hash.update(chunk);
+        // Compared whether or not an earlier chunk already differed: the stored side is read in step
+        // with the upload either way, so how long this takes does not depend on where they differ.
+        same = (await reference.matches(Buffer.from(chunk))) && same;
+    }
+    const whole = await reference.exhausted();
+    return same && whole && received === row.size && hash.digest("hex") === row.sha256;
+}
+
+/** The stored object read forward in step with an upload, one chunk held at a time. */
+class StoredCursor {
+    private readonly chunks: AsyncIterator<Uint8Array>;
+    private held = Buffer.alloc(0);
+    private done = false;
+
+    constructor(stream: Readable) {
+        this.chunks = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+    }
+
+    /** Whether the next `bytes.length` stored bytes are `bytes`; consumes them either way. */
+    async matches(bytes: Buffer): Promise<boolean> {
+        let same = true;
+        let offset = 0;
+        while (offset < bytes.length) {
+            if (!(await this.fill())) {
+                // The stored file is shorter than what has arrived.
+                return false;
+            }
+            const step = Math.min(this.held.length, bytes.length - offset);
+            same = this.held.subarray(0, step).equals(bytes.subarray(offset, offset + step)) && same;
+            this.held = this.held.subarray(step);
+            offset += step;
+        }
+        return same;
+    }
+
+    /** Whether the stored file has ended — a file of which the upload is a prefix is not that file. */
+    async exhausted(): Promise<boolean> {
+        return !(await this.fill());
+    }
+
+    /** Makes sure a chunk is held, when there is one left; answers whether there is. */
+    private async fill(): Promise<boolean> {
+        while (this.held.length === 0 && !this.done) {
+            const next = await this.chunks.next();
+            if (next.done) {
+                this.done = true;
+            } else {
+                this.held = Buffer.from(next.value);
+            }
+        }
+        return this.held.length > 0;
     }
 }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { openContainer } from "@/components/search/navigate";
+import { downloadImage } from "@/lib/image-download";
 import { closePreview, pendingPreview, stepPreview } from "@/state/lightbox";
-import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, Scan, X } from "@lucide/vue";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Minus, Plus, Scan, X } from "@lucide/vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { ImageMenu } from "@note/ui/image-menu";
 import {
@@ -47,6 +48,8 @@ import { computed, ref, watch } from "vue";
  *
  * **A gallery has arrows and a counter.** Everything on the page it came from is in the list, so a
  * mail with eight screenshots is eight pictures rather than eight round trips through Escape.
+ *
+ * **And a download**, because a picture somebody sent is often one they want to keep.
  *
  * No rotate, no slideshow, no filmstrip. The frequency of wanting them here is not zero, but it is a
  * long way below the cost of a viewer that has a toolbar.
@@ -551,6 +554,13 @@ const cursor = computed(() => {
     return dragging.value ? "grabbing" : "grab";
 });
 
+/** Saves the picture showing as a file (`lib/image-download.ts`). */
+function download(): void {
+    if (current.value) {
+        downloadImage(current.value);
+    }
+}
+
 function copied(ok: boolean): void {
     if (ok) {
         toast.success("Image copied");
@@ -626,6 +636,15 @@ function copied(ok: boolean): void {
                             @click="toggleZoom"
                         >
                             <Scan class="size-4" />
+                        </button>
+                        <button
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            aria-label="Download"
+                            data-testid="image-preview-download"
+                            @click="download"
+                        >
+                            <Download class="size-4" />
                         </button>
                         <button
                             v-if="current?.containerId"

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     MailCourier,
     readMailSending,
+    sealSent,
     verdictOn,
     type MailCourierDeps,
     type MailRequest,
@@ -222,12 +223,65 @@ describe("a mail handed to the service", () => {
     });
 
     it("finishes the tidying of one that was sent before a restart, without sending it", async () => {
-        const held = platform(draftWith({ sending: { at: new Date().toISOString(), state: "sent", request } }));
+        const held = platform(
+            draftWith({
+                sending: {
+                    at: new Date().toISOString(),
+                    state: "sent",
+                    request,
+                    seal: sealRequest(key, draftId, request),
+                    sentSeal: sealSent(key, draftId, request)
+                }
+            })
+        );
         const { courier, submitted, finished } = courierFor(held);
         await courier.sweep();
         await courier.start(draftId);
         expect(submitted).toHaveLength(0);
         expect(finished).toEqual([draftId]);
+    });
+
+    it("seals the sent mark it writes", async () => {
+        const held = platform();
+        const { courier } = courierFor(held);
+        await courier.accept(held.draft!, request);
+        await courier.start(draftId);
+        expect(readMailSending(held.draft!)).toMatchObject({
+            state: "sent",
+            sentSeal: sealSent(key, draftId, request)
+        });
+    });
+
+    it("does not tidy away a draft whose sent mark it did not write", async () => {
+        // Security review 2026-12-14, M4: tidying deletes the draft and its copy on the mail server,
+        // and anybody with `edit` on the draft writes its config. The request's own seal is not the
+        // sent mark's, and a seal over another draft is not this one's.
+        for (const sentSeal of [undefined, sealRequest(key, draftId, request), sealSent(key, "another", request)]) {
+            const held = platform(
+                draftWith({
+                    sending: {
+                        at: new Date().toISOString(),
+                        state: "sent",
+                        request,
+                        seal: sealRequest(key, draftId, request),
+                        ...(sentSeal ? { sentSeal } : {})
+                    }
+                })
+            );
+            const { courier, submitted, finished } = courierFor(held);
+            await courier.sweep();
+            await courier.start(draftId);
+            expect(submitted).toHaveLength(0);
+            expect(finished).toEqual([]);
+        }
+    });
+
+    it("still sends a draft whose sent mark it did not write", async () => {
+        const held = platform(draftWith({ sending: { at: new Date().toISOString(), state: "sent", request } }));
+        const { courier, submitted } = courierFor(held);
+        await courier.accept(held.draft!, request);
+        await courier.start(draftId);
+        expect(submitted).toHaveLength(1);
     });
 
     it("can be stopped while it waits, and is then an ordinary draft", async () => {

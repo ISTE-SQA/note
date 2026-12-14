@@ -6,6 +6,8 @@ import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { randomUUID } from "node:crypto";
 import { connect, type Socket } from "node:net";
 import type {
+    DraftCopy,
+    DraftRemoval,
     FlagRead,
     FolderCursor,
     FolderRead,
@@ -20,7 +22,7 @@ import type {
     OutgoingMail,
     SentMail
 } from "./provider.js";
-import { senderName } from "./provider.js";
+import { draftCopiesToRemove, senderName } from "./provider.js";
 import { toMessage } from "./parsed-mail.js";
 
 /**
@@ -552,33 +554,32 @@ export class ImapMailProvider implements MailProvider {
             .compile()
             .build();
         const appended = await client.append(path, raw, ["\\Draft", "\\Seen"]);
-        const lock = await client.getMailboxLock(path);
-        try {
-            const found = await client.search({ header: { "message-id": draft.messageId } }, { uid: true });
-            const copies = Array.isArray(found) ? found : [];
+        return this.withMailbox(path, async (locked) => {
+            // Only exact `\Draft` copies of this id: the search alone matches substrings (see
+            // `draftCopiesToRemove`), and the id is whatever the draft's config says.
+            const copies = await draftCopiesOf(locked, draft.messageId);
+            const verdict = draftCopiesToRemove(copies, draft.messageId);
+            const ours = verdict.removed;
             const uid =
-                appended !== false && appended.uid ? appended.uid : copies.length > 0 ? Math.max(...copies) : undefined;
-            const older = copies.filter((copy) => copy !== uid);
-            if (older.length > 0) {
-                await client.messageDelete(older.join(","), { uid: true });
+                appended !== false && appended.uid ? appended.uid : ours.length > 0 ? Math.max(...ours) : undefined;
+            const older = ours.filter((copy) => copy !== uid);
+            if (verdict.refused) {
+                this.log?.(`saved the draft ${draft.messageId} and removed no older copy: ${verdict.refused}`);
+            } else if (older.length > 0) {
+                await locked.messageDelete(older.join(","), { uid: true });
             }
             return { uid };
-        } finally {
-            lock.release();
-        }
+        });
     }
 
-    async removeDraft(path: string, messageId: string): Promise<void> {
-        const client = await this.connected();
-        const lock = await client.getMailboxLock(path);
-        try {
-            const found = await client.search({ header: { "message-id": messageId } }, { uid: true });
-            if (Array.isArray(found) && found.length > 0) {
-                await client.messageDelete(found.join(","), { uid: true });
+    async removeDraft(path: string, messageId: string): Promise<DraftRemoval> {
+        return this.withMailbox(path, async (client) => {
+            const verdict = draftCopiesToRemove(await draftCopiesOf(client, messageId), messageId);
+            if (verdict.removed.length > 0) {
+                await client.messageDelete(verdict.removed.join(","), { uid: true });
             }
-        } finally {
-            lock.release();
-        }
+            return verdict;
+        });
     }
 
     /**
@@ -939,6 +940,31 @@ function roleOf(specialUse: string | undefined): MailFolderRole | undefined {
         default:
             return undefined;
     }
+}
+
+/**
+ * The messages in the selected mailbox whose `Message-ID` header contains `messageId`, with the exact
+ * id and the `\Draft` flag of each — what {@link draftCopiesToRemove} decides on. The mailbox must be
+ * locked by the caller.
+ */
+async function draftCopiesOf(client: ImapFlow, messageId: string): Promise<DraftCopy[]> {
+    const found = await client.search({ header: { "message-id": messageId } }, { uid: true });
+    if (!Array.isArray(found) || found.length === 0) {
+        return [];
+    }
+    const copies: DraftCopy[] = [];
+    for await (const message of client.fetch(
+        found.join(","),
+        { envelope: true, flags: true, uid: true },
+        { uid: true }
+    )) {
+        copies.push({
+            uid: message.uid,
+            messageId: message.envelope?.messageId?.trim() ?? "",
+            draft: message.flags?.has("\\Draft") === true
+        });
+    }
+    return copies;
 }
 
 /** The right-hand side of the account's own address, for a `Message-ID` that looks like it belongs. */

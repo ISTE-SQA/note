@@ -302,9 +302,44 @@ export interface MailProvider {
      * comes back is new every time while the `Message-ID` stays.
      */
     saveDraft(path: string, draft: OutgoingDraft): Promise<{ uid: number | undefined }>;
-    /** Every copy of a draft taken out of the drafts mailbox — it was sent, or thrown away. */
-    removeDraft(path: string, messageId: string): Promise<void>;
+    /**
+     * Every copy of a draft taken out of the drafts mailbox — it was sent, or thrown away — by the rule
+     * of {@link draftCopiesToRemove}. `path` must be the server's own drafts mailbox, never one a
+     * container names (security review 2026-12-14, M4).
+     */
+    removeDraft(path: string, messageId: string): Promise<DraftRemoval>;
     close(): Promise<void>;
+}
+
+/** One message a `Message-ID` search of the drafts mailbox found: its uid, its exact id, its `\Draft` flag. */
+export interface DraftCopy {
+    uid: number;
+    messageId: string;
+    draft: boolean;
+}
+
+/** What a removal from the drafts mailbox did: the uids it took out, or why it took out none. */
+export interface DraftRemoval {
+    removed: number[];
+    refused?: string;
+}
+
+/**
+ * Which of the copies a `Message-ID` search found may be deleted as the draft with that id.
+ *
+ * IMAP's `SEARCH HEADER` matches a **substring**, so the search is only a shortlist: a copy is the
+ * draft when its `Message-ID` is exactly this one. And the id comes from a draft's `config`, which
+ * anybody with `edit` on it writes, so every exact match must also carry `\Draft` — what this
+ * service appends with, and what every client saves a draft with. One that does not is mail that
+ * was moved into the drafts mailbox, and the whole removal is refused rather than guessed around:
+ * deleting it would be an expunge of somebody's mail on the strength of an id copied into a draft.
+ */
+export function draftCopiesToRemove(copies: DraftCopy[], messageId: string): DraftRemoval {
+    const same = copies.filter((copy) => copy.messageId === messageId);
+    if (same.some((copy) => !copy.draft)) {
+        return { removed: [], refused: `a message in the drafts mailbox with ${messageId} is not a draft` };
+    }
+    return { removed: same.map((copy) => copy.uid) };
 }
 
 /** A draft as the drafts mailbox holds it. The body is markdown, rendered the way a sent mail is. */

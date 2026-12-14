@@ -317,9 +317,8 @@ export async function saveDraftUpstream(
 ): Promise<SavedDraft> {
     return ctx.exclusive(accountId, async () => {
         const folder = await ctx.drafts.upstreamFolder(accountId);
-        const path = folder ? textAt(folder, "path") : undefined;
         const draft = await ctx.deps.client.getContainer(draftId);
-        if (!path || draft.type !== "mail-draft" || draft.deletedAt) {
+        if (!folder || draft.type !== "mail-draft" || draft.deletedAt) {
             return { saved: false };
         }
         const reached = await providerFor(ctx.deps, accountId);
@@ -330,6 +329,13 @@ export async function saveDraftUpstream(
         const messageId =
             textAt(draft, "messageId") ?? `<${randomUUID()}@${domainOf(settings.address || settings.username)}>`;
         try {
+            // The server's drafts mailbox, not the folder's `path`: a save removes older copies, and
+            // that is a deletion in whichever mailbox it is told (M4, see `serverDraftsPath`).
+            const path = await serverDraftsPath(provider);
+            if (!path || path !== textAt(folder, "path")) {
+                ctx.deps.logger.warn(`saved no draft for ${accountId}: its drafts folder is not the server's ${path}`);
+                return { saved: false };
+            }
             const saved = await provider.saveDraft(path, {
                 messageId,
                 to: stringsAt(draft, "to"),
@@ -364,14 +370,56 @@ export async function saveDraftUpstream(
 }
 
 /**
+ * The server's own drafts mailbox, from its `SPECIAL-USE` listing (or imapflow's inference from a
+ * localised name) — never from a container.
+ *
+ * A folder's `path` and a draft's `upstream.path` are `config`, which anybody with `edit` on them can
+ * write, and a draft's removal used to expunge by `Message-ID` from whichever mailbox its own config
+ * named: `upstream: { path: "INBOX" }` and an id copied from a mirrored mail deleted that mail from
+ * the owner's server for good (security review 2026-12-14, M4). The listing is the server's answer,
+ * which nothing in the tree can change.
+ */
+async function serverDraftsPath(provider: MailProvider): Promise<string | undefined> {
+    const folders = await provider.listFolders();
+    return folders.find((folder) => folder.specialUse === "drafts" && !folder.noSelect)?.path;
+}
+
+/**
+ * One draft's copies taken out of the server's drafts mailbox, by the rule of `draftCopiesToRemove`,
+ * and logged either way: the upstream server's own log only ever names the account's owner. Answers
+ * whether anything was removed.
+ */
+async function removeFromServerDrafts(
+    ctx: MirrorContext,
+    provider: MailProvider,
+    accountId: string,
+    draft: Container,
+    messageId: string
+): Promise<boolean> {
+    const path = await serverDraftsPath(provider);
+    if (!path) {
+        return false;
+    }
+    const removal = await provider.removeDraft(path, messageId);
+    const where = `draft ${draft.id} (${messageId}) in ${path} of account ${accountId}`;
+    if (removal.refused) {
+        ctx.deps.logger.warn(`kept the ${where}: ${removal.refused}`);
+        return false;
+    }
+    // The platform's deletion event names nobody, so who threw the draft away cannot be logged here.
+    ctx.deps.logger.info(`removed ${removal.removed.length} cop(ies) of the ${where}`);
+    return removal.removed.length > 0;
+}
+
+/**
  * A draft sent or thrown away here: every copy of it taken out of the server's drafts mailbox.
  *
- * **The `Message-ID` is what identifies the copy, and the mailbox is a fallback chain.** The
- * pointer {@link saveDraftUpstream} records is the direct answer; when it is missing — a container whose
- * config was written over by a composer reading a stale row, a draft saved by a version before it
- * existed — the account's own drafts mailbox is asked instead, because that is the only mailbox
- * this plugin ever appends a draft to. Without the fallback a draft with an id and no pointer was
- * left upstream for ever, which is what "sending does not delete the draft" was.
+ * **The `Message-ID` is what identifies the copy, and the mailbox is the server's own drafts
+ * mailbox**, asked of the server every time ({@link serverDraftsPath}) — never the `upstream.path`
+ * the draft records, which is only this side's note of where it last saw the copy. A draft whose
+ * pointer was lost — a container whose config was written over by a composer reading a stale row, a
+ * draft saved by a version before it existed — is therefore removed the same way, which is what
+ * "sending does not delete the draft" was.
  */
 export async function discardDraftUpstream(ctx: MirrorContext, draft: Container): Promise<void> {
     const messageId = textAt(draft, "messageId");
@@ -382,17 +430,13 @@ export async function discardDraftUpstream(ctx: MirrorContext, draft: Container)
     if (!account) {
         return;
     }
-    const path = upstreamOf(draft)?.path ?? textAt((await ctx.drafts.upstreamFolder(account.id)) ?? draft, "path");
-    if (!path) {
-        return;
-    }
     await ctx.exclusive(account.id, async () => {
         const reached = await providerFor(ctx.deps, account.id);
         if (!reached) {
             return;
         }
         try {
-            await reached.provider.removeDraft(path, messageId);
+            await removeFromServerDrafts(ctx, reached.provider, account.id, draft, messageId);
         } finally {
             await reached.provider.close();
         }
@@ -414,10 +458,8 @@ export async function removeDraftUpstreamWith(
     draft: Container
 ): Promise<boolean> {
     const messageId = textAt(draft, "messageId");
-    const path = upstreamOf(draft)?.path ?? textAt((await ctx.drafts.upstreamFolder(accountId)) ?? draft, "path");
-    if (!messageId || !path) {
+    if (!messageId) {
         return false;
     }
-    await provider.removeDraft(path, messageId);
-    return true;
+    return removeFromServerDrafts(ctx, provider, accountId, draft, messageId);
 }

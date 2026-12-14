@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MailMirror } from "../service/mirror.js";
 import { fakePlatform, ofType, silent } from "./platform.js";
 import { FILED_VERSION, isFiled, readSummary } from "../src/lib/thread.js";
-import type { MailFolderRole, MailMessage, MailProvider } from "../service/provider.js";
+import { draftCopiesToRemove, type MailFolderRole, type MailMessage, type MailProvider } from "../service/provider.js";
 
 /**
  * The mirror, against a mailbox that is an array and a platform that is a Map.
@@ -107,7 +107,7 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
         deleteMessages: async () => undefined,
         emptyFolder: async () => undefined,
         saveDraft: async () => ({ uid: undefined }),
-        removeDraft: async () => undefined,
+        removeDraft: async () => ({ removed: [] }),
         close: async () => undefined
     };
     return { provider, asked, flagged, pages, state };
@@ -119,6 +119,10 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
  */
 function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFolderRole; messages: MailMessage[] }[]) {
     const state = new Map(folders.map((folder) => [folder.path, folder.messages]));
+    /** `path:uid` of each message without the `\Draft` flag; everything else counts as a draft. */
+    const plain = new Set<string>();
+    /** Every removal the drafts code asked for, and of which mailbox. */
+    const removals: { path: string; messageId: string }[] = [];
     const provider: MailProvider = {
         listFolders: async () =>
             folders.map((folder) => ({
@@ -203,15 +207,25 @@ function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFo
             ]);
             return { uid };
         },
+        /** By the real rule: exact ids, and refused when one of them is not flagged `\Draft` (see `plain`). */
         removeDraft: async (path, messageId) => {
+            const box = state.get(path) ?? [];
+            const copies = box.map((entry) => ({
+                uid: entry.uid,
+                messageId: entry.messageId,
+                draft: !plain.has(`${path}:${entry.uid}`)
+            }));
+            const removal = draftCopiesToRemove(copies, messageId);
+            removals.push({ path, messageId });
             state.set(
                 path,
-                (state.get(path) ?? []).filter((entry) => entry.messageId !== messageId)
+                box.filter((entry) => !removal.removed.includes(entry.uid))
             );
+            return removal;
         },
         close: async () => undefined
     };
-    return { provider, state };
+    return { provider, state, plain, removals };
 }
 
 function mirrorFor(platform: ReturnType<typeof fakePlatform>, provider: MailProvider): MailMirror {
@@ -1674,6 +1688,85 @@ describe("the server's drafts mailbox", () => {
         // the deletion the browser makes a moment later.
         expect(await mirror.removeDraftWith(provider, account.id, platform.containers.get(draft.id)!)).toBe(true);
         expect(state.get("Drafts")).toEqual([]);
+    });
+
+    /**
+     * Security review 2026-12-14, M4: a draft's config is written by anybody with `edit` on it, and
+     * its removal expunged by `Message-ID` from the mailbox that config named.
+     */
+    describe("a draft whose config names somebody's mail", () => {
+        async function forged(config: Record<string, unknown>) {
+            const platform = fakePlatform();
+            const account = accountIn(platform);
+            const box = withDrafts([], [message(1, "Lunch?")]);
+            const mirror = mirrorFor(platform, box.provider);
+            await mirror.syncAccount(account.id);
+            const draft = platform.make({
+                type: "mail-draft",
+                parentId: draftFolders(platform)[0]!.id,
+                title: "Hello",
+                config: { draft: true, ...config }
+            });
+            return { platform, account, mirror, draft, ...box };
+        }
+
+        it("removes nothing from the mailbox it names when thrown away", async () => {
+            const { platform, mirror, draft, state, removals } = await forged({
+                messageId: "<1@note.test>",
+                upstream: { path: "INBOX", uid: 1 }
+            });
+
+            await platform.client.deleteContainer(draft.id);
+            await mirror.discardDraft(platform.containers.get(draft.id)!);
+
+            expect(state.get("INBOX")!.map((entry) => entry.uid)).toEqual([1]);
+            expect(removals.map((entry) => entry.path)).toEqual(["Drafts"]);
+        });
+
+        it("removes nothing from the mailbox it names when marked sent", async () => {
+            const { platform, account, mirror, draft, provider, state } = await forged({
+                messageId: "<1@note.test>",
+                upstream: { path: "INBOX", uid: 1 }
+            });
+
+            expect(await mirror.removeDraftWith(provider, account.id, platform.containers.get(draft.id)!)).toBe(false);
+            expect(state.get("INBOX")!.map((entry) => entry.uid)).toEqual([1]);
+        });
+
+        it("keeps a message with that id in Drafts that is not a draft", async () => {
+            // The guard behind the first: mail moved into the drafts mailbox carries no `\Draft`.
+            const { platform, mirror, draft, state, plain } = await forged({ messageId: "<moved@note.test>" });
+            state.get("Drafts")!.push(message(9, "Moved here", { messageId: "<moved@note.test>" }));
+            plain.add("Drafts:9");
+
+            await platform.client.deleteContainer(draft.id);
+            await mirror.discardDraft(platform.containers.get(draft.id)!);
+
+            expect(state.get("Drafts")!.map((entry) => entry.uid)).toEqual([9]);
+        });
+
+        it("matches the id exactly, never as the substring IMAP's SEARCH HEADER matches", () => {
+            const copies = [
+                { uid: 1, messageId: "<abc@note.test>", draft: true },
+                { uid: 2, messageId: "<a@note.test>", draft: true },
+                { uid: 3, messageId: "<a@note.test>", draft: true }
+            ];
+            expect(draftCopiesToRemove(copies, "<a@note.test>")).toEqual({ removed: [2, 3] });
+            expect(draftCopiesToRemove(copies, "@note.test")).toEqual({ removed: [] });
+            expect(
+                draftCopiesToRemove([...copies, { uid: 4, messageId: "<a@note.test>", draft: false }], "<a@note.test>")
+            ).toMatchObject({ removed: [], refused: expect.stringContaining("not a draft") });
+        });
+
+        it("is not saved into a mailbox its drafts folder was made to name", async () => {
+            // A save removes older copies with the same id, so a save into INBOX was a deletion too.
+            const { platform, account, mirror, draft, state } = await forged({ messageId: "<1@note.test>" });
+            const folder = draftFolders(platform)[0]!;
+            await platform.client.updateContainer(folder.id, { config: { ...folder.config, path: "INBOX" } });
+
+            expect(await mirror.saveDraft(account.id, draft.id, "Words")).toEqual({ saved: false });
+            expect(state.get("INBOX")!.map((entry) => [entry.uid, entry.subject])).toEqual([[1, "Lunch?"]]);
+        });
     });
 
     it("saves nothing for an account whose server has no drafts mailbox", async () => {

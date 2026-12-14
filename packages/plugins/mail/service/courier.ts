@@ -65,6 +65,21 @@ export interface MailSending {
     maybeSent?: boolean;
     request?: MailRequest;
     seal?: string;
+    /** {@link sealSent}, written with `state: "sent"` — the only `sent` the courier tidies after. */
+    sentSeal?: string;
+}
+
+/**
+ * The seal on "the server took this mail": this service's HMAC over the draft and the request, kept
+ * apart from the request's own {@link sealRequest} so that one cannot stand in for the other.
+ *
+ * `sent` is what makes the courier delete the draft and take it out of the server's drafts mailbox,
+ * and `config` is written by anybody with `edit` on the draft — so a `sent` without this seal, or
+ * with a seal over another draft or request, is not one this service wrote and is left alone
+ * (security review 2026-12-14, M4).
+ */
+export function sealSent(key: string, draftId: string, request: MailRequest): string {
+    return sealRequest(key, draftId, { sent: request });
 }
 
 export interface MailCourierDeps {
@@ -182,7 +197,7 @@ export class MailCourier {
     async accept(draft: Container, request: MailRequest): Promise<void> {
         const current = readMailSending(draft);
         if (
-            current?.state === "sent" ||
+            (current && this.sentHolds(draft.id, current)) ||
             this.submitted.has(draft.id) ||
             this.running.has(draft.id) ||
             this.stopping.has(draft.id)
@@ -227,7 +242,7 @@ export class MailCourier {
             if (!draft || !sending) {
                 return true;
             }
-            if (sending.state === "sent") {
+            if (this.sentHolds(draftId, sending)) {
                 return false;
             }
             // Back to an ordinary draft: nothing on it says it was ever asked for.
@@ -245,8 +260,13 @@ export class MailCourier {
             if (!sending || sending.state === "failed" || this.running.has(draft.id)) {
                 continue;
             }
-            if (sending.state !== "sent" && !sealHolds(this.deps.key, draft.id, sending.request, sending.seal)) {
-                // Not a request this service accepted: written by something that may not send.
+            const sealed =
+                sending.state === "sent"
+                    ? this.sentHolds(draft.id, sending)
+                    : sealHolds(this.deps.key, draft.id, sending.request, sending.seal);
+            if (!sealed) {
+                // Not a request this service accepted, or a `sent` it did not write: written by
+                // something that may neither send nor have the draft removed from the server.
                 continue;
             }
             if (sending.retryAt && Date.parse(sending.retryAt) > this.now() && this.timers.has(draft.id)) {
@@ -303,7 +323,7 @@ export class MailCourier {
             return;
         }
         const request = sending.request;
-        if (sending.state === "sent" || this.submitted.has(draftId)) {
+        if (this.submitted.has(draftId) || (sending.state === "sent" && this.sentHolds(draftId, sending))) {
             // Submitted by an earlier run that did not get to the tidying.
             await this.deps.finish(draft, request);
             return;
@@ -354,10 +374,19 @@ export class MailCourier {
      */
     private markSent(draftId: string, sending: MailSending): Promise<void> {
         this.submitted.add(draftId);
+        const sentSeal = sending.request ? sealSent(this.deps.key, draftId, sending.request) : undefined;
         // Never raised: the mail has gone, and the copy for `Sent` still has to be filed.
         return this.deps
-            .writeSending(draftId, { ...sending, state: "sent", error: undefined, retryAt: undefined })
+            .writeSending(draftId, { ...sending, state: "sent", error: undefined, retryAt: undefined, sentSeal })
             .catch((error: unknown) => this.deps.logger.warn(`could not mark mail draft ${draftId} sent`, error));
+    }
+
+    /** Whether `sending` is a `sent` this service wrote for this draft ({@link sealSent}). */
+    private sentHolds(draftId: string, sending: MailSending): boolean {
+        if (sending.state !== "sent" || !sending.request) {
+            return false;
+        }
+        return sealHolds(this.deps.key, draftId, { sent: sending.request }, sending.sentSeal);
     }
 
     private async failed(draftId: string, sending: MailSending, error: unknown): Promise<void> {

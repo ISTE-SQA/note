@@ -7,6 +7,16 @@ import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
 import type { BlobPush } from "./blobs.js";
 import type { ContainerPush } from "./containers.js";
+import {
+    BadFrames,
+    byteLengthOf,
+    closePolicy,
+    closeTooBig,
+    PresenceBudget,
+    preHelloTextBytes,
+    requestIdOf,
+    textFrameBytes
+} from "./frame-guard.js";
 import { overfull, pingsOf } from "./pacing.js";
 import { SocketRequests } from "./requests.js";
 import { serviceChangesSince } from "./service-catch-up.js";
@@ -256,6 +266,10 @@ interface SocketSession {
     handshakeTimer?: ReturnType<typeof setTimeout>;
     /** A service socket has asked its one `serviceCatchUp`. */
     serviceCaughtUp?: boolean;
+    /** This socket's frames the server could not use, signed in; too many and it is closed. */
+    readonly badFrames: BadFrames;
+    /** This socket's `awareness` budget; a frame past it is dropped. */
+    readonly presence: PresenceBudget;
     /** Queues work on the socket's ordered sync chain (see {@link openSession}). */
     inOrder(work: () => Promise<void> | void): void;
     sendRaw(message: unknown): void;
@@ -334,6 +348,8 @@ function openSession(socket: WebSocket, log: FastifyBaseLogger): SocketSession {
     const session: SocketSession = {
         socket,
         log,
+        badFrames: new BadFrames(),
+        presence: new PresenceBudget(),
         inOrder(work) {
             ordered = ordered.then(work).catch((error: unknown) => {
                 log.error({ err: error }, "a sync frame failed");
@@ -389,8 +405,8 @@ function beat(session: SocketSession): void {
 }
 
 /**
- * One frame off the socket. Binary is a CRDT update on the ordered chain; JSON is parsed, checked
- * against the protocol and handled in a task of its own.
+ * One frame off the socket. Binary is a CRDT update on the ordered chain; JSON is measured, parsed,
+ * checked against the protocol and handled in a task of its own (see {@link textFrame}).
  */
 function onFrame(deps: GatewayDeps, session: SocketSession, raw: RawData, isBinary: boolean): void {
     if (isBinary) {
@@ -407,20 +423,69 @@ function onFrame(deps: GatewayDeps, session: SocketSession, raw: RawData, isBina
         return;
     }
 
+    const message = textFrame(session, raw);
+    if (message) {
+        void handleMessage(deps, session, message);
+    }
+}
+
+/**
+ * A text frame as a message, or undefined when it was refused, dropped or closed the socket.
+ *
+ * **Measured before it is parsed** (security review 2026-12-14, H1; `frame-guard.ts`): a socket whose
+ * hello has not been accepted may send {@link preHelloTextBytes}, a signed-in one HTTP's body limit.
+ * Before the hello any frame the server cannot use closes the socket — it was answered `bad_frame` and
+ * kept until the handshake timer, which let one socket parse frame after frame. Signed in, such a
+ * frame is refused and counted, and enough of them close the socket too.
+ */
+function textFrame(session: SocketSession, raw: RawData): ClientMessage | undefined {
+    const signedIn = Boolean(session.connection || session.service);
+    const size = byteLengthOf(raw);
+    if (size > (signedIn ? textFrameBytes : preHelloTextBytes)) {
+        if (!signedIn) {
+            session.fail(closeTooBig, "Frame too large before hello");
+            return undefined;
+        }
+        // Named when it is a request, so its caller hears that nothing ran.
+        refuseFrame(session, "too_large", `A text frame may carry at most ${textFrameBytes} bytes`, requestIdOf(raw));
+        return undefined;
+    }
+
     let parsed: unknown;
     try {
         parsed = JSON.parse(raw.toString());
     } catch {
         session.fail(wsCloseCodes.handshakeFailed, "Malformed frame");
-        return;
+        return undefined;
     }
-
     const result = clientMessageSchema.safeParse(parsed);
     if (!result.success) {
-        session.sendRaw({ channel: "system", type: "error", code: "bad_frame", message: "Unrecognised message" });
-        return;
+        if (!signedIn) {
+            session.fail(wsCloseCodes.handshakeFailed, "Unrecognised message");
+        } else if (!isAwareness(parsed)) {
+            refuseFrame(session, "bad_frame", "Unrecognised message");
+        }
+        // A presence state over its size is dropped like one over its rate: nothing to answer.
+        return undefined;
     }
-    void handleMessage(deps, session, result.data);
+    if (result.data.type === "awareness" && !session.presence.spend(size)) {
+        return undefined;
+    }
+    return result.data;
+}
+
+/** Whether a frame that failed the protocol was meant as presence, which is dropped rather than refused. */
+function isAwareness(parsed: unknown): boolean {
+    return typeof parsed === "object" && parsed !== null && (parsed as { type?: unknown }).type === "awareness";
+}
+
+/** An error frame for a frame the server could not use, counted; past the allowance, the close. */
+function refuseFrame(session: SocketSession, code: string, message: string, replyTo?: string): void {
+    session.sendRaw({ channel: "system", type: "error", code, message, ...(replyTo !== undefined && { replyTo }) });
+    if (session.badFrames.add()) {
+        session.log.debug({ userId: session.connection?.principal.userId }, "closing socket: too many bad frames");
+        session.fail(closePolicy, "Too many frames the server could not use");
+    }
 }
 
 /** A parsed frame: a hello of either kind, a service's ping, or — once authenticated — a user's frame. */

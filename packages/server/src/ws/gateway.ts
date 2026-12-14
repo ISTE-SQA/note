@@ -516,7 +516,8 @@ async function acceptHello(
             // Said rather than left to be discovered: `refuseIfScoped` turns a copy
             // request from this connection into an error frame, and a shell that reads
             // from a copy (ADR 0135) should know not to ask rather than be told no.
-            ...(principal.scope && { scope: principal.scope.containerId })
+            ...(principal.scope && { scope: principal.scope.containerId }),
+            ...(await resumePosition(deps, connection))
         });
     } finally {
         settle();
@@ -554,6 +555,22 @@ function fileConnection(
     return connection;
 }
 
+/**
+ * The feed position a socket's owner resumes from after a drop (`ContainerPush.position`), as a field
+ * to spread into `welcome` or `pong`. None for a scoped socket, which may not ask for a catch-up, and
+ * none when the feed cannot answer: a missing position is a tab that relists, never a failed frame.
+ */
+async function resumePosition(deps: GatewayDeps, connection: Connection): Promise<{ position?: number }> {
+    if (connection.principal.scope) {
+        return {};
+    }
+    try {
+        return { position: await deps.containers.position() };
+    } catch {
+        return {};
+    }
+}
+
 /** A frame from an authenticated person, routed by type: ordered, outside the chain, or awaited. */
 async function userFrame(
     deps: GatewayDeps,
@@ -566,7 +583,7 @@ async function userFrame(
             session.inOrder(() => reauthenticate(deps, session, owner, message.accessToken));
             return;
         case "ping":
-            owner.send({ channel: "system", type: "pong" });
+            owner.send({ channel: "system", type: "pong", ...(await resumePosition(deps, owner)) });
             return;
         case "request":
             // A scoped session is narrowed per operation (`requests.ts`), as HTTP narrows

@@ -1,4 +1,4 @@
-import type { LaunchRead, Notification, ReadChanged } from "@note/protocol";
+import type { LaunchRead, Notification, ReadChanged, UserChanged } from "@note/protocol";
 import type { Bus } from "./bus.js";
 import type { ConnectionRegistry } from "./gateway.js";
 
@@ -16,7 +16,8 @@ const topics = {
     notification: "notify.new",
     read: "notify.read",
     cleared: "notify.cleared",
-    readChanged: "notify.readChanged"
+    readChanged: "notify.readChanged",
+    userChanged: "notify.userChanged"
 } as const;
 
 /**
@@ -55,7 +56,8 @@ export class NotifyHub {
                 message.topic !== topics.notification &&
                 message.topic !== topics.read &&
                 message.topic !== topics.cleared &&
-                message.topic !== topics.readChanged
+                message.topic !== topics.readChanged &&
+                message.topic !== topics.userChanged
             ) {
                 return;
             }
@@ -91,6 +93,24 @@ export class NotifyHub {
             const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
             this.deliver(userId, frame);
             this.bus.publish(topics.readChanged, { userId, frame });
+        }, readChangedAfterMs);
+        timer.unref?.();
+        this.pendingReads.set(key, timer);
+    }
+
+    /**
+     * This person's account changed — settings or profile: every window they have open, on every
+     * instance, reads it again. Coalesced like {@link readChanged}, on the same timers, because a
+     * settings panel writes as somebody types.
+     */
+    userChanged(userId: string): void {
+        const key = `${userId}|account`;
+        clearTimeout(this.pendingReads.get(key));
+        const timer = setTimeout(() => {
+            this.pendingReads.delete(key);
+            const frame: UserChanged = { channel: "notify", type: "userChanged" };
+            this.deliver(userId, frame);
+            this.bus.publish(topics.userChanged, { userId, frame });
         }, readChangedAfterMs);
         timer.unref?.();
         this.pendingReads.set(key, timer);

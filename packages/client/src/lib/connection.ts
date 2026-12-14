@@ -230,6 +230,18 @@ export class Connection {
      * reads over HTTP instead rather than asking and handling the refusal.
      */
     readonly scope: Ref<string | undefined> = ref(undefined);
+    /**
+     * Where the server's change feed stood the last time this socket was told (`welcome`, `pong`):
+     * past it, every change was pushed to this socket live or is still settling. Absent from a desktop
+     * app's own process and from a scoped socket, neither of which a tab catches up from.
+     */
+    private position: number | undefined;
+    /**
+     * The position the socket that went before this one last heard, set as each socket is welcomed.
+     * What a reconnect asks `containersSince` from, so the changes made while the socket was down
+     * reach the views as changes (`state/containers/sync.ts`). `undefined` on a first connection.
+     */
+    resumeFrom: number | undefined;
     private offlineTimer: ReturnType<typeof setTimeout> | undefined;
     private closedByUs = false;
     private readonly listeners = new Set<Listener>();
@@ -613,6 +625,9 @@ export class Connection {
                 case "welcome":
                     this.welcomed(message);
                     break;
+                case "pong":
+                    this.position = message.position ?? this.position;
+                    break;
                 case "reauthRequired":
                     this.reauthenticate();
                     break;
@@ -646,6 +661,9 @@ export class Connection {
         this.offlineTimer = undefined;
         this.ready = true;
         this.scope.value = message.scope;
+        // Before `open`, which is what the reconnect watchers wake on.
+        this.resumeFrom = this.position;
+        this.position = message.position;
         this.state.value = "open";
         bootMark("socket");
         this.startHeartbeat();

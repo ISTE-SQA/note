@@ -317,3 +317,4 @@ be trusted.
 - 2026-09-17 — Revokes are pushed as `unreadable`; live frames marked; access sweep at every welcome; catch-ups budgeted per account (was ADR 0195).
 - 2026-10-02 — Tombstones are written by a trigger on every hard delete, not by `purgeSubtree` alone.
 - 2026-11-19 — The walk reads on the app's socket (ADR 0138); the budget it spends comes in the answer's `rate`.
+- 2026-12-14 — The feed's rows carry `sourceCreatedAt`/`sourceUpdatedAt` (they were `null`, overwriting the true dates on every catch-up); the settled ceiling is the highest settled revision below the oldest young one, never a number an in-flight transaction holds; documents are read from snapshots' `through_seq` as well as the update log, in clock order, so compaction no longer erases them from the feed.

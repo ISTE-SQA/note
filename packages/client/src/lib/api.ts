@@ -189,6 +189,11 @@ export class ApiClient extends ApiTransport {
         }
     }
 
+    /** The signed-in account as the server has it now — re-read when another window changed it. */
+    async getMe(): Promise<User> {
+        return this.request<User>("/api/auth/me");
+    }
+
     /** Renames this user, and answers with the whole user. */
     async updateProfile(patch: UserProfileUpdate): Promise<User> {
         return this.request<User>("/api/auth/me", { method: "PATCH", body: patch });

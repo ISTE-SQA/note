@@ -38,3 +38,20 @@ export const readChangedSchema = z.object({
 });
 
 export type ReadChanged = z.infer<typeof readChangedSchema>;
+
+/**
+ * The signed-in account itself changed — its settings or its profile — on another window or device:
+ * read `GET /api/auth/me` again (2026-12-14).
+ *
+ * Not a launch read: the account is the session's, not something a desktop copy keeps an answer for,
+ * so there is nothing for a gateway to refresh first. Before this, a window held the account it
+ * signed in with until its own next write — so favourites added on the phone never appeared on the
+ * laptop, and the laptop's next favourite **overwrote** them, because the list is one setting written
+ * whole. A desktop app that does not know the frame passes it to its windows as it is.
+ */
+export const userChangedSchema = z.object({
+    channel: z.literal("notify"),
+    type: z.literal("userChanged")
+});
+
+export type UserChanged = z.infer<typeof userChangedSchema>;

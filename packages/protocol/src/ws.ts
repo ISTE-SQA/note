@@ -11,7 +11,7 @@ import {
 } from "./agent.js";
 import { idSchema } from "./ids.js";
 import { routes, type RouteName } from "./routes.js";
-import { readChangedSchema } from "./launch-reads.js";
+import { readChangedSchema, userChangedSchema } from "./launch-reads.js";
 import {
     notificationEventSchema,
     notificationsClearedEventSchema,
@@ -72,7 +72,17 @@ export const serverWelcomeSchema = z.object({
      * principal rather than narrowed (`ws/gateway.ts`) — so a shell that reads containers out of a
      * copy (ADR 0135) knows to read this one over HTTP instead, before asking and being refused.
      */
-    scope: idSchema.optional()
+    scope: idSchema.optional(),
+    /**
+     * Where the change feed stands, settled (ADR 0135 §6, 2026-12-14): every change past it is either
+     * pushed to this socket live or is younger than the settle window. A tab whose socket drops asks
+     * for `containersSince` this position when it is back, and hears what it missed as changes.
+     *
+     * Absent for a scoped connection, which may not ask, and from the desktop app's own process,
+     * which catches its windows up itself. Optional, so an older server that sends none is a tab that
+     * relists its open levels and nothing more, which is what it always did.
+     */
+    position: z.number().int().nonnegative().optional()
 });
 
 /**
@@ -122,7 +132,12 @@ export const clientPingSchema = z.object({
 
 export const serverPongSchema = z.object({
     channel: z.literal("system"),
-    type: z.literal("pong")
+    type: z.literal("pong"),
+    /**
+     * The feed's settled position again, as in `welcome`, so a tab open all day resumes from the last
+     * quiet moment rather than from when it connected. Cached on the server for a few seconds.
+     */
+    position: z.number().int().nonnegative().optional()
 });
 
 /**
@@ -315,6 +330,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     notificationsReadEventSchema,
     notificationsClearedEventSchema,
     readChangedSchema,
+    userChangedSchema,
     serverAgentEventSchema,
     serverApprovalRequestedSchema,
     serverApprovalAnsweredSchema

@@ -251,6 +251,9 @@ watch(connection.state, (state, previous) => {
     }
     const reconnected = connectedOnce;
     connectedOnce = true;
+    if (reconnected) {
+        catchUpAfterGap();
+    }
     if (!reconnected || !rootsLoaded.value) {
         return;
     }
@@ -288,6 +291,30 @@ watch(connection.state, (state, previous) => {
         }, ORPHAN_SWEEP_DELAY_MS);
     })();
 });
+
+/**
+ * **What changed while the socket was down, as changes** (ADR 0135 §6, 2026-12-14).
+ *
+ * Relisting the open levels (above) keeps the sidebar right, and nothing else: a plugin's view hears
+ * of a change only as `onChanged`, and a browser tab had no catch-up to make one from. A mail read on
+ * the phone while a laptop slept stayed bold in the folder on screen until the page was reloaded —
+ * and so did every row, chat room and calendar drawn from containers, for whatever changed in the gap.
+ *
+ * So a tab asks the server for the feed from where its last socket was told it stood. The answer is
+ * the desktop app's catch-up: frames with a watermark, applied by `applyPushed` and turned into
+ * nudges for the plugins (`catchUpNudges`, `contentNudges`) exactly as the desktop's are. It may
+ * repeat what was pushed live before the drop, which is an upsert and a redraw.
+ *
+ * Nothing to ask from when the last socket named no position: a first connection, an older server,
+ * a render token's socket, or a window of the desktop app, whose own process catches it up.
+ */
+function catchUpAfterGap(): void {
+    const since = connection.resumeFrom;
+    if (since === undefined || since <= 0 || connection.scope.value) {
+        return;
+    }
+    connection.send({ channel: "sync", type: "containersSince", since });
+}
 
 /** The pending re-check of rows no listing stands behind. See the reconnect watcher above. */
 let orphanSweep: ReturnType<typeof setTimeout> | undefined;

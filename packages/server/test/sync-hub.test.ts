@@ -135,3 +135,52 @@ describe("a container change from another instance", () => {
         sync.stop();
     });
 });
+
+/**
+ * A container destroyed outright — a link, a heading typed away, a purge — has no row for the ACL to
+ * walk, so its nudge reached nobody and every open view kept showing it (2026-12-14). Whoever may read
+ * the parent is told instead.
+ */
+describe("a container that was destroyed", () => {
+    const parentId = "019f0000-0000-7000-8000-0000000000bb";
+    const containerId = "019f0000-0000-7000-8000-0000000000aa";
+
+    function connectedHub(readable: Set<string>) {
+        const sent: unknown[] = [];
+        const connection = {
+            principal: { userId: "019f0000-0000-7000-8000-0000000000cc" },
+            sendRaw: (frame: unknown) => sent.push(frame)
+        };
+        const sync = new SyncHub(
+            { all: () => [connection], services: () => [], forUser: () => [] } as unknown as ConnectionRegistry,
+            { onRepaired: () => () => undefined } as unknown as CrdtService,
+            {
+                resolve: async (_user: string, id: string) => (readable.has(id) ? "edit" : undefined)
+            } as unknown as AclService,
+            {} as unknown as ContainerTypeRegistry,
+            new RemoteBus(),
+            log
+        );
+        return { sync, sent };
+    }
+
+    it("is announced to a reader of its parent", async () => {
+        const { sync, sent } = connectedHub(new Set([parentId]));
+        await sync.announceContainerChange({ containerId, parentId, change: "deleted" });
+        expect(sent).toEqual([
+            { channel: "system", type: "containerChanged", containerId, parentId, change: "deleted" }
+        ]);
+    });
+
+    it("is not announced to somebody who could read neither", async () => {
+        const { sync, sent } = connectedHub(new Set());
+        await sync.announceContainerChange({ containerId, parentId, change: "deleted" });
+        expect(sent).toEqual([]);
+    });
+
+    it("does not widen an ordinary change to the parent's readers", async () => {
+        const { sync, sent } = connectedHub(new Set([parentId]));
+        await sync.announceContainerChange({ containerId, parentId, change: "updated" });
+        expect(sent).toEqual([]);
+    });
+});

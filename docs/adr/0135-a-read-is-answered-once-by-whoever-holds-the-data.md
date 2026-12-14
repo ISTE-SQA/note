@@ -145,7 +145,15 @@ for the copy once per connection.
   grows a chevron. An `unreadable` id is forgotten with its descendants.
 - **A reconnect relists only open levels**; a collapsed one is marked stale. Held rows with no listing
   behind them are re-asked in one batch. The first `open` of a socket is not a reconnect.
-- **The shell sends no `containersSince`.**
+- **A browser tab catches up after its socket drops** (2026-12-14). `welcome` and each `pong` carry
+  `position`, the feed's settled position (`ChangeFeed.now()`, cached 5 s server-wide). After a
+  reconnect the tab sends `containersSince` from the last position its previous socket heard. The
+  answer is a catch-up like the desktop's: applied by `applyPushed`, and turned into `onChanged` for
+  the plugins by `catchUpNudges` and `contentNudges`. Before this, relisting the open levels kept the
+  sidebar right and told no plugin anything. A mail read on the phone while a laptop slept stayed bold
+  in the open folder, and an open chat room had a hole where the gap's messages should be. The tab
+  never sends one on its first connection. The desktop app's process sends no `position`, and drops a
+  window's `containersSince`, so its windows are unchanged.
 - **The same question at the same moment is one request** (`lib/shared-read.ts`); nothing is kept once
   answered. `refreshLevel`, `refreshRoots`, `refreshRows`, `lib/copy-first.ts` and the plugin API's
   `onUpdate` are gone; a plugin passing `onUpdate` is answered once.
@@ -163,7 +171,9 @@ for the copy once per connection.
   chat-rail search and RocketChat's `rpc` calls. A connected window opens what its copy holds with no
   network round trip; the server sees each read at most once.
 - **Correctness rests on the push.** A write the platform does not announce is a view that stays
-  behind until something else moves it. **A new kind of write must announce itself** — a row change, a
+  behind until something else moves it. A container destroyed outright (a link, a section, a purge)
+  is announced too, to readers of its parent: the nudge, and a live frame naming it in `removed`
+  (2026-12-14). Its own ACL walk finds no row, so before this it reached nobody. **A new kind of write must announce itself** — a row change, a
   settled document, or `readChanged` for a launch read.
 - The copy is as fresh as its catch-up; between a launch and the catch-up a window can show what the
   copy held, and the catch-up's changes then arrive as changes.
@@ -187,3 +197,4 @@ for the copy once per connection.
 - 2026-09-26 — A read is answered once; settled documents are announced; the gateway forwards after applying; `onUpdate` removed (was ADR 0219).
 - 2026-09-26 — The launch reads are answered once and kept level by `readChanged`; the early session does not queue (was ADR 0220).
 - 2026-09-29 — A blob's source is answered from the kept server answer while connected, while the copy still holds the container it names; kept `null`s are let go of when a share appears.
+- 2026-12-14 — A browser tab catches up after a dropped socket from the `position` its `welcome`/`pong` named; destroyed containers are announced to readers of their parent.

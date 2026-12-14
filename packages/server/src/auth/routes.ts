@@ -76,6 +76,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     registerLoginRoute(app);
     registerSessionRoutes(app);
     registerProfileRoutes(app);
+    registerProfileWrites(app);
     registerPeopleRoutes(app);
     registerInviteIssueRoutes(app);
     registerInviteRedeemRoute(app);
@@ -201,7 +202,18 @@ function registerSessionRoutes(app: FastifyInstance): void {
     );
 }
 
-/** The signed-in account itself: read it, edit its profile and its settings. */
+/**
+ * An account write, answered with the account and told to this person's other windows and devices
+ * (`notify/userChanged`, 2026-12-14): each holds the account it signed in with, and a favourites list
+ * written whole from a stale copy overwrote what another device had added.
+ */
+async function toldElsewhere<T>(app: FastifyInstance, userId: string, update: Promise<T>): Promise<T> {
+    const answer = await update;
+    app.notify.userChanged(userId);
+    return answer;
+}
+
+/** The signed-in account itself, read. Its writes are {@link registerProfileWrites}. */
 function registerProfileRoutes(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
 
@@ -222,6 +234,11 @@ function registerProfileRoutes(app: FastifyInstance): void {
             return user;
         }
     );
+}
+
+/** Editing the signed-in account: its profile and its settings, each told to its other windows. */
+function registerProfileWrites(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
 
     routes.patch(
         "/api/auth/me",
@@ -233,7 +250,12 @@ function registerProfileRoutes(app: FastifyInstance): void {
                 response: { 200: userSchema, 400: apiErrorSchema, 401: apiErrorSchema }
             }
         },
-        async (request) => app.authService.updateProfile(request.principal!.userId, request.body)
+        async (request) =>
+            toldElsewhere(
+                app,
+                request.principal!.userId,
+                app.authService.updateProfile(request.principal!.userId, request.body)
+            )
     );
 
     routes.patch(
@@ -246,7 +268,12 @@ function registerProfileRoutes(app: FastifyInstance): void {
                 response: { 200: userSchema, 401: apiErrorSchema }
             }
         },
-        async (request) => app.authService.updateSettings(request.principal!.userId, request.body)
+        async (request) =>
+            toldElsewhere(
+                app,
+                request.principal!.userId,
+                app.authService.updateSettings(request.principal!.userId, request.body)
+            )
     );
 }
 

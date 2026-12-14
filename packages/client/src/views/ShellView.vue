@@ -19,6 +19,7 @@ import { watchDesktopServer } from "@/lib/desktop-server";
 import { watchNativeNotifications } from "@/lib/desktop-notifications";
 import { watchDownloads } from "@/state/downloads";
 import { watchBackButton } from "@/state/back";
+import { followAccount } from "@/state/account-follow";
 import { readWhenOpened } from "@/state/notification-attention";
 import { activateNotification } from "@/state/notifications";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
@@ -58,6 +59,8 @@ let stopReadingWhenOpened: (() => void) | undefined;
 let stopWatchingDownloads: (() => void) | undefined;
 /** The Android app's back button (ADR 0210). */
 let stopWatchingBack: (() => void) | undefined;
+/** The account changed in another window or on another device. See `state/account-follow.ts`. */
+let stopFollowingAccount: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -80,6 +83,7 @@ onMounted(() => {
     stopReadingWhenOpened = readWhenOpened();
     stopWatchingDownloads = watchDownloads();
     stopWatchingBack = watchBackButton();
+    stopFollowingAccount = followAccount();
     void openDeepLink();
 });
 
@@ -91,6 +95,7 @@ onBeforeUnmount(() => {
     stopReadingWhenOpened?.();
     stopWatchingDownloads?.();
     stopWatchingBack?.();
+    stopFollowingAccount?.();
 });
 
 /**

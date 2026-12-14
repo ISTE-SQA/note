@@ -91,6 +91,8 @@ const topChildren = 500;
  * become a second budget for the same account.
  */
 const catchUpsPerMinute = 30;
+/** How long {@link ContainerPush.position} answers from memory. */
+const positionCacheMs = 5_000;
 const catchUpBurst = 20;
 const catchUpBudgets = new Map<string, { tokens: number; at: number }>();
 let budgetsSweptAt = 0;
@@ -234,6 +236,36 @@ export class ContainerPush {
         }
     }
 
+    /** The last answer of {@link position}, and when it was read. */
+    private settled: { position: number; at: number } | undefined;
+    private settling: Promise<number> | undefined;
+
+    /**
+     * Where the feed stands, settled — the position a browser tab resumes from after its socket drops
+     * (ADR 0135 §6). Everything past it is either pushed live to an open socket or still inside the
+     * settle window, so a catch-up from here misses nothing; it may repeat what was pushed live, which
+     * is an upsert.
+     *
+     * One answer for every socket, kept {@link positionCacheMs}: it is three ceilings over the whole
+     * feed, and every quiet socket asks once a heartbeat. A stale answer is an older position, which
+     * costs a few rows sent twice and never a row missed.
+     */
+    async position(now = Date.now()): Promise<number> {
+        if (this.settled && now - this.settled.at < positionCacheMs) {
+            return this.settled.position;
+        }
+        this.settling ??= this.feed
+            .now()
+            .then((position) => {
+                this.settled = { position, at: now };
+                return position;
+            })
+            .finally(() => {
+                this.settling = undefined;
+            });
+        return this.settling;
+    }
+
     /** Where each connection's last catch-up said it was level, for {@link followUpOnTheTail}. */
     private readonly reached = new WeakMap<Connection, number>();
 
@@ -327,6 +359,10 @@ export class ContainerPush {
                  * design (ADR 0103): an id with no row says nothing about what the container is, and
                  * a receiver acts only on the ids it holds.
                  */
+                if (event.change === "deleted" && event.parentId) {
+                    await this.tellRemoved(userId, sockets, event.containerId, event.parentId);
+                    continue;
+                }
                 if (narrows) {
                     const frame = this.frame({
                         rows: [],
@@ -360,6 +396,31 @@ export class ContainerPush {
                  */
                 void this.announceBlobs(socket, [row], { since: 0 });
             }
+        }
+    }
+
+    /**
+     * A container **destroyed** — no row left to send — told as a removal to a reader of its parent
+     * (2026-12-14). Such a reader may have held it, and nothing live used to say it was gone: only
+     * a catch-up carries `removed`, so a deleted link or a heading typed away stayed in every open
+     * tree until a reconnect. `removed` is unfiltered by design (ADR 0103) — an id says nothing about
+     * what a container was, and a receiver acts only on the ids it holds — so the parent check is
+     * about not handing ids to strangers rather than about correctness.
+     */
+    private async tellRemoved(
+        userId: string,
+        sockets: readonly Connection[],
+        containerId: string,
+        parentId: string
+    ): Promise<void> {
+        try {
+            await this.containers.get(userId, parentId);
+        } catch {
+            return;
+        }
+        const frame = this.frame({ rows: [], removed: [containerId], watermark: 0, complete: true, live: true });
+        for (const socket of sockets) {
+            socket.sendRaw(frame);
         }
     }
 

@@ -471,3 +471,58 @@ describe("an account that asks to be caught up in a loop", () => {
         expect(asked).toHaveLength(20);
     });
 });
+
+/**
+ * Where a browser tab resumes from after its socket drops (ADR 0135 §6): the feed's settled position,
+ * sent with every `welcome` and every quiet socket's `pong`. One answer for every socket, briefly.
+ */
+describe("the position a tab resumes from", () => {
+    it("asks the feed once for every socket that asks at once, and again once the answer is old", async () => {
+        let asked = 0;
+        const feed = { now: async () => ++asked * 100 } as unknown as ChangeFeed;
+        const push = new ContainerPush({} as never, feed, {} as never, log);
+
+        const together = await Promise.all([push.position(1_000), push.position(1_000), push.position(1_000)]);
+        expect(together).toEqual([100, 100, 100]);
+        expect(await push.position(5_999)).toBe(100);
+        expect(asked).toBe(1);
+
+        expect(await push.position(6_000)).toBe(200);
+        expect(asked).toBe(2);
+    });
+});
+
+/** The row side of a destroyed container: a removal, to a reader of its parent (2026-12-14). */
+describe("a container that was destroyed", () => {
+    const parentId = "019f0000-0000-7000-8000-0000000000bb";
+    const containerId = "019f0000-0000-7000-8000-0000000000aa";
+
+    function pushTo(readable: Set<string>) {
+        const sent: unknown[] = [];
+        const socket = { ...connection(), sendRaw: (frame: unknown) => sent.push(frame) } as unknown as Connection;
+        const registry = { all: () => [socket] };
+        const containers = {
+            get: async (_user: string, id: string) => {
+                if (!readable.has(id)) {
+                    throw new Error("not found");
+                }
+                return { id };
+            }
+        } as unknown as Containers;
+        return { push: new ContainerPush(registry as never, {} as ChangeFeed, containers, log), sent };
+    }
+
+    it("is sent as a removal to somebody who may read where it was", async () => {
+        const { push, sent } = pushTo(new Set([parentId]));
+        await push.announce({ containerId, parentId, change: "deleted" });
+        expect(sent).toHaveLength(1);
+        const frame = typeof sent[0] === "string" ? JSON.parse(sent[0]) : sent[0];
+        expect(frame).toMatchObject({ rows: [], removed: [containerId], live: true });
+    });
+
+    it("is sent to nobody who could not", async () => {
+        const { push, sent } = pushTo(new Set());
+        await push.announce({ containerId, parentId, change: "deleted" });
+        expect(sent).toEqual([]);
+    });
+});

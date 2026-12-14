@@ -234,7 +234,11 @@ export class SyncHub {
                 // reasoning as the local half in `http/app.ts`.
                 this.log.error({ err: error, containerId }, "failed to push a container row from the bus");
             }
-            await this.sendToPermitted(subject, header);
+            await this.sendToPermitted(
+                subject,
+                header,
+                header.change === "deleted" && typeof parentId === "string" ? parentId : null
+            );
             await this.sendToServices(containerId, header);
         })().catch((error: unknown) => {
             this.log.error({ err: error, containerId }, "failed to relay a container change");
@@ -565,7 +569,8 @@ export class SyncHub {
         // about, and its permission is inherited from there anyway.
         await this.sendToPermitted(
             event.change === "created" ? (event.parentId ?? event.containerId) : event.containerId,
-            frame
+            frame,
+            event.change === "deleted" ? event.parentId : null
         );
         // Services are filtered by the container's own type, never by the parent's: a service owns
         // types, not places in the tree.
@@ -588,14 +593,23 @@ export class SyncHub {
     /**
      * Sends a frame to every connection whose user can read `containerId`. One ACL resolution per
      * distinct user, not per socket, because a person with four tabs open should cost one walk.
+     *
+     * `orParent` is asked when the container itself resolves for nobody — a **hard delete**: a link,
+     * a section whose heading was typed away, a purge, a re-imported room. The row is gone, so its
+     * own ACL walk finds nothing and the nudge used to reach nobody at all, leaving every open view
+     * showing what no longer existed until it reloaded (2026-12-14). Whoever may read the parent is
+     * who could have seen it; the same rule a creation is announced by.
      */
-    private async sendToPermitted(containerId: string, frame: unknown): Promise<void> {
+    private async sendToPermitted(containerId: string, frame: unknown, orParent: string | null = null): Promise<void> {
         const byUser = new Map<string, boolean>();
         for (const connection of this.registry.all()) {
             const userId = connection.principal.userId;
             let visible = byUser.get(userId);
             if (visible === undefined) {
                 visible = Boolean(await this.acl.resolve(userId, containerId));
+                if (!visible && orParent) {
+                    visible = Boolean(await this.acl.resolve(userId, orParent));
+                }
                 byUser.set(userId, visible);
             }
             if (visible) {

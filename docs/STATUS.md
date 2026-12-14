@@ -10,8 +10,10 @@ ADRs say what each fix decided (`c2a8dfda1` and the docs commit after it). Three
 session family), 0018 (the assistant's consent per person in a shared chat); all applied to the dev
 database. What is not done:
 
-- **The Android Kotlin is uncompiled** (H2, M8's phone half, L40 to L42). It needs `android:build`, which
-  needs the dev stack stopped, and a check on a device, before the next APK.
+- **The Android Kotlin compiles**: `android:build` produced `note-1.0.23-debug.apk` on 2026-12-15 once
+  Termux's swept pins were bumped (nodejs-lts 24.24.0-1, libsqlite 3.55.0, OpenSSL 4.1.1 — whose
+  `libcrypto.so.4`/`libssl.so.4` the APK now renames). It has **not been run on a device**: H2, M8's
+  phone half and L40 to L42 want a check there before the next APK.
 - **GitHub settings** M16 rests on: a `v*` tag ruleset, reviewers on the `release` environment (the only
   place `PLUGIN_SIGNING_KEY` should live), read-only default workflow permissions, `check` required on
   `main` — on whichever repository receives the tags (this checkout's `origin` is not `iste-sqa/note`).
@@ -24,9 +26,10 @@ database. What is not done:
 - `socket-requests.integration.test.ts` "answers each batched read exactly as its route does" failed
   in two of four full-file runs and passed alone and in the other two: it compares a socket answer and
   an HTTP answer read moments apart. Not shown to predate the fixes.
-- `workflows.integration.test.ts`'s schedule test calls `subscriptions.tick()`, which fires every due
-  schedule in the shared dev database, the user's own workflows included. It fired none of theirs
-  tonight; it should be scoped to its own workflows.
+- `workflows.integration.test.ts`'s schedule test used to call `subscriptions.tick()`, which fires every
+  due schedule in the shared dev database, the user's own workflows included (it fired none of theirs).
+  It now calls `fireDue([its workflow])` (`d77bbb591`). Every recursive walk over `parent_id` now ends on a
+  cycle (`25b7f7dc3`): `union` for walks that change what they reach, a depth cap only on read-only ones.
 
 **2026-12-14, latest — a security review of everything since 17 September. Nothing was changed.**
 

@@ -48,13 +48,13 @@ decisions are in the ADRs (`c2a8dfda1`).
 | Finding       | Fix                                                                          | Left open                                                            |
 | ------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | H1, M18       | `d9b354624`, `53a876a36`, `74f8087b0`                                        | the desktop and Android `ws` reach users only with a release         |
-| H2            | `9e8dda1cc`; desktop half `9497d07ea`                                        | **the Kotlin is uncompiled** (see below)                             |
+| H2            | `9e8dda1cc`; desktop half `9497d07ea`                                        | built, not yet run on a device (see below)                           |
 | H3            | `1bf75e867`, `756a13913`                                                     | a category shared alone can no longer "check for changes"            |
 | H4            | `3177cc601`; drafts' forms `2129bba4d`; mail drafts M4                       |                                                                      |
 | H5, M12       | `90d4d2353` (migration 0016)                                                 | the UI does not say whom a workflow runs as                          |
 | M1            | `8b61c45f1`; handlers `630538e91`                                            |                                                                      |
 | M2, L18       | `f50ba737c`, `630538e91`, `dd2ebdb1c`                                        |                                                                      |
-| M3            | `373fd9e98`, `9da9c7d9b`                                                     | a few walks in `containers/service/**` rely on the timeout           |
+| M3            | `373fd9e98`, `9da9c7d9b`, `25b7f7dc3`                                        |                                                                      |
 | M4, M5, L22   | `7ddfa84cf`, `9fde16ed6`, `ecd08168b`                                        | a grantee can still discard the owner's drafts upstream              |
 | M6, M7        | `3177cc601` (M6's hunks landed there), `ba5450e9b`, `df7b84080`, `d9b354624` | valid 1 MiB frames are parsed before the per-account budget          |
 | M8, L8        | `9da7d3b8b` (migration 0017), `445bcef9e`; workflows `90d4d2353`             | the push key is not rotated (ADR 0211)                               |
@@ -66,13 +66,12 @@ decisions are in the ADRs (`c2a8dfda1`).
 | M17, M19      | `e1d234fdf`, `26fd30198`                                                     | NetworkPolicies stay off by default; attestation needs a public repo |
 | L3, L47, L48  | `5c315e8ed`, `03fa886c7`, `cc18ca73f`                                        |                                                                      |
 | L31, L34, L39 | `bd5f3ddb0`, `4cd11118a`, `9497d07ea`                                        |                                                                      |
-| L40–L42       | `504cd008e`, `dbc238463`, `e924d7aa9`                                        | uncompiled, as H2                                                    |
+| L40–L42       | `504cd008e`, `dbc238463`, `e924d7aa9`                                        | not yet run on a device, as H2                                       |
 
 Three things need saying plainly.
 
-**The Android half is unbuilt.** H2, M8's phone half and L40 to L42 change Kotlin that has not been
-compiled: the only way to compile it here is a nine-minute Docker build that needs the dev stack stopped.
-It needs that build and a check on a device before an APK goes out.
+**The Android half is built but untried.** H2, M8's phone half and L40 to L42 compile (the debug APK was
+built on 2026-12-15), and none of it has run on a device; it needs that before an APK goes out.
 
 **M16 is mostly settings.** The release job now refuses a tag that is not on `main`, but a tag runs its own
 commit's workflow file, so that stops a mistake and not an attack. What stops an attack is a tag ruleset on

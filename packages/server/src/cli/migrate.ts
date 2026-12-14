@@ -11,7 +11,8 @@ const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url)
 
 async function main(): Promise<void> {
     const config = loadConfig();
-    const { db, close } = createDatabase({ ...config, DATABASE_POOL_MAX: 1 });
+    // No statement limit: an index built over a large table may rightly take longer than a request may.
+    const { db, close } = createDatabase({ ...config, DATABASE_POOL_MAX: 1, DATABASE_STATEMENT_TIMEOUT_MS: 0 });
     try {
         console.log(`Applying migrations from ${migrationsFolder}`);
         await migrate(db, { migrationsFolder });

@@ -70,13 +70,14 @@ export class AclService {
     async resolve(userId: string, containerId: string): Promise<PermissionLevel | undefined> {
         const rows = await this.db.execute<{ owns: boolean | null; level: number | null }>(sql`
             with recursive chain as (
-                select c.id, c.parent_id, c.owner_id
+                select c.id, c.parent_id, c.owner_id, 1 as depth
                 from ${containers} c
                 where c.id = ${containerId}
                 union all
-                select parent.id, parent.parent_id, parent.owner_id
+                select parent.id, parent.parent_id, parent.owner_id, chain.depth + 1
                 from ${containers} parent
                 join chain on parent.id = chain.parent_id
+                where chain.depth < ${maxTreeDepth}
             )
             select
                 bool_or(chain.owner_id = ${userId}) as owns,
@@ -467,15 +468,16 @@ export class AclService {
             created_at: Date;
         }>(sql`
             with recursive chain as (
-                select c.id, c.parent_id, true as is_self
+                select c.id, c.parent_id, true as is_self, 1 as depth
                 from ${containers} c
                 where c.id = ${containerId}
                 union all
-                select parent.id, parent.parent_id, false as is_self
+                select parent.id, parent.parent_id, false as is_self, chain.depth + 1
                 from ${containers} parent
                 join chain on parent.id = chain.parent_id
+                where chain.depth < ${maxTreeDepth}
             )
-            select g.*
+            select distinct g.*
             from chain
             join ${aclGrants} g on g.container_id = chain.id
             where not chain.is_self
@@ -577,13 +579,14 @@ export class AclService {
             ),
             climb as (
                 -- One row per grant, carrying that container's own parent.
-                select granted.id as origin, c.parent_id as next
+                select granted.id as origin, c.parent_id as next, 1 as depth
                 from granted
                 join ${containers} c on c.id = granted.id
                 union all
-                select climb.origin, parent.parent_id
+                select climb.origin, parent.parent_id, climb.depth + 1
                 from ${containers} parent
                 join climb on parent.id = climb.next
+                where climb.depth < ${maxTreeDepth}
             )
             select granted.id as id, granted.level as level
             from granted
@@ -652,13 +655,14 @@ export class AclService {
         );
         const rows = await this.db.execute<{ origin: string }>(sql`
             with recursive up as (
-                select c.id as origin, c.id, c.parent_id
+                select c.id as origin, c.id, c.parent_id, 1 as depth
                 from ${containers} c
                 where c.id in (${list})
                 union all
-                select up.origin, parent.id, parent.parent_id
+                select up.origin, parent.id, parent.parent_id, up.depth + 1
                 from ${containers} parent
                 join up on parent.id = up.parent_id
+                where up.depth < ${maxTreeDepth}
             )
             select distinct origin from up where id = ${containerId}
         `);

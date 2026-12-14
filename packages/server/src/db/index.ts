@@ -22,15 +22,19 @@ export function createDatabase(config: Config) {
     const client = postgres(config.DATABASE_URL, {
         max: config.DATABASE_POOL_MAX,
         onnotice: () => {},
-        // Statement-level safety net. Long analytical work (search, compaction) runs on its own
-        // connection with an explicit override rather than raising this.
+        // Seconds to wait for a connection to open, so an unreachable database fails a request
+        // rather than hanging it.
         connect_timeout: 10,
         connection: {
             // A transaction left open by a leak holds the change feed's ceiling back for as long as it
             // lasts (`ChangeFeed.horizon`, ADR 0135), and every reader's catch-up with it. Nothing the
             // server does waits this long inside a transaction, so past ten minutes idle it is a leak,
             // and Postgres ends the session; postgres.js opens a new one.
-            idle_in_transaction_session_timeout: 600_000
+            idle_in_transaction_session_timeout: 600_000,
+            // A statement that has stopped ending — a walk round a cycle in `parent_id` — is cancelled
+            // rather than left holding its connection until the pool is gone for everybody
+            // (`DATABASE_STATEMENT_TIMEOUT_MS`; 0 is Postgres's own "no limit").
+            statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS
         }
     });
 

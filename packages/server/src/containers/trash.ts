@@ -244,7 +244,8 @@ export class TrashService {
         const rows = await this.deps.db.execute<{ n: number }>(sql`
             with recursive subtree as (
                 select id from ${containers} where id = ${containerId}
-                union all
+                -- union, not union all, so a cycle in parent_id ends the walk (review M3).
+                union
                 select c.id from ${containers} c join subtree on c.parent_id = subtree.id
             )
             select (count(*) - 1)::int as n from subtree

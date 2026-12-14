@@ -42,6 +42,17 @@ const configSchema = z
 
         DATABASE_URL: z.string().min(1),
         DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
+        /**
+         * The longest one statement may run on the pool, in milliseconds; `0` turns the limit off.
+         *
+         * A backstop, not a budget (14 December review, M3): a request's statements take milliseconds,
+         * and the one that does not is a walk that has stopped ending — a cycle in `parent_id` — holding a
+         * pool connection until there are none left for anybody. A minute is far past anything the
+         * server legitimately does in one statement. `npm run db:migrate` turns it off for itself, since
+         * an index built over a large table can rightly take longer; the backup is the CNPG cluster's
+         * own and never comes through this pool.
+         */
+        DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).default(60_000),
 
         REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
 

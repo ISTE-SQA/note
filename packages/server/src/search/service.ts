@@ -1,6 +1,6 @@
 import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchResponse } from "@note/protocol";
 import { eq, sql, type SQL } from "drizzle-orm";
-import type { AclService } from "../containers/acl.js";
+import { maxTreeDepth, type AclService } from "../containers/acl.js";
 import { shownCreatedAt, shownUpdatedAt } from "../containers/dates.js";
 import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
@@ -764,7 +764,8 @@ export class SearchService {
             cte: sql`
                 subtree as (
                     select c.id from ${containers} c where c.id = ${containerId}::uuid
-                    union all
+                    -- union, not union all, so a cycle in parent_id ends the walk (review M3).
+                    union
                     select child.id from ${containers} child join subtree on child.parent_id = subtree.id
                 )
             `,
@@ -858,6 +859,7 @@ export class SearchService {
                 select up.origin, parent.id, parent.parent_id, parent.title, parent.type, up.depth + 1
                 from ${containers} parent
                 join up on parent.id = up.parent_id
+                where up.depth + 1 < ${maxTreeDepth}
             )
             select origin, id, title, type, depth from up where depth > 0 order by origin, depth desc
         `);

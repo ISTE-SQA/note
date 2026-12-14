@@ -1,0 +1,1 @@
+CREATE INDEX "notification_container_idx" ON "notification" USING btree ("container_id");

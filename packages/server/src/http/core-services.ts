@@ -166,7 +166,7 @@ export function buildReadServices(
     data: DataServices,
     late: LateBound
 ) {
-    const { acl, blobService, containerTypes, pluginRegistry, jobs } = data;
+    const { acl, blobService, containerService, containerTypes, pluginRegistry, jobs } = data;
     const search = buildSearchServices(server, db, data, late);
     const exportService = new ExportService(
         db,
@@ -180,6 +180,8 @@ export function buildReadServices(
     );
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
+    // A destroying delete cascades the notifications about it away; this is who it tells (2026-12-14).
+    containerService.attachNotifications(notificationService);
     // Pushes to phones (ADR 0211). Off, not failed, without a service account: devices still register.
     const account = serviceAccount(config);
     const pushService = new PushService(

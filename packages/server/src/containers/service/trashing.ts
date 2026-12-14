@@ -33,7 +33,7 @@ import type { ContainerChangeEvent } from "../service.js";
  * person made one at a time, so this is not approached by anything ordinary; past it the rest are
  * logged and left to the next catch-up, rather than becoming an event storm on every socket.
  */
-export const collateralLimit = 500;
+const collateralLimit = 500;
 
 /**
  * A row a trash or restore wrote that a reader of the subject alone would not hear about. A type

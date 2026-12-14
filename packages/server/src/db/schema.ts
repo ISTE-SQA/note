@@ -1046,6 +1046,9 @@ export const notifications = pgTable(
             .where(sql`dedupe_key is not null`),
         // The centre lists one user's notifications newest first; the badge counts the unread ones.
         index("notification_user_created_idx").on(table.userId, table.createdAt),
+        // A destroying delete asks who holds a notification about its rows, and the cascade then
+        // deletes them: both by container, which was a scan of every notification (2026-12-14).
+        index("notification_container_idx").on(table.containerId),
         index("notification_user_unread_idx")
             .on(table.userId)
             .where(sql`read_at is null`)

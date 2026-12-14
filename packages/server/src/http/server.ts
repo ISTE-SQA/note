@@ -86,6 +86,11 @@ export async function registerHttpPlugins(server: FastifyInstance, config: Confi
 
     await server.register(websocket, {
         options: {
+            /*
+             * For binary CRDT updates, and for the whole server: `ws` has no per-connection setter.
+             * Text frames are held to far less before they are parsed — 16 KiB until a hello is
+             * accepted, this file's `bodyLimit` after (`ws/frame-guard.ts`).
+             */
             maxPayload: 8 * 1024 * 1024,
             /*
              * **The socket is compressed too**, when the far end asks — and both ends of every

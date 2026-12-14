@@ -120,8 +120,14 @@ question and goes to the server.
   is sent a live frame with their row and `documents: [{ containerId, kind: "content" }]`. Another
   instance's settle crosses the bus. A service's write and somebody typing are the same event.
 - **A catch-up the settle window cut short is finished** (`followUpOnTheTail`): once the window has
-  passed, the connection is caught up again from where it stopped, once. Without it, a folder made just
-  before the app connected was missing from a level the copy now answered whole.
+  passed, the connection is caught up again from where it stopped. Without it, a folder made just
+  before the app connected was missing from a level the copy now answered whole. It repeats, at most
+  ten windows, until the connection's watermark reaches the newest number drawn when it asked, since
+  a writer held open keeps the feed below it ([0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md) §3).
+- **Notification mutes and a file's safety flag reach a person's other windows**:
+  `notify/notificationMutesChanged` (the whole set, coalesced 1 s) and `notify/blobSafetyChanged` (to
+  the person who changed it). The shell adopts the mutes and re-emits `blob.safetyChanged` to plugins.
+  Another reader of the same file still sees the old flag until their next read.
 
 ### 5. A window hears of a change only once the copy has it
 
@@ -154,6 +160,17 @@ for the copy once per connection.
   in the open folder, and an open chat room had a hole where the gap's messages should be. The tab
   never sends one on its first connection. The desktop app's process sends no `position`, and drops a
   window's `containersSince`, so its windows are unchanged.
+- **A plugin service catches up too** (2026-12-14). `serviceWelcome` and a service's `pong` carry
+  `position`. The SDK (`plugin-sdk-server/src/catch-up.ts`) sends `serviceCatchUp {since, ageMs}` on
+  its next socket, from the last position it heard; after a `resync` (4005) close, from the newest one
+  heard before the gap began. The gateway answers once per socket with `serviceChanges`
+  (`ws/service-catch-up.ts`): one `containerChanged` per row of the service's types (or a child type
+  both manifests name) changed past `since`, oldest first, at most 2,000. The kind is read off the
+  row: `deleted` in the trash, `created` when younger than `ageMs` plus the settle window, `updated`
+  otherwise. They reach the handlers marked `replayed`, one at a time; delivery is at least once. A
+  container destroyed outright is not replayed, as it is never pushed to a service live. A bus gap
+  therefore closes service sockets with `resync` as well. Before this, mail's Drafts index and the
+  upstream drafts mailbox, kept by events alone, missed every draft made or discarded in a gap.
 - **The same question at the same moment is one request** (`lib/shared-read.ts`); nothing is kept once
   answered. `refreshLevel`, `refreshRoots`, `refreshRows`, `lib/copy-first.ts` and the plugin API's
   `onUpdate` are gone; a plugin passing `onUpdate` is answered once.
@@ -199,3 +216,4 @@ for the copy once per connection.
 - 2026-09-29 — A blob's source is answered from the kept server answer while connected, while the copy still holds the container it names; kept `null`s are let go of when a share appears.
 - 2026-12-14 — A browser tab catches up after a dropped socket from the `position` its `welcome`/`pong` named; destroyed containers are announced to readers of their parent.
 - 2026-12-14 — A browser tab re-asks the rows held beneath a container on `aclChanged` or `moved`, through the batch route; a `resync` close (4005) rewinds the tab's resume position to before the gap and reconnects at once.
+- 2026-12-14 — Plugin services catch up after a reconnect or a bus gap (`serviceCatchUp`/`serviceChanges`), and get `resync` closes too. Mutes and blob safety reach a person's other windows. The tail follow-up repeats until it reaches where the feed stood.

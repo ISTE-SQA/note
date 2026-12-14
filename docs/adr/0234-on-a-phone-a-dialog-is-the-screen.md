@@ -65,5 +65,11 @@ already become sheets this way (`note-phone-sheet`).
   and did not fit a 360px phone even full screen, and a desktop dialog now fits nine.
 - Not covered: popovers (they are capped by reka's available width and were judged low-risk), and
   `ContainerPickerDialog`, which uses reka directly with no `data-slot` and already sizes itself by
-  the viewport. `SimulateTriggerDialog` has an unbounded `ScrollArea` that can overflow on the
-  desktop; it is fixed on the phone by this rule, and still open on the desktop.
+  the viewport. `SimulateTriggerDialog`'s list now shrinks to the space left in the dialog on the
+  desktop too.
+- `ConfigureContainerDialog` replaced `data-slot="dialog-content"` with a value of its own, so the rule
+  never reached it until that became a `data-testid`. A dialog must keep reka's `data-slot`.
+
+## History
+
+- 2026-12-14 — Configure takes the whole screen too (it had overwritten `data-slot`); Simulate trigger is bounded on the desktop; New discussion and the slash-command form measured at 390, 360 and 1280.

@@ -68,10 +68,19 @@ filtered it — the documents that moved, the ids `removed`, the next watermark 
   costs one request per 500 changes.
 - **Filtering happens after the scan and does not hold the watermark back**, or an account that can
   read nothing of a busy region would be stuck behind it for ever.
-- **The watermark never passes a row younger than `CHANGE_SETTLE_SECONDS`** (60; 2 in development, 0
-  in tests). A sequence has gaps, and `rev = 100` can commit after 101; a reader storing 101 would never
-  see 100, and for a removal that is permanent. A transaction now has to outlive the margin _and_
-  interleave to slip through. An answer that stops a minute short of now is complete, not truncated.
+- **The watermark never passes a writer still in flight.** A sequence has gaps, and `rev = 100` can
+  commit after 101; a reader storing 101 would never see 100, and for a removal that is permanent.
+  `nextval` holds a lock on `note_change_seq` until its transaction ends, so `pg_locks` names every open
+  transaction holding a number and `pg_stat_activity.xact_start` says when it began. The sequence is
+  uncached and every row's time is `clock_timestamp()` taken with its number, so a committed row
+  written before the oldest such start is below everything in flight: the ceiling is the highest such
+  row, kept monotonic per process (`ChangeFeed.horizon`). A compacted document's snapshot is a side too,
+  its `through_seq` standing for the updates it folded. A holder whose start cannot be seen (another
+  database role without `pg_read_all_stats`, a prepared transaction) holds the feed at its last answer.
+  The pool ends a session idle in a transaction for ten minutes, so a leak cannot hold it for ever.
+  `CHANGE_SETTLE_SECONDS` (60; 2 in development, 0 in tests) is kept only as the lag every position
+  keeps behind now, which bus-gap recovery and the service catch-up rely on. An answer that stops
+  short of now is complete, not truncated.
 - **`ChangeFeed.now()`** is the lowest settled ceiling over the three sides, from committed maxima and
   never the sequence's `last_value`. **A fully settled side answers `Infinity`**, floored by the highest
   number that exists: a quiet `crdt_update` once dragged every watermark 190,000 revisions back, and
@@ -319,3 +328,4 @@ be trusted.
 - 2026-11-19 — The walk reads on the app's socket (ADR 0138); the budget it spends comes in the answer's `rate`.
 - 2026-12-14 — The feed's rows carry `sourceCreatedAt`/`sourceUpdatedAt` (they were `null`, overwriting the true dates on every catch-up); the settled ceiling is the highest settled revision below the oldest young one, never a number an in-flight transaction holds; documents are read from snapshots' `through_seq` as well as the update log, in clock order, so compaction no longer erases them from the feed.
 - 2026-12-14 — Every wire `Container` carries an optional `rev`, and readers (the browser cache, the desktop copy) keep the higher of two. The settle window measures from the row's write time (`clock_timestamp()`, migration 0014), not its transaction's start; a revision held uncommitted longer than the window still escapes, and the real fix would be a per-row xid against the reader's snapshot. Blob changes are announced per transaction, after its commit. A trash or restore announces its collateral (links from outside the subtree, rows with their own grant; at most 500) and a re-homing restore emits `restored` after `moved`. The projection announces order-only changes as `updated`, for levels whose order changed. A destroyed container's cascaded notifications are announced as removed. A Redis bus gap closes user sockets with 4005 (reason: milliseconds lost) so each catches up; plugin services are not closed. `TreeService.rebuild` stays unannounced. On the desktop: walk pages are relayed to windows while the socket is down, the access sweep also runs after a walk pass when offline, and ids a batch re-read drops are relayed as `unreadable`.
+- 2026-12-14 — The settled ceiling is drawn below the oldest writer still in flight (`pg_locks` on `note_change_seq`), not by age; a holder whose start cannot be seen holds the feed. The tail follow-up repeats (at most ten windows) until the connection reaches where the feed stood when it asked. On the desktop, a share gained or lost while the socket is down reaches the windows (`readChanged: "shares"`, and what it forgot as `unreadable`); the access sweep also runs when HTTP answers and the socket has been down a minute; offline search titles follow the rev-guarded container row, from a harvest and from a push.

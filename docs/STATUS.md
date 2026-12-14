@@ -2,6 +2,67 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, after that — the "still open" list of the entry below, closed.** Six agents in
+parallel again, then fixes for what they found. Every fix has a test that fails without it.
+
+- **The feed never passes a writer still in flight** (`bc5a4f54b`, ADR 0103 §3). The ceiling is drawn
+  below the oldest open transaction holding a `note_change_seq` number (`pg_locks`, with its
+  `xact_start`), not by age, so a revision held uncommitted past 60 s is no longer skipped. No
+  migration. A deployment where something writes under another database role must grant
+  `pg_read_all_stats`, or the feed holds still while that writer is open. Do not give the sequence a
+  cache. Follow-ups (`e91f60f31`): the tail follow-up now repeats until the connection reaches where
+  the feed stood when it asked (at most ten windows), and the pool ends a session idle in a transaction
+  for ten minutes. The ceiling also counts compacted documents' snapshots (`29460bbeb`); without that,
+  a document edited last and then compacted was never reported until something else changed.
+- **Plugin services catch up after a reconnect or a bus gap** (`cc1f7c30d`, ADR 0135 §6), so mail's
+  Drafts index no longer misses drafts made or discarded during a gap.
+- **Notification mutes and blob safety reach the other windows** (`85d916ae0`). Blob safety reaches
+  only the person who changed it.
+- **Server events** (`917b60d51`, `cca88d89e`, `875125579`):
+  - A section or code block typed away goes through `demolition.ts`, so its notifications are
+    announced as removed and links to it are cleaned up.
+  - One action fires one `container.changed` run, and a reorder among the same siblings fires none
+    (ADR 0037).
+  - A stored render touches its container.
+- **Three tree-settle races, found behind the flaky tests** (`b3835c4a8`, `4c5bd8024`):
+  - A settle detached a container created while it read the region (node placed, row not yet in), for
+    good.
+  - A settle landing inside a REST restore restored the whole subtree, resurrecting a child trashed
+    earlier: `trash.integration` "does not resurrect…" failed about half the time, before this round
+    too.
+  - A settle landing between a server write's document and columns repeated its event, so a restore
+    started a workflow twice. `TreeService.hold` keeps a settle off a container mid-write; the
+    reconciler's column write is a compare-and-set. Per process: another instance's settle can still
+    double an event, never a row.
+  - The projection and tree tests now drain the tree settle between edits (`e90727edb`).
+- **Desktop** (`3e9d81e50`, `cc2411919`, `f2316f8aa`, `92d8e5fd7`; needs a desktop release):
+  - A share gained or lost while the socket is down reaches the windows.
+  - The access sweep runs when HTTP answers and the socket has been down a minute.
+  - Offline search takes its title from the rev-guarded container row, from a harvest and from a push.
+    A pushed rename used to be findable only under its old name until the next harvest.
+- **Client** (`a738865c5`, `a3377c275`, `8521839bf`, `fbc09c795`):
+  - The composer's To and Cc lines grow to show every receiver. An echo of an older draft save no
+    longer puts back a line already changed.
+  - Simulate trigger is bounded on the desktop.
+  - Configure takes the whole screen on a phone; it had overwritten reka's `data-slot`.
+  - The sidebar's pinned rows no longer draw over a plugin's dialog backdrop.
+- `workflows.integration` "names the workflow as the source…" took 7.5 s against a 5 s timeout on
+  every run: two notifying runs, each waiting out its held push (3 s, `981ec4b1e`). It now has 30 s
+  (`d8f66ebdd`).
+- **Checks:** typecheck, lint, knip and jscpd pass, and format is clean outside `.measure/`. Client,
+  SDK, mail, protocol and the touched desktop suites: 1,370 tests passed, run file by file where load
+  timed them out. The 22 server suites this round touched, one file at a time: 333 tests passed after
+  `29460bbeb`. In a run beside the client suites, about forty server tests hit the 5 s timeout, and
+  two blob tests did once more in the serial run. Each passes alone in under a second. That is load,
+  not a fault.
+- **Still open:**
+  - Blob safety is not pushed to other readers of the same file.
+  - A container destroyed outright is not replayed to plugin services (nor pushed to them live).
+  - `TreeService.hold` is per process.
+  - The composer's address line is text, not chips: Backspace deletes a character, not a receiver.
+  - `test:offline` was not run for the desktop changes (the harness fakes the shares answer and has
+    no `AccessSweep`).
+
 **2026-12-14, last — the rest of the propagation audit, done by six agents in parallel.** Every
 fix has a test that fails without it; most were also probed live on the dev stack. The "Open" lists
 in the entry below are now mostly closed:

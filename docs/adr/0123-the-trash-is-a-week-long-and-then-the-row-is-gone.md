@@ -153,3 +153,4 @@ always refused one; the reconciler reverts a peer's placement under one).
   climbs and descends only as far as its delete, a region-top sweep, a purge that rescues (was ADR 0123).
 - 2026-09-06 — `purge-trash --all`, which ignored the
   retention window for a trash older than the idea of one, removed for 1.0.0 ([0130](0130-one-point-zero-is-the-floor.md)).
+- 2026-12-14 — A restore a tree settle carries out (a peer's, or one landing inside a REST restore) takes back only the rows carrying the subject's own stamp, like a REST restore; it took the whole subtree and resurrected a child trashed earlier. A server write holds its container against a settle until its columns are written (`TreeService.hold`), and a section or code block typed away is destroyed through `demolition.ts` like any other container.

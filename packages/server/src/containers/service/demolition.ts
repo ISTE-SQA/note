@@ -74,20 +74,25 @@ export async function purgeRegion(
      * remove. Anything trashed *below* a rescued row goes up with it and becomes the top of its
      * own trashed region, which the sweep collects on its own clock.
      *
-     * `depth = 0 or deleted_at is not null` is the whole of it: descend from the subject whatever
+     * `id = subject or deleted_at is not null` is the whole of it: descend from the subject whatever
      * state it is in — an `immediate` delete's subject is alive by definition — and thereafter only
      * through rows that are in the trash.
+     *
+     * **`union`, and no depth column**, so a cycle in `parent_id` ends the walk (review M3): every
+     * row is a function of its id, so a row met twice is identical and dropped. A depth column would
+     * make each lap distinct, and a cap on it would leave a deep region half purged. The subject is
+     * told apart by its id rather than by a depth of zero for the same reason.
      */
     const rows = await db.execute<{ id: string; parent_id: string | null; live: boolean }>(sql`
         with recursive subtree as (
-            select id, parent_id, deleted_at, 0 as depth from ${containers} where id = ${containerId}
-            union all
-            select c.id, c.parent_id, c.deleted_at, subtree.depth + 1
+            select id, parent_id, deleted_at from ${containers} where id = ${containerId}
+            union
+            select c.id, c.parent_id, c.deleted_at
             from ${containers} c
             join subtree on c.parent_id = subtree.id
-            where subtree.depth = 0 or subtree.deleted_at is not null
+            where subtree.id = ${containerId} or subtree.deleted_at is not null
         )
-        select id, parent_id, (depth > 0 and deleted_at is null) as live from subtree
+        select id, parent_id, (id <> ${containerId} and deleted_at is null) as live from subtree
     `);
 
     const doomed = rows.filter((row) => !row.live);

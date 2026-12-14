@@ -13,12 +13,18 @@ import { badRequest } from "../../http/errors.js";
  * write, beside it.
  */
 
-/** Refuses a move whose new parent is the container itself or one of its descendants. */
+/**
+ * Refuses a move whose new parent is the container itself or one of its descendants.
+ *
+ * The climb is `union`, not a depth cap: a row met twice is a cycle already in the columns (review
+ * M3), and the walk ends there, while a legitimately deep chain is still climbed to its root — a cap
+ * would let a move into a descendant further down than the cap through.
+ */
 export async function assertNotInOwnSubtree(tx: Transaction, containerId: string, parentId: string): Promise<void> {
     const ancestry = await tx.execute<{ id: string }>(sql`
         with recursive chain as (
             select id, parent_id from ${containers} where id = ${parentId}
-            union all
+            union
             select c.id, c.parent_id from ${containers} c join chain on c.id = chain.parent_id
         )
         select id from chain where id = ${containerId}
@@ -28,12 +34,15 @@ export async function assertNotInOwnSubtree(tx: Transaction, containerId: string
     }
 }
 
-/** Sets `root_id` on a container and every row beneath it. */
+/**
+ * Sets `root_id` on a container and every row beneath it. The walk down is `union`, so a cycle in
+ * `parent_id` ends it (review M3) and no depth cap leaves a deep subtree half re-rooted.
+ */
 export async function rerootSubtree(tx: Transaction, containerId: string, rootId: string): Promise<void> {
     await tx.execute(sql`
         with recursive subtree as (
             select id from ${containers} where id = ${containerId}
-            union all
+            union
             select c.id from ${containers} c join subtree on c.parent_id = subtree.id
         )
         update ${containers} set root_id = ${rootId}

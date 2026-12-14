@@ -1,9 +1,14 @@
 import { ContainerTree } from "@note/container-model";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
+import type { SecretStore } from "../src/containers/secrets.js";
 import type { ContainerService } from "../src/containers/service.js";
+import { forgetSecrets } from "../src/containers/service/credentials.js";
+import { purgeRegion } from "../src/containers/service/demolition.js";
+import { assertNotInOwnSubtree, rerootSubtree } from "../src/containers/service/placement.js";
+import { restoreSubtree, trashSubtree } from "../src/containers/service/trashing.js";
 import type { TreeService } from "../src/containers/tree.js";
 import type { CrdtService } from "../src/crdt/service.js";
 import { loadConfig, type Config } from "../src/config.js";
@@ -619,6 +624,52 @@ describe("a peer's placement cannot close a cycle (14 December review, M3)", () 
             await db.update(containers).set({ parentId: rootId }).where(eq(containers.id, left));
             await db.update(containers).set({ parentId: rootId }).where(eq(containers.id, right));
             await db.delete(aclGrants).where(eq(aclGrants.containerId, left));
+        }
+    });
+
+    /*
+     * The walks in `containers/service/**` and the workflows' restore hook, which the timeout alone
+     * used to end. Each would run for ever on this cycle; ten seconds is ample for all of them here.
+     */
+    it("ends every walk down a cycle that is already in the columns", { timeout: 10_000 }, async () => {
+        const left = await makeDirectory(rootId, "DownLoopLeft");
+        const right = await makeDirectory(rootId, "DownLoopRight");
+        const outside = await makeDirectory(rootId, "DownLoopOutside");
+        await crdt.settleNow(rootId, "tree");
+        const forgotten: string[] = [];
+        const store = {
+            forget: async (ids: readonly string[]) => {
+                forgotten.push(...ids);
+                return 0;
+            }
+        } as unknown as SecretStore;
+        const workflows = app.server.workflows as unknown as { resubscribeUnder(id: string): Promise<void> };
+        try {
+            await db.update(containers).set({ parentId: right }).where(eq(containers.id, left));
+            await db.update(containers).set({ parentId: left }).where(eq(containers.id, right));
+
+            await db.transaction(async (tx) => {
+                await assertNotInOwnSubtree(tx, outside, left);
+                await expect(assertNotInOwnSubtree(tx, right, left)).rejects.toThrow(/own subtree/);
+            });
+            await db.transaction((tx) => rerootSubtree(tx, left, rootId));
+            await forgetSecrets(db, app.log, store, left);
+            expect(new Set(forgotten)).toEqual(new Set([left, right]));
+            await workflows.resubscribeUnder(left);
+
+            await trashSubtree(db, app.log, left, new Date());
+            expect((await columns(right)).deletedAt).not.toBeNull();
+            const { doomed, rescued } = await purgeRegion(db, left);
+            expect(new Set(doomed.map((row) => row.id))).toEqual(new Set([left, right]));
+            expect(rescued).toEqual([]);
+            await restoreSubtree(db, app.log, left, "own");
+            expect((await columns(left)).deletedAt).toBeNull();
+            expect((await columns(right)).deletedAt).toBeNull();
+        } finally {
+            await db
+                .update(containers)
+                .set({ parentId: rootId, deletedAt: null })
+                .where(inArray(containers.id, [left, right]));
         }
     });
 });

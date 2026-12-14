@@ -75,7 +75,9 @@ export async function forgetSecrets(
     const rows = await db.execute<{ id: string }>(sql`
         with recursive subtree as (
             select id from ${containers} where id = ${containerId}
-            union all
+            -- union, not union all, so a cycle in parent_id ends the walk (review M3); no depth cap,
+            -- which would leave the credentials of whatever lies below it alive.
+            union
             select c.id from ${containers} c join subtree on c.parent_id = subtree.id
         )
         select id from subtree

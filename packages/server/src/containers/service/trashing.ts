@@ -59,7 +59,9 @@ export async function trashSubtree(
     const rows = await db.execute<CollateralRow>(sql`
         with recursive subtree as (
             select id from ${containers} where id = ${containerId}
-            union all
+            -- union, not union all, so a cycle in parent_id ends the walk (review M3); no depth cap,
+            -- which would leave a deep subtree half in the trash.
+            union
             select c.id from ${containers} c join subtree on c.parent_id = subtree.id
         ),
         marked as (
@@ -99,7 +101,8 @@ export async function restoreSubtree(
     const rows = await db.execute<CollateralRow>(sql`
         with recursive subtree as (
             select id, deleted_at from ${containers} where id = ${containerId}
-            union all
+            -- union, as in trashSubtree: a row met twice is the same (id, deleted_at) pair.
+            union
             select c.id, c.deleted_at from ${containers} c join subtree on c.parent_id = subtree.id
         ),
         restoring as (

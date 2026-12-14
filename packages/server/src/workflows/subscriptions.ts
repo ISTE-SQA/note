@@ -352,6 +352,25 @@ export class WorkflowSubscriptions {
      * repeating jobs in it is three things to notice have stopped.
      */
     async tick(): Promise<{ fired: number; swept: number }> {
+        const fired = await this.fireDue();
+        const swept = await this.deps.runner.sweep();
+        await this.deps.db
+            .delete(workflowTriggerDeliveries)
+            .where(lt(workflowTriggerDeliveries.createdAt, new Date(Date.now() - dedupeWindowMs)));
+
+        return { fired, swept };
+    }
+
+    /**
+     * Starts every schedule that is due and moves each one's next time on; resolves to how many runs
+     * started. The schedule half of {@link tick}, which fires them all. `workflowIds` narrows it to
+     * those workflows — for a test, which runs against a database other people's schedules live in
+     * and must not fire theirs (an empty list fires nothing).
+     */
+    async fireDue(workflowIds?: readonly string[]): Promise<number> {
+        if (workflowIds?.length === 0) {
+            return 0;
+        }
         const now = new Date();
         const due = await this.deps.db
             .select()
@@ -360,7 +379,8 @@ export class WorkflowSubscriptions {
                 and(
                     eq(workflowTriggers.triggerId, "schedule"),
                     isNotNull(workflowTriggers.dueAt),
-                    lte(workflowTriggers.dueAt, now)
+                    lte(workflowTriggers.dueAt, now),
+                    workflowIds ? inArray(workflowTriggers.workflowId, [...workflowIds]) : undefined
                 )
             );
 
@@ -392,13 +412,7 @@ export class WorkflowSubscriptions {
                 );
             }
         }
-
-        const swept = await this.deps.runner.sweep();
-        await this.deps.db
-            .delete(workflowTriggerDeliveries)
-            .where(lt(workflowTriggerDeliveries.createdAt, new Date(Date.now() - dedupeWindowMs)));
-
-        return { fired, swept };
+        return fired;
     }
 
     /** Whether this trigger is one a plugin service may claim. See {@link TriggerDefinition.external}. */

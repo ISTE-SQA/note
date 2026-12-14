@@ -781,8 +781,10 @@ describe("a schedule fires with no browser open", () => {
             .set({ dueAt: new Date(Date.now() - 60_000) })
             .where(sql`workflow_id = ${workflowId}`);
 
-        const { fired } = await app.server.workflows.subscriptions.tick();
-        expect(fired).toBeGreaterThanOrEqual(1);
+        // Only this workflow's schedules: `tick` fires every due schedule in the database, and the
+        // database is shared with whoever is using the dev instance.
+        const fired = await app.server.workflows.subscriptions.fireDue([workflowId]);
+        expect(fired).toBe(1);
         await app.server.jobs.idle();
 
         const runs = await db
@@ -801,7 +803,7 @@ describe("a schedule fires with no browser open", () => {
         expect(subscription?.dueAt?.getTime()).toBeGreaterThan(Date.now());
 
         // And a second tick with nothing due starts nothing.
-        expect((await app.server.workflows.subscriptions.tick()).fired).toBe(0);
+        expect(await app.server.workflows.subscriptions.fireDue([workflowId])).toBe(0);
         await app.server.jobs.idle();
         expect(
             await db

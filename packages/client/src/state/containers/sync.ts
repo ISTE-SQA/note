@@ -189,7 +189,7 @@ function relink(row: Container, previousParentId: string | null, wasKnown: boole
  * arrives as an id missing from the map. A request that fails outright forgets **nothing**: a network
  * that dropped again mid-reconnect says nothing about who may read what.
  */
-async function refreshAll(ids: readonly string[]): Promise<void> {
+async function refreshAll(ids: readonly string[], why = "after reconnecting"): Promise<void> {
     if (ids.length === 0) {
         return;
     }
@@ -197,7 +197,7 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
     try {
         found = await api.getContainers(ids, { background: true, chunk: REFRESH_CHUNK });
     } catch (error) {
-        logger.warn("could not refresh the tree after reconnecting", error);
+        logger.warn(`could not refresh the tree ${why}`, error);
         return;
     }
     for (const id of ids) {
@@ -224,8 +224,68 @@ connection.on((message) => {
         if (message.parentId) {
             forgetReads(`children:${message.parentId}:`);
         }
+        if (message.change === "aclChanged" || message.change === "moved") {
+            recheckBeneath(message.containerId);
+        }
     }
 });
+
+/**
+ * **A grant reaches everything beneath it, and the push carries only the container it is on.**
+ *
+ * `permission` on a row is the reader's, inherited down the tree, and a grant changed on a folder is
+ * announced with that folder's row alone (ADR 0103) — so a share widened from view to edit left every
+ * open view of its children read-only until a reload (2026-12-14). A move into or out of a shared
+ * folder is the same change by another road. So the rows held beneath it are asked again, through the
+ * batch route `refreshAll` uses: one that answers is the reader's level now, one that does not is no
+ * longer theirs and is dropped.
+ *
+ * Coalesced over {@link RECHECK_DELAY_MS}, because grants arrive in bursts — a share dialog saving a
+ * list of people is one change per person — and the descendants are worked out when it fires, so a
+ * row that arrived in the meantime is asked about too. Background priority: nothing waits on it.
+ */
+function recheckBeneath(containerId: string): void {
+    toRecheckBeneath.add(containerId);
+    recheckTimer ??= setTimeout(() => {
+        recheckTimer = undefined;
+        const ids = heldBeneath(toRecheckBeneath);
+        toRecheckBeneath.clear();
+        void refreshAll(ids, "after a grant changed above it");
+    }, RECHECK_DELAY_MS);
+}
+
+/** The ids of every row held below any of `tops`, walked through the cache's `parentId`s, tops excluded. */
+function heldBeneath(tops: ReadonlySet<string>): string[] {
+    const children = new Map<string, string[]>();
+    for (const container of containersById.values()) {
+        if (container.parentId !== null) {
+            const siblings = children.get(container.parentId);
+            if (siblings) {
+                siblings.push(container.id);
+            } else {
+                children.set(container.parentId, [container.id]);
+            }
+        }
+    }
+    const found = new Set<string>();
+    const stack = [...tops];
+    while (stack.length > 0) {
+        for (const child of children.get(stack.pop()!) ?? []) {
+            if (!found.has(child) && !tops.has(child)) {
+                found.add(child);
+                stack.push(child);
+            }
+        }
+    }
+    return [...found];
+}
+
+/** Containers whose grants changed since the last re-check fired. See {@link recheckBeneath}. */
+const toRecheckBeneath = new Set<string>();
+/** The pending re-check of what is held beneath them. */
+let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long a burst of grant changes is gathered before what is beneath them is asked about once. */
+const RECHECK_DELAY_MS = 250;
 
 /** The container ids whose levels are drawn open somewhere, whichever of the three trees opened them. */
 function openLevels(): Set<string> {
@@ -339,6 +399,9 @@ const REFRESH_CHUNK = 20;
  */
 export function resetContainers(): void {
     clearTimeout(orphanSweep);
+    clearTimeout(recheckTimer);
+    recheckTimer = undefined;
+    toRecheckBeneath.clear();
     containersById.clear();
     childIds.clear();
     rootIds.value = [];

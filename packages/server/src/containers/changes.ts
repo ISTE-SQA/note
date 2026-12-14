@@ -839,6 +839,7 @@ function rowToContainer(row: ContainerColumns): ContainerRow {
         ownerId: row.owner_id,
         config: row.config,
         linkTargetId: row.link_target_id,
+        rev: Number(row.rev),
         createdAt: asDate(row.created_at),
         updatedAt: asDate(row.updated_at),
         sourceCreatedAt: row.source_created_at ? asDate(row.source_created_at) : null,

@@ -10,9 +10,7 @@ import {
     type AgentModel,
     type WorkflowCatalogue,
     type WorkflowContainerType,
-    type WorkflowNodeTemplate,
-    type WorkflowRun,
-    type WorkflowRunPage
+    type WorkflowNodeTemplate
 } from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
@@ -30,6 +28,7 @@ import WorkflowNodeCard from "../components/WorkflowNodeCard.vue";
 import { flowEdges, flowNodes } from "../lib/canvas";
 import { elkLayout, type MeasuredNode } from "../lib/layout";
 import { registerGraph } from "../lib/graphs";
+import { useRunHistory } from "../lib/useRunHistory";
 import { useWorkflowGraph } from "../lib/useWorkflowGraph";
 import "@vue-flow/core/dist/style.css";
 import "../style.css";
@@ -119,7 +118,8 @@ const models = ref<AgentModel[]>([]);
  * node, and the planner — which checks a placement against the containment rules they carry.
  */
 const containerTypes = ref<WorkflowContainerType[]>([]);
-const runs = ref<WorkflowRun[]>([]);
+/** The run history, kept current by the runner's announcements (`lib/useRunHistory.ts`). */
+const { runs, load: loadRuns } = useRunHistory(props.ctx, containerId, quoted);
 const selectedRunId = ref<string>();
 const selectedNodeId = ref<string>();
 /**
@@ -301,21 +301,6 @@ async function loadCatalogue(): Promise<void> {
     }
 }
 
-async function loadRuns(): Promise<void> {
-    // A quoted graph has no Runs tab to put them in, and this one polls.
-    if (quoted) {
-        return;
-    }
-    try {
-        const answer = await props.ctx.core.request<WorkflowRunPage>(
-            `/api/workflows/${encodeURIComponent(containerId.value)}/runs?limit=20`
-        );
-        runs.value = answer.runs;
-    } catch (error) {
-        props.ctx.log.warn("could not load the workflow's runs", { error: describe(error) });
-    }
-}
-
 watch(
     containerId,
     () => {
@@ -328,21 +313,6 @@ watch(
     },
     { immediate: true }
 );
-
-/**
- * Polling, and only while a run is unfinished.
- *
- * A run is background work with no socket of its own — the `agent` channel carries a *chat's* turn,
- * and a workflow has no chat. A channel for this is the right answer eventually; a five-second poll
- * that stops the moment nothing is running is the honest small version, and it costs nothing on a
- * canvas nobody has run.
- */
-const poll = window.setInterval(() => {
-    if (runs.value.some((run) => run.state === "running" || run.state === "awaiting")) {
-        void loadRuns();
-    }
-}, 5000);
-onBeforeUnmount(() => window.clearInterval(poll));
 
 // --- the canvas -----------------------------------------------------------------------------------
 

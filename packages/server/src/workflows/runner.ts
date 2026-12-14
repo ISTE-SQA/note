@@ -28,7 +28,7 @@ import type { ApprovalService } from "../agent/approvals.js";
 import type { LlmProvider } from "../agent/provider.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { workflowRunNodes, workflowRuns } from "../db/schema.js";
+import { containers, workflowRunNodes, workflowRuns } from "../db/schema.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 import type { NotificationService } from "../shell/notifications.js";
@@ -172,6 +172,7 @@ export class WorkflowRunner {
             created: [],
             pullsSpent: 0
         });
+        await this.announceRuns(options.workflowId);
 
         if (planned.fatal) {
             await this.fail(
@@ -557,6 +558,7 @@ export class WorkflowRunner {
             .where(eq(workflowRuns.id, runId));
         const [run] = await this.deps.db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
         if (run) {
+            await this.announceRuns(run.workflowId);
             for (const listener of this.finished) {
                 await listener({ runId, workflowId: run.workflowId, userId: run.userId, state }).catch(
                     (error: unknown) => {
@@ -566,6 +568,38 @@ export class WorkflowRunner {
                     }
                 );
             }
+        }
+    }
+
+    /**
+     * Tells every open view of a workflow that its run history changed — a run began or ended — as an
+     * `updated` change of the workflow container, through the fan-out every structural change takes.
+     *
+     * **Announced, not written.** A run is not an edit of the workflow: touching the row would move its
+     * modification time on every run and reorder every listing sorted by it. So the row is pushed as it
+     * is, and the nudge after it is what a Runs tab re-reads on. Only a run's start and its end, never
+     * a step: a running run is followed by the tab's own poll, and that is enough for a few seconds of
+     * progress. A window whose socket was down when it happened re-reads on `shell.reconnected`.
+     *
+     * Never throws: the run happened whatever the announcement does, and a missing one costs a view
+     * that is out of date until it is reopened, which is where it was before this existed.
+     */
+    private async announceRuns(workflowId: string): Promise<void> {
+        try {
+            const [row] = await this.deps.db
+                .select({ parentId: containers.parentId, deletedAt: containers.deletedAt })
+                .from(containers)
+                .where(eq(containers.id, workflowId))
+                .limit(1);
+            if (row && !row.deletedAt) {
+                this.deps.operations.containers.announce({
+                    containerId: workflowId,
+                    parentId: row.parentId,
+                    change: "updated"
+                });
+            }
+        } catch (error) {
+            this.deps.log.warn({ err: error, workflowId }, "could not announce a workflow's runs");
         }
     }
 

@@ -69,6 +69,9 @@ export interface ServiceConnection {
     close(code: number, reason: string): void;
 }
 
+/** How long {@link ConnectionRegistry.resyncAll} spreads its closes over. */
+const resyncSpreadMs = 5_000;
+
 /** Every socket on this instance: user connections by account, and plugin service connections. */
 export class ConnectionRegistry {
     private readonly byUser = new Map<string, Set<Connection>>();
@@ -122,6 +125,33 @@ export class ConnectionRegistry {
             connection.close(wsCloseCodes.unauthorized, reason);
         }
         return open.length;
+    }
+
+    /**
+     * Asks every person's socket on this instance to reconnect and catch up (`wsCloseCodes.resync`),
+     * because frames meant for them may have been lost on the bus since `since` (see `BusGap`).
+     *
+     * **Spread over `spreadMs`, not all at once**: every tab on the instance reconnects, relists what
+     * it has open and asks for the feed, and a Redis blip is exactly when every instance does this
+     * together. A socket that has gone by its turn is skipped. The reason is computed at the moment of
+     * closing, so it counts the wait as well.
+     *
+     * Not a render token's socket: it may not ask for a catch-up, and its documents are resynced on
+     * this side already. Not a plugin service's either: it has no catch-up to make, so a reconnect
+     * would cost it its subscriptions and give it nothing back. Returns how many were asked.
+     */
+    resyncAll(since: number | undefined, spreadMs = resyncSpreadMs): number {
+        const asked = this.all().filter((connection) => !connection.principal.scope);
+        for (const connection of asked) {
+            const timer = setTimeout(() => {
+                if (connection.socket.readyState === connection.socket.OPEN) {
+                    const lostMs = since === undefined ? "" : String(Math.max(0, Math.ceil(Date.now() - since)));
+                    connection.close(wsCloseCodes.resync, lostMs);
+                }
+            }, Math.random() * spreadMs);
+            timer.unref?.();
+        }
+        return asked.length;
     }
 
     /** **User connections only.** Service sockets are reached through {@link services}. */

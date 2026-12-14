@@ -134,8 +134,12 @@ export class SyncHub {
     ) {}
 
     start(): void {
-        this.unsubscribeGap ??= this.bus.onGap(() => {
+        this.unsubscribeGap ??= this.bus.onGap((gap) => {
             void this.resyncResident();
+            // Everything else that crossed the bus — rows, nudges, notifications, agent frames — has no
+            // log to re-read here, and every client catches up after a reconnect (ADR 0135 §6).
+            const asked = this.registry.resyncAll(gap.since);
+            this.log.info({ sockets: asked, since: gap.since }, "asked sockets to catch up after a bus gap");
         });
         this.unsubscribeRepaired ??= this.crdt.onRepaired((containerId, kind, payload, everywhere) => {
             this.fanOutUpdate(containerId, kind, payload, this.bus.instanceId, undefined);

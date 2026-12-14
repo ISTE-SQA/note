@@ -113,6 +113,15 @@ const sendWaitMs = 10_000;
 /** How many times a read lost with its socket is sent again on the next one. */
 const readAttempts = 3;
 
+/**
+ * How many feed positions a window remembers, and when ({@link Connection.rewind}). Only a change is
+ * kept, so at a pong every five seconds on a busy instance this reaches back two hours and more.
+ */
+const positionsKept = 1_500;
+
+/** The longest a socket asked to catch up waits before it reconnects: the server spreads them already. */
+const resyncJitterMs = 250;
+
 /** What an operation answers with: the route's own status and JSON, and a read's entity tag. */
 export interface SocketAnswer {
     status: number;
@@ -242,6 +251,12 @@ export class Connection {
      * reach the views as changes (`state/containers/sync.ts`). `undefined` on a first connection.
      */
     resumeFrom: number | undefined;
+    /**
+     * Every position this window has been told and when, oldest first, a change at a time. What a
+     * `resync` close rewinds through: the last position may already count changes whose frames were
+     * lost on the way here ({@link rewind}).
+     */
+    private readonly positions: { at: number; position: number }[] = [];
     private offlineTimer: ReturnType<typeof setTimeout> | undefined;
     private closedByUs = false;
     private readonly listeners = new Set<Listener>();
@@ -443,12 +458,68 @@ export class Connection {
             this.state.value = "closed";
             return;
         }
+        if (event.code === wsCloseCodes.resync) {
+            this.rewind(event.reason);
+            this.reconnectSoon();
+            return;
+        }
         if (event.code === wsCloseCodes.unauthorized) {
             // Our token was rejected. Refreshing and retrying is right; if the session is really
             // gone the refresh fails and `connect` gives up on the next attempt.
             logger.info("socket unauthorized; refreshing session");
         }
         this.scheduleReconnect();
+    }
+
+    /** Where the feed stands, as a `welcome` or `pong` said; remembered with when, if it moved. */
+    private told(position: number | undefined): void {
+        this.position = position;
+        const last = this.positions.at(-1);
+        if (position === undefined || last?.position === position) {
+            return;
+        }
+        this.positions.push({ at: Date.now(), position });
+        if (this.positions.length > positionsKept) {
+            this.positions.splice(0, this.positions.length - positionsKept);
+        }
+    }
+
+    /**
+     * **Resume from before the frames were lost**, for a socket closed with `resync` (2026-12-14).
+     *
+     * The server closes it because frames meant for it may have been lost on the bus between its
+     * instances, and `reason` says how many milliseconds ago that may have begun. The last position
+     * this window was told may already count those changes — the feed settled past them while their
+     * frames went nowhere — so a catch-up from it would skip exactly what it is for. The newest
+     * position told at least that long ago does not; when nothing that old is remembered, the oldest
+     * is the best there is. A reason that is not a number says nobody knows, and the last position is
+     * kept: every position lags the feed by its settle window, which covers a short gap on its own.
+     */
+    private rewind(reason: string): void {
+        if (!/^\d+$/.test(reason) || this.position === undefined || this.positions.length === 0) {
+            return;
+        }
+        const before = Date.now() - Number(reason);
+        let held = this.positions[0]!;
+        for (let index = this.positions.length - 1; index >= 0; index -= 1) {
+            if (this.positions[index]!.at <= before) {
+                held = this.positions[index]!;
+                break;
+            }
+        }
+        this.position = Math.min(this.position, held.position);
+    }
+
+    /**
+     * Reconnects in a moment, not on the backoff's ladder: the server asked for it and is up, so this
+     * is neither a failure to count nor a reason to look offline.
+     */
+    private reconnectSoon(): void {
+        logger.info("the server asked this socket to reconnect and catch up");
+        this.stopHeartbeat();
+        this.state.value = "reconnecting";
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => void this.connect(), Math.random() * resyncJitterMs);
     }
 
     close(): void {
@@ -626,7 +697,7 @@ export class Connection {
                     this.welcomed(message);
                     break;
                 case "pong":
-                    this.position = message.position ?? this.position;
+                    this.told(message.position ?? this.position);
                     break;
                 case "reauthRequired":
                     this.reauthenticate();
@@ -663,7 +734,7 @@ export class Connection {
         this.scope.value = message.scope;
         // Before `open`, which is what the reconnect watchers wake on.
         this.resumeFrom = this.position;
-        this.position = message.position;
+        this.told(message.position);
         this.state.value = "open";
         bootMark("socket");
         this.startHeartbeat();

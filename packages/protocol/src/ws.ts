@@ -354,5 +354,16 @@ export const wsCloseCodes = {
     /** Server is shutting down; reconnect with backoff. */
     goingAway: 4003,
     /** The account already holds as many sockets as one account may. Reconnect with backoff. */
-    tooManyConnections: 4004
+    tooManyConnections: 4004,
+    /**
+     * **Reconnect at once and catch up**: this instance may have missed frames meant for this socket
+     * (2026-12-14). Sent when the fan-out bus between instances had a gap — Redis pub/sub delivers at
+     * most once, so a row, a nudge, a notification or an agent frame another instance published while
+     * the link was down never arrived — and a reconnect is what makes a client ask for what it missed.
+     *
+     * The reason, when it is digits, is **how many milliseconds ago frames may first have gone
+     * missing**: a client resumes from a position it was told at least that long ago, rather than from
+     * the last one, which may already count changes it never received. Empty when nobody can say.
+     */
+    resync: 4005
 } as const;

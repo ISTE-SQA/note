@@ -31,11 +31,26 @@ export type BusListener = (message: BusMessage) => void;
  * down is not queued for it, and one this instance published while its own connection was down is
  * gone. Neither shows up anywhere — the bus is a cache invalidator and nothing acknowledges it — so
  * the listener's job is to go back to the source of truth: `SyncHub` re-reads every resident
- * document from the log. The chaos harness (`bus-down`, `redis-restart`) is where its
+ * document from the log, and asks every person's socket to reconnect and catch up on the rest — rows,
+ * nudges, notifications and agent frames, which no log here replays to a socket that stayed open
+ * (2026-12-14). The chaos harness (`bus-down`, `redis-restart`) is where its
  * absence showed: an instance whose Redis link was reset for eight seconds served its tabs a replica
  * missing those seconds until it was restarted.
  */
-export type GapListener = () => void;
+export type GapListener = (gap: BusGap) => void;
+
+/**
+ * What a gap knows about itself: **since when** messages may have gone missing, on this process's own
+ * clock (`Date.now()`), and `undefined` when nobody can say — an instance of an older build announcing
+ * its gap without it. The earliest of the gaps a debounce gathered into one.
+ *
+ * A reader who resumes from a position it held *before* this catches up on everything the gap lost
+ * (`wsCloseCodes.resync`); one that resumes from its last position catches up on the gap only when
+ * the gap was shorter than the change feed's settle window, which every position already lags by.
+ */
+export interface BusGap {
+    since: number | undefined;
+}
 
 export interface Bus {
     publish(topic: string, header: Record<string, unknown>, payload?: Uint8Array): void;
@@ -81,12 +96,25 @@ const gapTopic = "bus.gap";
 /** Both connections come back within moments of each other; one resync covers both. */
 const gapDebounceMs = 250;
 
+/**
+ * When the gap another instance announced began, on this clock: `lostMs` is a duration because two
+ * instances' clocks need not agree, and a header that does not carry a sane one cannot say.
+ */
+function gapSince(header: Record<string, unknown>, now: number): number | undefined {
+    const lostMs = header.lostMs;
+    return typeof lostMs === "number" && Number.isFinite(lostMs) && lostMs >= 0 ? now - lostMs : undefined;
+}
+
 /** The {@link Bus} over Redis pub/sub, with a resync signal when a connection drops and returns. */
 export class RedisBus implements Bus {
     readonly instanceId: string;
     private readonly listeners = new Set<BusListener>();
     private readonly gapListeners = new Set<GapListener>();
     private gapTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The earliest `since` of the gaps the pending debounce has gathered. See {@link BusGap}. */
+    private gapSince: number | undefined;
+    /** When each connection was lost, until it is back: the start of the gap it will report. */
+    private readonly downSince = new Map<Redis, number>();
 
     private constructor(
         private readonly publisher: Redis,
@@ -102,7 +130,7 @@ export class RedisBus implements Bus {
                 return;
             }
             if (decoded.topic === gapTopic) {
-                this.gap();
+                this.gap(gapSince(decoded.header, Date.now()));
                 return;
             }
             for (const listener of this.listeners) {
@@ -112,20 +140,36 @@ export class RedisBus implements Bus {
         // `ready` fires again after every reconnect (and ioredis re-subscribes before it does).
         // The first one happened inside `connect`, before these were attached.
         for (const connection of [publisher, subscriber]) {
+            // The first `close` of an outage is when it began; ioredis closes again on every failed
+            // attempt to come back, and those must not move it.
+            connection.on("close", () => {
+                if (!this.downSince.has(connection)) {
+                    this.downSince.set(connection, Date.now());
+                }
+            });
             connection.on("ready", () => {
+                const since = this.downSince.get(connection);
+                this.downSince.delete(connection);
                 this.log.warn("the bus reconnected; resyncing what it may have dropped");
-                this.gap();
-                this.publish(gapTopic, {});
+                this.gap(since);
+                // A duration rather than an instant: the other instances' clocks need not agree with this one.
+                this.publish(gapTopic, since === undefined ? {} : { lostMs: Math.max(0, Date.now() - since) });
             });
         }
     }
 
-    private gap(): void {
+    /** One gap, told to the listeners once the burst it came in has passed; `since` is the earliest heard. */
+    private gap(since: number | undefined): void {
+        if (since !== undefined) {
+            this.gapSince = Math.min(this.gapSince ?? since, since);
+        }
         clearTimeout(this.gapTimer);
         this.gapTimer = setTimeout(() => {
             this.gapTimer = undefined;
+            const gap: BusGap = { since: this.gapSince };
+            this.gapSince = undefined;
             for (const listener of this.gapListeners) {
-                listener();
+                listener(gap);
             }
         }, gapDebounceMs);
     }

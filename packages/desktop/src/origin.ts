@@ -215,6 +215,19 @@ function opensWithoutSecret(request: IncomingMessage, url: URL): boolean {
 }
 
 /**
+ * A request let in without the launch secret, with every credential it carried taken off (L31 of the
+ * 2026-12-14 review): the bearer the main process reads with is learnt from what passes through, and
+ * another process on this machine could otherwise set it — and the copy-first header, which asks for
+ * answers out of the copy.
+ */
+function anonymised(request: IncomingMessage): IncomingMessage {
+    for (const name of ["authorization", "cookie", "proxy-authorization", copyFirstHeader]) {
+        delete request.headers[name];
+    }
+    return request;
+}
+
+/**
  * The loopback origin the window loads (ADR 0002): serves the shell, answers `/api/*` out of the
  * local copy or by proxying to the configured server, and holds the session. See the module comment.
  */
@@ -223,6 +236,8 @@ export class LocalOrigin {
     /** For `Server-Timing: stalled` and the slow-answer log — see `origin/request-timing.ts`. */
     private readonly timing: RequestTiming;
     private readonly secret = randomBytes(24).toString("base64url");
+    /** The port this origin listens on, once it does: half of the only `Host` it answers. */
+    private port: number | undefined;
     /** The state every step under `origin/` shares: these options, the reachability, the bearer. */
     private readonly ctx: OriginContext;
 
@@ -301,6 +316,7 @@ export class LocalOrigin {
         this.server = server;
         const address = server.address();
         const port = typeof address === "object" && address ? address.port : 0;
+        this.port = port;
         this.options.session.rememberOriginPort(port);
         this.options.log.info({ port, remembered: port === remembered }, "local origin listening");
 
@@ -346,13 +362,21 @@ export class LocalOrigin {
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
 
-        if (!opensWithoutSecret(request, url) && !this.authorise(request, response, url)) {
+        // Addressed by any other name is refused whatever it carries (DNS rebinding, L31).
+        const here = this.addressedHere(request);
+        const secret = here && this.authorise(request, response, url);
+        if (!secret && !(here && opensWithoutSecret(request, url))) {
             response.writeHead(403, { "content-type": "text/plain" });
             response.end("Not for you.");
             return;
         }
 
         if (url.pathname.startsWith("/api/")) {
+            // Let in without the secret: answered as nobody, and nothing it says is learnt (L31).
+            if (!secret) {
+                await forward(this.ctx, anonymised(request), response, url, true);
+                return;
+            }
             await this.proxy(request, response, url);
             return;
         }
@@ -409,6 +433,16 @@ export class LocalOrigin {
             return true;
         }
         return this.carriesSecret(request);
+    }
+
+    /**
+     * Whether a request is addressed to this origin by the name the window uses: `Host` is exactly
+     * `127.0.0.1:<port>` (L31 of the 2026-12-14 review). A page elsewhere that rebinds its own DNS name
+     * to 127.0.0.1 reaches this port with its own name in `Host`; the launch secret already refuses it
+     * everything but the secretless reads, and this refuses it those too, and the socket.
+     */
+    private addressedHere(request: IncomingMessage): boolean {
+        return this.port !== undefined && request.headers.host === `127.0.0.1:${this.port}`;
     }
 
     /** Whether a request carries the launch secret as the preload's header or as this origin's cookie. */
@@ -610,7 +644,7 @@ export class LocalOrigin {
      */
     private async upgrade(request: IncomingMessage, socket: Socket, head: Buffer): Promise<void> {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
-        if (!this.carriesSecret(request)) {
+        if (!this.addressedHere(request) || !this.carriesSecret(request)) {
             socket.destroy();
             return;
         }

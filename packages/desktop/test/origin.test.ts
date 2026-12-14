@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -231,6 +231,74 @@ describe("the launch secret", () => {
             method: "POST"
         });
         expect(write.status).toBe(403);
+    });
+
+    /*
+     * L31 (the 14 December review): the secretless route still ran the whole forward, which learnt
+     * the caller's `Authorization` as the bearer the main process reads with. Any process on this
+     * machine could set it.
+     */
+    it("takes nothing from a request without it, credentials least of all", async () => {
+        await withSecret("/api/containers/roots", { headers: { authorization: "Bearer the-window" } });
+        expect(origin.lastBearer()).toBe("the-window");
+
+        const bundle = await fetch(`http://127.0.0.1:${running.port}/api/plugins/dev.note.file/assets/assets/a.js`, {
+            headers: { authorization: "Bearer someone-else", cookie: "note_refresh=planted" }
+        });
+        expect(bundle.status).toBe(200);
+        expect(origin.lastBearer()).toBe("the-window");
+        expect(seen.at(-1)).toMatchObject({ url: "/api/plugins/dev.note.file/assets/assets/a.js" });
+        expect(seen.at(-1)?.authorization).toBeUndefined();
+        expect(seen.at(-1)?.cookie).toBeUndefined();
+    });
+
+    /** DNS rebinding: a page elsewhere whose own name now points at 127.0.0.1 sends that name. */
+    it("answers only requests addressed to 127.0.0.1 and its own port", async () => {
+        const status = (host: string, path: string, secret = true): Promise<number> =>
+            new Promise((resolve, reject) => {
+                const asking = request(
+                    {
+                        host: "127.0.0.1",
+                        port: running.port,
+                        path,
+                        headers: { host, ...(secret && { [launchHeader]: running.secret }) }
+                    },
+                    (answer) => {
+                        answer.resume();
+                        resolve(answer.statusCode ?? 0);
+                    }
+                );
+                asking.on("error", reject);
+                asking.end();
+            });
+        expect(await status(`127.0.0.1:${running.port}`, "/api/containers/roots")).toBe(200);
+        expect(await status(`attacker.example:${running.port}`, "/api/containers/roots")).toBe(403);
+        expect(await status(`localhost:${running.port}`, "/")).toBe(403);
+        const asset = "/api/plugins/dev.note.file/assets/assets/pptx.js";
+        expect(await status(`attacker.example:${running.port}`, asset, false)).toBe(403);
+    });
+
+    it("refuses a socket addressed to another name, secret or not", async () => {
+        const outcome = await new Promise<string>((resolve) => {
+            const asking = request({
+                host: "127.0.0.1",
+                port: running.port,
+                path: "/api/ws",
+                headers: {
+                    host: `attacker.example:${running.port}`,
+                    connection: "Upgrade",
+                    upgrade: "websocket",
+                    "sec-websocket-version": "13",
+                    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+                    cookie: `note_desktop=${running.secret}`
+                }
+            });
+            asking.on("upgrade", () => resolve("upgraded"));
+            asking.on("response", (answer) => resolve(`answered ${answer.statusCode}`));
+            asking.on("error", () => resolve("refused"));
+            asking.end();
+        });
+        expect(outcome).toBe("refused");
     });
 
     it("lets a navigation carry it in the query, and hands back a cookie for the subresources", async () => {

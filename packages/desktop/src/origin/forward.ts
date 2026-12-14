@@ -46,12 +46,19 @@ import {
  * this machine when there is nothing to try against, and otherwise by the server — whose answer is
  * passed on, checked for an impostor, and kept for next time. Each step is a function below, in the
  * order it is tried; the order is the policy.
+ *
+ * `anonymous` is a request let in without the launch secret (`opensWithoutSecret` in `origin.ts`):
+ * its credentials were taken off before it got here, it is answered nothing of the copy but bytes
+ * whose URL names them for good, and nothing it is answered is kept (L31 of the 2026-12-14 review) —
+ * so another process on this machine can neither set the bearer the main process reads with nor
+ * write into the copy.
  */
 export async function forward(
     ctx: OriginContext,
     request: IncomingMessage,
     response: ServerResponse,
-    url: URL
+    url: URL,
+    anonymous = false
 ): Promise<void> {
     const remote = ctx.options.session.serverUrl();
     if (!remote) {
@@ -79,18 +86,12 @@ export async function forward(
      * the same thing should reach for the model rather than for a key.
      */
     const path = url.pathname + url.search;
-    const store = storeFor(ctx, request, url);
+    const held = storeFor(ctx, request, url);
+    // A request without the launch secret is answered bytes the copy holds and nothing else of it,
+    // and nothing it is answered is kept (L31).
+    const store = anonymous ? undefined : held;
 
-    if (store && (await answerHeldBytes(ctx, request, url, response, path, store))) {
-        return;
-    }
-    if (await answerFromCopy(ctx, request, url, response, path, store)) {
-        return;
-    }
-    if (request.headers[copyFirstHeader] === "1" && (await answerCopyFirst(ctx, request, url, response, path, store))) {
-        return;
-    }
-    if (await answerWithoutForwarding(ctx, request, url, response, path, store)) {
+    if (await answeredHere(ctx, request, url, response, { path, held, store })) {
         return;
     }
 
@@ -148,6 +149,29 @@ export async function forward(
     }
 
     await relayUpstream(ctx, upstream, upstreamMs, url, response, path, store, hasBody);
+}
+
+/**
+ * The steps that answer without asking the server, in the order {@link forward} tries them: bytes
+ * whose URL names them (out of `held`, which an anonymous request is still given), the reads the copy
+ * answers whole, the answers an old shell asks copy-first, and what is never forwarded. True when
+ * answered.
+ */
+async function answeredHere(
+    ctx: OriginContext,
+    request: IncomingMessage,
+    url: URL,
+    response: ServerResponse,
+    at: { path: string; held: LocalStore | undefined; store: LocalStore | undefined }
+): Promise<boolean> {
+    const { path, held, store } = at;
+    return (
+        (held !== undefined && (await answerHeldBytes(ctx, request, url, response, path, held))) ||
+        (await answerFromCopy(ctx, request, url, response, path, store)) ||
+        (request.headers[copyFirstHeader] === "1" &&
+            (await answerCopyFirst(ctx, request, url, response, path, store))) ||
+        (await answerWithoutForwarding(ctx, request, url, response, path, store))
+    );
 }
 
 /**

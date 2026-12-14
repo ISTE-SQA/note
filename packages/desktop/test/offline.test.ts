@@ -882,3 +882,21 @@ describe("a launch read asked for copy-first while connected", () => {
         expect(asked).toEqual([]);
     });
 });
+
+/**
+ * A request let in without the launch secret — the sandbox's, on Android — writes nothing into the
+ * copy (L31, the 14 December review). Any process on this machine can make one.
+ */
+describe("a request without the launch secret", () => {
+    it("is answered by the server, and nothing it is answered is kept", async () => {
+        const path = "/api/plugins/note.document/assets/plain.js";
+        const answer = await fetch(`http://127.0.0.1:${running.port}${path}`);
+        expect(answer.status).toBe(200);
+        await answer.arrayBuffer();
+        expect(store.get(path)).toBeUndefined();
+
+        // The window's own request for the same path is kept, as before.
+        await (await ask(path)).arrayBuffer();
+        await vi.waitFor(() => expect(store.get(path)).toBeDefined());
+    });
+});

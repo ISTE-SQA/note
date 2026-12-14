@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, last of all — a Download button in the image viewer, and downloads in the desktop app
+come from the copy.**
+
+- **The viewer has a Download button** (`772671553`). A stored picture goes through
+  `…/content?download=1`; a plugin's `blob:` or `data:` picture is a link with a `download` name. Never
+  a `fetch`: the CSP's `connect-src 'self'` refuses one for those, though `img-src` draws them.
+  Measured in the browser: `data:` → `image.png`, `blob:` → its caption's name, stored → `Chat.svg`.
+- **A saved file's name ends in its type's extension** when its name has none (`3bad2653e`). A
+  picture is named after the container it was asked through, and a chat's screenshot saved as `Chat`.
+- **Desktop: a download of a file the window already drew never goes to the server** (`6b8d84cee`;
+  needs a desktop release). The copy is keyed by URL, and `&download=1` missed the plain URL the
+  window had stored, so online every save, from the file view or the viewer, transferred the whole
+  file again. Only the offline path fell back to the plain URL. Covered by a test that records every
+  request the fake server sees; a file the copy does not hold is still fetched.
+
 **2026-12-14, after that — the "still open" list of the entry below, closed.** Six agents in
 parallel again, then fixes for what they found. Every fix has a test that fails without it.
 

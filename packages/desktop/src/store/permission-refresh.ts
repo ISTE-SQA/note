@@ -55,6 +55,12 @@ export interface PermissionRefreshOptions {
     apply(containers: readonly Container[]): Promise<void>;
     /** Drops one container from the copy — its row, bodies, files and document. `forgetContainer` in `main.ts`. */
     forget(containerId: string): void;
+    /**
+     * Told, once per batch, of the ids that batch left out, after each was forgotten. The windows
+     * hear it from here (`SyncGateway.relayUnreadable`): no frame from the server says so, and an open
+     * pane drawn from one of them would otherwise go on showing it until a reload.
+     */
+    forgotten?(containerIds: readonly string[]): void;
     log: Logger;
 }
 
@@ -204,10 +210,12 @@ export class PermissionRefresh {
                     return typeof each.id === "string" && !each.deletedAt ? [each.id] : [];
                 })
             );
-            for (const id of chunk) {
-                if (!kept.has(id)) {
-                    this.options.forget(id);
-                }
+            const left = chunk.filter((id) => !kept.has(id));
+            for (const id of left) {
+                this.options.forget(id);
+            }
+            if (left.length > 0) {
+                this.options.forgotten?.(left);
             }
         }
         return true;

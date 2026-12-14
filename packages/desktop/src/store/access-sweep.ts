@@ -14,10 +14,12 @@ import type { Logger } from "../logger.js";
  *
  * ### What this does
  *
- * On a connection being welcomed, in every mode that keeps rows: the share reconcile, and then every
- * held row this account does not own is asked about through the same batched, ACL-filtered read the
- * permission refresh uses. What the answer carries is written back; what it leaves out is forgotten;
- * a request that fails forgets nothing.
+ * On a connection being welcomed, in every mode that keeps rows — and at the end of a walk pass while
+ * there is no socket, which is the only time a machine behind a proxy that refuses WebSockets reaches
+ * the server at all: the share reconcile, and then every held row this account does not own is asked
+ * about through the same batched, ACL-filtered read the permission refresh uses. What the answer
+ * carries is written back; what it leaves out is forgotten, and the windows are told; a request that
+ * fails forgets nothing.
  *
  * ### What it costs, and why that is acceptable
  *
@@ -60,6 +62,8 @@ export const ownCheckedKey = "accessSweep.ownCheckedAt";
 export interface AccessSweepOptions {
     /** Whether this copy keeps rows at all. "Nothing" has nothing to sweep. */
     wanted(): boolean;
+    /** Whether the socket is up now. `SyncGateway.online`. Without it, {@link AccessSweep.walked} always sweeps. */
+    online?(): boolean;
     /** The walk's share reconcile. `Backfill.reconcileSharesNow`; resolves once it has run or stood down. */
     shares(): Promise<void>;
     /** Held rows this account does not own. `ContainerModel.notOwnedBy`. */
@@ -94,6 +98,27 @@ export class AccessSweep {
      * the interval is what keeps a network that flaps from turning that into once every few seconds.
      */
     connected(): Promise<void> {
+        return this.run();
+    }
+
+    /**
+     * A walk pass ended (ADR 0041), which proves the server answers HTTP. Sweeps when the socket is
+     * **not** up, under the same gates as {@link connected}.
+     *
+     * Behind a proxy that refuses WebSockets there is never a welcome, so a sweep tied only to one
+     * never ran there: a revoke stayed readable in the copy for as long as the proxy stood. The walk is
+     * what reaches the server on such a machine, at most every six hours. With the socket up this does
+     * nothing: the welcome swept, and a revoke since is pushed.
+     */
+    walked(): Promise<void> {
+        if (this.options.online?.()) {
+            return Promise.resolve();
+        }
+        return this.run();
+    }
+
+    /** One sweep, unless one is running, the copy keeps nothing, or one was answered within the interval. */
+    private run(): Promise<void> {
         const now = (this.options.now ?? Date.now)();
         const interval = this.options.intervalMs ?? defaultIntervalMs;
         if (this.running || !this.options.wanted()) {

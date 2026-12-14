@@ -21,6 +21,9 @@ const noticeAfterMs = 150;
 /** Documents per notice, so a first copy's thousands of snapshots are not one enormous frame. */
 const noticeBatch = 500;
 
+/** A page of the walk's change feed, as far as the windows need it: the rows, the destroyed, and where it got to. */
+export type WalkedPage = Pick<SyncContainers, "rows" | "removed" | "watermark">;
+
 /** The ordered feed from the server, and from this machine's copy, to the windows. */
 export class WindowFeed {
     /**
@@ -137,6 +140,60 @@ export class WindowFeed {
             this.log.warn({ err: error, read }, "could not refresh a launch read");
             return false;
         });
+    }
+
+    /**
+     * A page of changes this machine copied **without the socket** — the walk's change feed over HTTP
+     * — passed on as a catch-up (ADR 0103, 0135). Answers whether there was anything to pass on.
+     *
+     * The copy already holds the page; this is only the windows hearing of it. Shaped as the push's
+     * own catch-up is, with a watermark above zero, because that is what makes a window nudge its
+     * plugins for each row and each removal (`catchUpNudges`). No window keeps that number: it is the
+     * walk's line, and it only has to say "this is a catch-up". Without the documents, for the reason
+     * {@link containers} leaves them out: the walk applies their snapshots through the local peer, and
+     * each one that moved is already said by {@link documentChanged}.
+     */
+    walked(page: WalkedPage, asHeld?: (rows: SyncContainers["rows"]) => SyncContainers["rows"]): boolean {
+        if (page.rows.length === 0 && page.removed.length === 0) {
+            return false;
+        }
+        const frame: SyncContainers = {
+            channel: "sync",
+            type: "containers",
+            rows: asHeld?.(page.rows) ?? page.rows,
+            removed: [...page.removed],
+            documents: [],
+            references: [],
+            watermark: Math.max(1, page.watermark),
+            complete: true
+        };
+        this.inOrder(JSON.stringify(frame));
+        return true;
+    }
+
+    /**
+     * Containers this copy has just forgotten because the server no longer answers for them to this
+     * account (ADR 0103), passed on as the `unreadable` the server would have pushed had it known.
+     *
+     * A window drops the ids it holds and ignores the rest, so ids it never had cost nothing. Live, so
+     * nothing reads a position into it.
+     */
+    unreadable(ids: readonly string[]): void {
+        for (let start = 0; start < ids.length; start += noticeBatch) {
+            const frame: SyncContainers = {
+                channel: "sync",
+                type: "containers",
+                rows: [],
+                removed: [],
+                unreadable: ids.slice(start, start + noticeBatch),
+                documents: [],
+                references: [],
+                watermark: 0,
+                complete: true,
+                live: true
+            };
+            this.inOrder(JSON.stringify(frame));
+        }
     }
 
     /** Sends a frame to the windows after every pushed batch ahead of it has been applied. */

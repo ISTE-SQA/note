@@ -7,6 +7,7 @@ import {
     walkKey,
     walkVersion,
     watermarkKey,
+    type BackfillOptions,
     type BackfillProgress
 } from "../src/store/backfill.js";
 
@@ -96,6 +97,8 @@ interface Harness {
         unanswered?: (path: string) => boolean;
         /** The pass's own sleeps, for a test about how long it waited. */
         sleep?: (ms: number) => Promise<void>;
+        /** Each page of the change feed, once it is in the copy. What the windows are told from. */
+        copied?: BackfillOptions["copied"];
     }): Backfill;
 }
 
@@ -281,7 +284,8 @@ function harness(): Harness {
                 log,
                 sleep: overrides.sleep ?? (async () => {}),
                 burstPerSecond: 1000,
-                ...(overrides.onProgress && { onProgress: overrides.onProgress })
+                ...(overrides.onProgress && { onProgress: overrides.onProgress }),
+                ...(overrides.copied && { copied: overrides.copied })
             });
         }
     };
@@ -1157,6 +1161,55 @@ describe("the local copy's clock", () => {
         expect(it_.asked).toContain("/api/containers/changes?limit=500&since=920");
         expect(it_.forgotten).toEqual(["first", "second"]);
         expect(it_.meta.get(watermarkKey)).toBe("999");
+    });
+
+    /**
+     * **The windows hear what a catch-up brought** (2026-12-14). The walk wrote rows into the copy and
+     * told nobody, so with the socket down and HTTP up an open room or mailbox stayed as it was until
+     * the socket came back. Each page is handed on once it is in the copy — rows, removals and where
+     * it got to — and a first copy is not, because nothing was drawn before it.
+     */
+    it("hands each page of the feed on once it is in the copy, and nothing of a first copy", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        const rows = server();
+        const renamed = { id: "root", type: "directory", title: "Renamed", parentId: null };
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [{ container: renamed, rev: 910 }],
+            documents: [],
+            removed: ["first"],
+            watermark: 920,
+            now: 999,
+            complete: false
+        });
+        rows.set("/api/containers/changes?limit=500&since=920", {
+            rows: [],
+            documents: [],
+            removed: ["second"],
+            watermark: 999,
+            now: 999,
+            complete: true
+        });
+        const pages: { rows: unknown[]; removed: string[]; watermark: number; held: boolean }[] = [];
+        const backfill = it_.make({
+            rows,
+            copied: (page) => pages.push({ ...page, held: it_.kept.has("/api/containers/root") })
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(pages).toEqual([
+            { rows: [renamed], removed: ["first"], watermark: 920, held: true },
+            { rows: [], removed: ["second"], watermark: 999, held: true }
+        ]);
+
+        const first = harness();
+        const firstPages: unknown[] = [];
+        const walk = first.make({ copied: (page) => firstPages.push(page) });
+        walk.start();
+        await settle(walk);
+        expect(firstPages).toEqual([]);
     });
 
     /** And it stops rather than looping for ever against a server that never says it is done. */

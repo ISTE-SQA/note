@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { WebSocket, WebSocketServer } from "ws";
-import { clientMessageSchema, decodeBinaryFrame, encodeBinaryFrame, encodeVersion } from "@note/protocol";
+import { clientMessageSchema, decodeBinaryFrame, encodeBinaryFrame, encodeVersion, wsCloseCodes } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
@@ -69,6 +69,8 @@ class FakeServer {
     welcomeDelayMs = 0;
     /** How many times this server has welcomed somebody, which is how a test counts reconnections. */
     welcomes = 0;
+    /** When each socket was opened to this server, which is how a test times a redial. */
+    readonly dialledAt: number[] = [];
     /** Run when a ping arrives, before it is answered. */
     onPing: (() => void) | undefined;
     /** Frames to answer `containersSince` with, in order. */
@@ -92,6 +94,7 @@ class FakeServer {
         });
         this.sockets = new WebSocketServer({ server: this.http });
         this.sockets.on("connection", (socket) => {
+            this.dialledAt.push(Date.now());
             socket.binaryType = "nodebuffer";
             socket.on("message", (data: Buffer, isBinary: boolean) => {
                 if (isBinary) {
@@ -199,6 +202,11 @@ class FakeServer {
             });
         });
         await new Promise<void>((resolve) => this.http!.listen(this.port, "127.0.0.1", resolve));
+    }
+
+    /** Closes every socket this server holds with a close code, as the platform's gateway does. */
+    closeAll(code: number): void {
+        this.sockets?.clients.forEach((client) => client.close(code, ""));
     }
 
     /** Pushes a frame to every socket this server holds, as the platform pushes a change. */
@@ -888,11 +896,94 @@ describe("talking to the server", () => {
         socket.close();
     });
 
+    /*
+     * The server closes with `resync` after a gap on the bus between its instances, so that clients
+     * catch up on what they missed. On the backoff's ladder that was half a second to a second at
+     * best; it is a request from a server that is up, and is answered within the jitter.
+     */
+    it("dials again within moments when the server closes with resync, not on the backoff", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+        try {
+            const socket = await openWindow();
+            await until(() => server.welcomes === 1, "the first welcome");
+            const closedAt = Date.now();
+            server.closeAll(wsCloseCodes.resync);
+            await until(() => server.dialledAt.length === 2, "the redial");
+            // The ladder's first rung is at least 500 ms; the resync jitter is at most 250.
+            expect(server.dialledAt[1]! - closedAt).toBeLessThan(500);
+            await until(() => server.welcomes === 2, "the second welcome");
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
     it("answers the window's ping itself, with no server anywhere", async () => {
         const socket = await openWindow();
         const pong = nextJson(socket, (message) => message.type === "pong");
         socket.send(JSON.stringify({ channel: "system", type: "ping" }));
         await pong;
+        socket.close();
+    });
+});
+
+/**
+ * What the windows hear of changes the copy took by another road than the push (2026-12-14): the
+ * walk's change feed over HTTP, and the rows a sweep found this account may no longer read.
+ */
+describe("telling the windows what the socket did not", () => {
+    const row = { id: containerId, parentId: null, title: "From the server" } as never;
+
+    it("passes a walked page on as a catch-up while there is no socket, as this machine holds the rows", async () => {
+        await rebuildWith(
+            {},
+            {
+                containers: {
+                    since: () => 0,
+                    apply: async () => {},
+                    asHeld: (rows) => rows.map((each) => ({ ...each, title: "Renamed here, not yet sent" }))
+                }
+            }
+        );
+        const socket = await openWindow();
+        const frame = nextJson(socket, (message) => message.type === "containers");
+        expect(gateway.relayWalked({ rows: [row], removed: ["gone"], watermark: 950 })).toBe(true);
+        // A watermark above zero is what has a window nudge its plugins for every row (`catchUpNudges`).
+        expect(await frame).toMatchObject({
+            rows: [{ id: containerId, title: "Renamed here, not yet sent" }],
+            removed: ["gone"],
+            documents: [],
+            watermark: 950
+        });
+        expect((await frame).live).toBeUndefined();
+        // And a page with nothing in it is not a frame.
+        expect(gateway.relayWalked({ rows: [], removed: [], watermark: 960 })).toBe(false);
+        socket.close();
+    });
+
+    it("passes nothing on while the socket is up, because the push has told the windows already", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the socket to be welcomed");
+            expect(gateway.relayWalked({ rows: [row], removed: [], watermark: 950 })).toBe(false);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    it("tells the windows which containers left the copy as unreadable, with or without a socket", async () => {
+        const socket = await openWindow();
+        const frame = nextJson(socket, (message) => message.type === "containers");
+        gateway.relayUnreadable([containerId]);
+        expect(await frame).toMatchObject({ rows: [], removed: [], unreadable: [containerId], live: true });
         socket.close();
     });
 });

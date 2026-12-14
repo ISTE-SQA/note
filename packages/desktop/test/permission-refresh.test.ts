@@ -49,6 +49,7 @@ function harness(
     const asked: string[] = [];
     const applied: Container[] = [];
     const forgotten: string[] = [];
+    const told: string[][] = [];
     const refresh = new PermissionRefresh({
         held: async (ids) => new Map([...(options.held ?? new Map())].filter(([key]) => ids.includes(key))),
         descendants: async (containerId) => [containerId, ...(options.beneath ?? [])],
@@ -67,9 +68,10 @@ function harness(
             applied.push(...rows);
         },
         forget: (containerId) => forgotten.push(containerId),
+        forgotten: (ids) => told.push([...ids]),
         log
     });
-    return { refresh, asked, applied, forgotten };
+    return { refresh, asked, applied, forgotten, told };
 }
 
 describe("reading a shared subtree again", () => {
@@ -159,9 +161,23 @@ describe("verifying rows this account does not own", () => {
     });
 
     it("forgets nothing, and says so, when the server does not answer", async () => {
-        const { refresh, forgotten } = harness({ status: 500 });
+        const { refresh, forgotten, told } = harness({ status: 500 });
         expect(await refresh.verify([id(300), id(301)])).toBe(false);
         expect(forgotten).toEqual([]);
+        expect(told).toEqual([]);
+    });
+
+    /*
+     * No frame from the server names a revoke made while this machine was away, so the windows hear
+     * it from here — once per batch, only the ids left out, and only after the copy forgot them.
+     */
+    it("tells the windows which ids it forgot, once per batch, and nothing about what it kept", async () => {
+        const ids = Array.from({ length: CONTENTS_LIMIT + 2 }, (_, index) => id(500 + index));
+        const kept = new Set(ids.slice(1, -1));
+        const { refresh, forgotten, told } = harness({ readable: (each) => kept.has(each) });
+        await refresh.verify(ids);
+        expect(told).toEqual([[ids[0]], [ids[ids.length - 1]]]);
+        expect(forgotten).toEqual(told.flat());
     });
 
     it("asks in batches the route accepts", async () => {

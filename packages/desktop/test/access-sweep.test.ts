@@ -11,7 +11,9 @@ import { AccessSweep } from "../src/store/access-sweep.js";
  */
 const log = createLogger({ level: "error", console: false });
 
-function sweeper(options: { mode?: "nothing" | "recent"; answered?: boolean; now?: () => number } = {}) {
+function sweeper(
+    options: { mode?: "nothing" | "recent"; answered?: boolean; now?: () => number; online?: () => boolean } = {}
+) {
     const calls = { shares: 0, verified: [] as string[][] };
     const sweep = new AccessSweep({
         wanted: () => (options.mode ?? "recent") !== "nothing",
@@ -25,7 +27,8 @@ function sweeper(options: { mode?: "nothing" | "recent"; answered?: boolean; now
         },
         log,
         intervalMs: 60_000,
-        ...(options.now && { now: options.now })
+        ...(options.now && { now: options.now }),
+        ...(options.online && { online: options.online })
     });
     return { sweep, calls };
 }
@@ -66,6 +69,37 @@ describe("a connection being welcomed", () => {
         const { sweep, calls } = sweeper({ mode: "nothing" });
         await sweep.connected();
         expect(calls).toEqual({ shares: 0, verified: [] });
+    });
+});
+
+/**
+ * A walk pass that finished (2026-12-14). Behind a proxy that refuses WebSockets there is never a
+ * welcome, so a sweep tied only to one never ran, and a revoke made while the machine was away stayed
+ * readable in its copy for as long as the proxy stood. The walk reaches the server over HTTP there.
+ */
+describe("a walk pass ending", () => {
+    it("sweeps when there is no socket", async () => {
+        const { sweep, calls } = sweeper({ online: () => false });
+        await sweep.walked();
+        expect(calls.shares).toBe(1);
+        expect(calls.verified).toEqual([["a", "b"]]);
+    });
+
+    it("does nothing while the socket is up, because the welcome swept and a revoke since is pushed", async () => {
+        const { sweep, calls } = sweeper({ online: () => true });
+        await sweep.walked();
+        expect(calls).toEqual({ shares: 0, verified: [] });
+    });
+
+    it("shares the interval with the welcome, so a reconnect just after a pass does not sweep twice", async () => {
+        let clock = 1_000;
+        let online = false;
+        const { sweep, calls } = sweeper({ now: () => clock, online: () => online });
+        await sweep.walked();
+        clock += 5_000;
+        online = true;
+        await sweep.connected();
+        expect(calls.verified).toHaveLength(1);
     });
 });
 

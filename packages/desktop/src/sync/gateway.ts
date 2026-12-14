@@ -16,7 +16,7 @@ import type { LocalDocuments } from "./documents.js";
 import type { Logger } from "../logger.js";
 import type { Session } from "../session.js";
 import { UpstreamCalls, type CallAnswerFrame, type UpstreamAnswer, type UpstreamCall } from "./gateway/calls.js";
-import { WindowFeed } from "./gateway/feed.js";
+import { WindowFeed, type WalkedPage } from "./gateway/feed.js";
 import { UpstreamSubscriptions } from "./gateway/subscriptions.js";
 import { defaultTiming, type GatewayTiming } from "./gateway/timing.js";
 import { UpstreamWatchdog } from "./gateway/watchdog.js";
@@ -50,6 +50,8 @@ type BlobPiece = { blobId: string; containerId: string; contentType: string; las
 /** How long to wait before trying the server again, and the ceiling on that. */
 const baseRetryMs = 1_000;
 const maxRetryMs = 30_000;
+/** At most how long a `resync` close waits before dialling again, so a server's sockets do not all return at once. */
+const resyncJitterMs = 250;
 /** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
 const heldLimit = 50;
 
@@ -417,7 +419,33 @@ export class SyncGateway {
                 this.windows.askToReauth();
             }
         }
+        if (code === wsCloseCodes.resync) {
+            this.resyncSoon();
+            return;
+        }
         this.scheduleRetry();
+    }
+
+    /**
+     * The server closed with `resync` (2026-12-14): frames meant for this socket may have been lost on
+     * the bus between its instances, and it asks for a reconnect so the catch-up brings them. Dialled
+     * in a moment rather than on the backoff's ladder — the server is up and asked for it, so it is
+     * not a failure to count — with a little jitter, because every socket it held was closed at once.
+     *
+     * **No rewind**, unlike a browser tab's (`connection.ts`). The push's mark moves only on catch-up
+     * frames, never on a live one (`pushedPosition`), and a catch-up is read from the database, not
+     * the bus — so the mark never counts a change whose live frame went missing, and the catch-up on
+     * the welcome resumes from before it.
+     */
+    private resyncSoon(): void {
+        if (this.windows.size === 0 && this.subscriptions.size === 0) {
+            return;
+        }
+        this.options.log.info("the server asked this app to reconnect and catch up");
+        this.attempt = 0;
+        clearTimeout(this.retry);
+        this.retry = setTimeout(() => this.connectUpstream(), Math.random() * resyncJitterMs);
+        this.retry.unref?.();
     }
 
     /**
@@ -709,6 +737,40 @@ export class SyncGateway {
      */
     adopt(containerId: string, kind: DocKind = "content"): void {
         this.subscriptions.watch(containerId, kind);
+    }
+
+    /**
+     * Tells the windows what the "Everything" walk copied from the change feed over HTTP (ADR 0103,
+     * 0135) — **only while there is no socket**. Answers whether it did.
+     *
+     * The walk writes rows into the copy and tells nobody, so with the socket down and HTTP up — a
+     * proxy that refuses WebSockets, a laptop waking while the socket is on its backoff — an open room
+     * or mailbox heard nothing of what the walk brought until the socket came back, which behind such
+     * a proxy is never.
+     *
+     * Not while the socket is up, because then the push has delivered every one of these rows already,
+     * live or in its own catch-up, and each relayed row is a nudge that has a plugin view read itself
+     * again for nothing. What a page relayed while offline costs is at most once more: the push's
+     * catch-up on the next welcome resumes from its own mark (`pushSince`) and sends those rows again,
+     * which are upserts, and that is the price `pushSince` already accepts.
+     */
+    relayWalked(page: WalkedPage): boolean {
+        if (this.upstreamReady) {
+            return false;
+        }
+        return this.feed.walked(page, this.options.containers?.asHeld);
+    }
+
+    /**
+     * Tells the windows these containers left the copy because the server no longer answers for them
+     * to this account (ADR 0103), as the `unreadable` it pushes for a move or a withdrawn share it saw.
+     *
+     * For what the server never pushed: a revoke made while this machine was away, found by the
+     * reconnect's sweep, and the rows beneath a changed share that a re-read left out. Sent whether or
+     * not the socket is up, because neither case is a frame the server sends.
+     */
+    relayUnreadable(ids: readonly string[]): void {
+        this.feed.unreadable(ids);
     }
 
     /**

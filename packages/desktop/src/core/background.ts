@@ -147,11 +147,19 @@ function newBackfill(
             const forgotten = forgetUntracedSources(openedStore);
             app.log.info({ forgotten }, "let go of blob sources that named nothing, after a share appeared");
         },
+        // What the windows hear of a page the walk copied: nothing while the socket is up, because the
+        // push has told them already; a catch-up frame while it is not. See `SyncGateway.relayWalked`.
+        copied: (page) => void copy.gateway?.relayWalked(page),
         // Only the ends of a pass: `report` fires on every request, and a line per request in
         // the log would be the copy's own noise drowning out everything it was copying past.
         onProgress: (progress) => {
             if (progress.state === "done") {
                 walked();
+                // A pass that finished reached the server, which behind a proxy that refuses WebSockets
+                // is the only sign there will ever be. See `AccessSweep.walked`.
+                void copy.accessSweep?.walked().catch((error: unknown) => {
+                    app.log.warn({ err: error }, "could not check what this account may still read");
+                });
             }
             if (progress.state !== "running") {
                 app.log.info({ ...progress }, "the local copy's pass ended");
@@ -164,6 +172,7 @@ function newBackfill(
 function newAccessSweep(held: Session, openedStore: LocalStore, permissionRefresh: PermissionRefresh): AccessSweep {
     return new AccessSweep({
         wanted: () => held.policy().mode !== "nothing",
+        online: () => copy.gateway?.online ?? false,
         shares: async () => copy.backfill?.reconcileSharesNow(),
         held: async () => (copy.copyAccount ? ((await copy.model?.notOwnedBy(copy.copyAccount.id)) ?? []) : []),
         verify: async (ids) => (await permissionRefresh.verify(ids)) ?? false,

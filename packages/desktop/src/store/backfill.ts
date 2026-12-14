@@ -1,4 +1,11 @@
-import { CONTENTS_LIMIT, NOTIFICATION_PAGE_SIZE, url, type Changes, type FirstCopy } from "@note/protocol";
+import {
+    CONTENTS_LIMIT,
+    NOTIFICATION_PAGE_SIZE,
+    url,
+    type Changes,
+    type FirstCopy,
+    type SyncContainers
+} from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 import { ContainerParts } from "./backfill/parts.js";
@@ -250,6 +257,13 @@ export interface BackfillOptions {
      * connected (`LocalOrigin`, `blobSource`). This is where they are let go of.
      */
     accessGained?: () => void;
+    /**
+     * Told of each page of the change feed once it is in the copy: its rows, what it said was
+     * destroyed, and where it got to. `SyncGateway.relayWalked`, which is how the windows hear what
+     * the walk brought while there is no socket to tell them (ADR 0135). Not told of a first copy's
+     * walk: no view was drawn before it, so there is nothing to bring up to date.
+     */
+    copied?: (page: Pick<SyncContainers, "rows" | "removed" | "watermark">) => void;
     log: Logger;
     /**
      * Told whenever the numbers move, which is on every request. Optional, and deliberately not an
@@ -682,6 +696,11 @@ export class Backfill {
             // long catch-up — a launch after a busy day is many pages, and nothing moved until the end.
             this.report({ ...this.progressState, discovered: this.progressState.discovered + feed.rows.length });
             await this.apply(feed);
+            this.options.copied?.({
+                rows: feed.rows.map((row) => row.container),
+                removed: feed.removed,
+                watermark: feed.watermark
+            });
             this.report({ ...this.progressState, containers: this.progressState.containers + feed.rows.length });
             /*
              * **The watermark is written per page, not at the end.**

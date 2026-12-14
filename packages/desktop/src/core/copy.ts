@@ -199,6 +199,8 @@ function newPermissionRefresh(): PermissionRefresh {
         // What a batch answer leaves out is not readable any more (ADR 0132, 0103), and a row this
         // copy holds that is not readable any more is one it must not keep.
         forget: forgetContainer,
+        // And the windows are told, as the server would have told them had it known.
+        forgotten: (ids) => copy.gateway?.relayUnreadable(ids),
         log: app.log
     });
 }

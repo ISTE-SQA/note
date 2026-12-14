@@ -339,7 +339,7 @@ export class BlobService {
 
         const common = {
             contentType,
-            disposition: blobContentDisposition(container?.title, row.id, download),
+            disposition: blobContentDisposition(container?.title, row.id, download, row.contentType),
             etag,
             fileLength: row.size
         };

@@ -162,11 +162,59 @@ export const blobContentQuerySchema = blobAccessQuerySchema.extend({
  * it wants `filename=` last — which is why the Android app parses this header itself. Written by
  * hand rather than taken from a dependency because it is six lines.
  */
-export function blobContentDisposition(title: string | undefined, fallback: string, download: boolean): string {
-    const filename = title?.trim() || fallback;
+export function blobContentDisposition(
+    title: string | undefined,
+    fallback: string,
+    download: boolean,
+    contentType?: string
+): string {
+    const filename = withExtension(title?.trim() || fallback, contentType);
     const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
     return (
         `${download ? "attachment" : "inline"}; filename="${ascii}"; ` +
         `filename*=UTF-8''${encodeURIComponent(filename)}`
     );
+}
+
+/** The extension a saved file of a type should end in, for the types a person commonly saves. */
+const extensionsByType: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/svg+xml": "svg",
+    "image/avif": "avif",
+    "image/bmp": "bmp",
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "text/csv": "csv",
+    "application/json": "json",
+    "application/zip": "zip",
+    "audio/mpeg": "mp3",
+    "video/mp4": "mp4",
+    "video/webm": "webm"
+};
+
+/**
+ * The extension a saved file of `contentType` should end in, without the dot (`image/png` → `png`),
+ * or undefined for a type not in the list. Parameters are ignored and the match is case-insensitive.
+ */
+export function extensionForType(contentType: string | undefined): string | undefined {
+    const type = contentType?.split(";")[0]?.trim().toLowerCase();
+    return type ? extensionsByType[type] : undefined;
+}
+
+/**
+ * A name that says what the file is. The name is the title of the container the bytes were asked
+ * through, which for a file is usually its own name ("photo.png") but for a picture in a chat, a mail
+ * or a page is that container's title ("Chat", a subject line): saved from the image viewer, a
+ * screenshot arrived as `Chat`, with nothing to open it by. So a name with no extension gets the one
+ * its type says; a name that has one, or a type not listed, is left alone.
+ */
+function withExtension(name: string, contentType: string | undefined): string {
+    const extension = extensionForType(contentType);
+    if (!extension || /\.[a-z0-9]{1,8}$/i.test(name)) {
+        return name;
+    }
+    return `${name}.${extension}`;
 }

@@ -40,6 +40,12 @@ export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export interface SectionLevel {
     parentId: string;
     children: string[];
+    /**
+     * The sort key every live child of the level carried **before** this pass, by id. What the
+     * projection compares the keys the tree document answers with against, to announce a row whose
+     * place among its siblings changed and nothing else did (see `DocumentProjection.reordered`).
+     */
+    before: ReadonlyMap<string, string>;
 }
 
 /**
@@ -127,7 +133,11 @@ export async function reconcileSectionLevel(
 
     const { slots, strays, keys } = orderLevel(wanted, mine, mineCode, children, embedded.placed);
     const slotKeys = assignSlotKeys(slots, keys);
-    const level: SectionLevel = { parentId, children: [] };
+    const level: SectionLevel = {
+        parentId,
+        children: [],
+        before: new Map(children.map((row) => [row.id, row.sortKey]))
+    };
     levels.push(level);
     const write: LevelWrite = { tx, document, parentId, level, changed, forgotten };
     await placeEmbedsAndStrays(write, slots, strays, keys, embedded.inside);
@@ -312,9 +322,9 @@ async function updateSectionRow(
     if (match.title !== title || current?.path?.join() !== config.path.join()) {
         await rewriteDerivedRow(write, match.id, title, config, key);
     } else {
-        // Order alone can still have moved, and it is not worth an event: nothing about
-        // the row a reader sees has changed except where it sits, which the next read of
-        // the level gets right anyway.
+        // Order alone can still have moved. Not announced here: this key is the projection's own
+        // and is replaced by the tree document's straight after the commit, so the projection
+        // compares before and after once that has happened (`DocumentProjection.reordered`).
         await write.tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
     }
 }

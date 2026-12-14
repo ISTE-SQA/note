@@ -583,10 +583,10 @@ export class DocumentProjection {
                 forgotten
             );
         });
-        await this.arrangeSections(document, levels, forgotten);
+        const keys = await this.arrangeSections(document, levels, forgotten);
         // Emitted after the transaction commits, so a sidebar that reacts by re-reading the level
         // cannot read it mid-rewrite and draw a document with half its sections.
-        for (const event of changed) {
+        for (const event of [...changed, ...reordered(levels, keys, changed)]) {
             this.containers.emit(event);
         }
     }
@@ -606,19 +606,22 @@ export class DocumentProjection {
      *
      * Nothing to say is the ordinary case — a page with no headings, no fenced blocks and no children
      * of its own — and costs no structural write at all.
+     *
+     * Resolves to the key the document gave each child of each level, which {@link reordered}
+     * compares with what the level held before; empty when nothing was arranged.
      */
     private async arrangeSections(
         document: { id: string; rootId: string },
         levels: readonly SectionLevel[],
         forgotten: readonly string[]
-    ): Promise<void> {
+    ): Promise<ReadonlyMap<string, string>> {
         const empty = forgotten.length === 0 && levels.every((level) => level.children.length === 0);
         if (this.tree === undefined || empty) {
-            return;
+            return new Map();
         }
         const keys = await this.tree.arrange(document.rootId, levels, forgotten);
         if (keys.size === 0) {
-            return;
+            return keys;
         }
         const values = sql.join(
             [...keys].map(([id, key]) => sql`(${id}::uuid, ${key}::text)`),
@@ -630,5 +633,69 @@ export class DocumentProjection {
             from (values ${values}) as v(id, sort_key)
             where c.id = v.id and c.sort_key <> v.sort_key
         `);
+        return keys;
     }
+}
+
+/**
+ * The rows of a settle whose **place among their siblings** changed and nothing else did, as
+ * `updated` events — the event that pushes the row, and with it the new sort key (2026-12-14).
+ *
+ * Open views answer from pushed rows (ADR 0103, ADR 0135), so an embed dragged below the next one,
+ * or moved above a heading, left every other sidebar in the old order until it reloaded: the sort
+ * key was rewritten in silence, on the reasoning that "the next read of the level gets it right",
+ * and there is no next read any more. (A section's `config.path` is its index, so a heading that
+ * moves among headings was always announced as a rewrite.)
+ *
+ * Compared **across the whole pass** rather than at each write, because the projection writes a key
+ * of its own inside the transaction and the tree document's replaces it straight after
+ * (`arrangeSections`): compared at the write, every settle of every page — one per burst of typing —
+ * would announce every child of every level.
+ *
+ * And by **order**, not by key. A level whose children come back in the order they were in says
+ * nothing, even if their keys changed — the document re-keying a level it was not told about, or
+ * rows that never had its keys — because every reader already draws that order. A level whose order
+ * did change has every row whose key changed announced, so a reader ends with one consistent set of
+ * keys for it rather than new keys beside old ones. A row already in `changed` (created, renamed,
+ * moved, deleted) is pushed by that event and is not told twice.
+ *
+ * `keys` is empty without a tree attached (only the unit suites), and then nothing is announced: the
+ * keys the projection wrote are not the ones a running server keeps.
+ */
+export function reordered(
+    levels: readonly SectionLevel[],
+    keys: ReadonlyMap<string, string>,
+    changed: readonly ContainerChangeEvent[]
+): ContainerChangeEvent[] {
+    const told = new Set(changed.map((event) => event.containerId));
+    const events: ContainerChangeEvent[] = [];
+    for (const level of levels) {
+        const held = [...level.before.keys()].filter((id) => keys.has(id));
+        if (sameOrder(held, level.before, keys)) {
+            continue;
+        }
+        for (const id of held) {
+            if (keys.get(id) !== level.before.get(id) && !told.has(id)) {
+                told.add(id);
+                events.push({ containerId: id, parentId: level.parentId, change: "updated" });
+            }
+        }
+    }
+    return events;
+}
+
+/** Whether `ids` sort the same by their `before` keys as by their `after` keys (id breaking ties). */
+function sameOrder(
+    ids: readonly string[],
+    before: ReadonlyMap<string, string>,
+    after: ReadonlyMap<string, string>
+): boolean {
+    const by = (keys: ReadonlyMap<string, string>) => (left: string, right: string) => {
+        const a = keys.get(left)!;
+        const b = keys.get(right)!;
+        return a < b ? -1 : a > b ? 1 : left < right ? -1 : left > right ? 1 : 0;
+    };
+    const was = [...ids].sort(by(before));
+    const now = [...ids].sort(by(after));
+    return was.every((id, at) => id === now[at]);
 }

@@ -30,7 +30,7 @@
         "electron-updater": "^6.8.12",
         "loro-crdt": "^1.17.1",
         "undici": "^8.12.3",
-        "ws": "^8.22.1"
+        "ws": "^8.23.2"
     },
     "desktopName": "note.desktop"
 }

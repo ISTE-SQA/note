@@ -496,7 +496,7 @@ export class TreeService {
      * row somewhere else, and otherwise (a peer's create whose row has not arrived yet) logged and left.
      */
     private async noteUnheld(docId: string, containerId: string, strays: Set<string>): Promise<void> {
-        if (await this.existsElsewhere(containerId)) {
+        if (await this.existsElsewhere(docId, containerId)) {
             strays.add(containerId);
         } else {
             this.deps.log.debug({ docId, containerId }, "tree document names a container this server has no row for");
@@ -584,9 +584,10 @@ export class TreeService {
          * applies it downwards exactly as a REST delete does — the same statement, since 2026-12-14,
          * so a child trashed earlier keeps its own stamp here too.
          *
-         * A restore takes the whole subtree back, not only the rows one delete reached as a REST
-         * restore does (ADR 0123): the document says the subject is alive and nothing about which
-         * delete marked what beneath it.
+         * A restore takes back what the subject's own delete reached, as a REST restore does (ADR
+         * 0123): the rows carrying the subject's stamp. It used to take the whole subtree, which also
+         * raced `ContainerService.restore` itself — that writes the flag first, and a settle landing
+         * before its stamped SQL restore brought back a child trashed separately, earlier.
          */
         const collateral = parent?.deletedAt != null || row.targetTrashed;
         const shouldBeDeleted = placement.deletedAt !== null;
@@ -596,7 +597,7 @@ export class TreeService {
             const others = await trashSubtree(this.deps.db, this.deps.log, placement.containerId, deletedAt);
             return [{ ...subject, change: "deleted" }, ...others];
         } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
-            const others = await restoreSubtree(this.deps.db, this.deps.log, placement.containerId, null);
+            const others = await restoreSubtree(this.deps.db, this.deps.log, placement.containerId, "own");
             return [{ ...subject, change: "restored" }, ...others];
         }
         return [];
@@ -640,14 +641,18 @@ export class TreeService {
         return undefined;
     }
 
-    /** Whether a container id the region does not hold is nonetheless a row somewhere else. */
-    private async existsElsewhere(containerId: string): Promise<boolean> {
+    /**
+     * Whether a container id the region does not hold is nonetheless a row in another tree. A row
+     * whose root is this document is not a stray: it was created (node first, then the row) after
+     * {@link reconcile} read the region, and detaching it would lose it until the next rebuild.
+     */
+    private async existsElsewhere(docId: string, containerId: string): Promise<boolean> {
         const [row] = await this.deps.db
-            .select({ id: containers.id })
+            .select({ rootId: containers.rootId })
             .from(containers)
             .where(eq(containers.id, containerId))
             .limit(1);
-        return row !== undefined;
+        return row !== undefined && row.rootId !== docId;
     }
 
     // --- columns → document ---------------------------------------------------------------------

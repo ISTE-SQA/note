@@ -79,18 +79,23 @@ export async function trashSubtree(
 }
 
 /**
- * Takes the subtree of `containerId` out of the trash, with the links pointing into it. With a
- * `stamp`, only rows carrying exactly that stamp — the ones *this* delete reached (ADR 0123); with
- * `null`, the whole subtree. Clears `deleted_by` on what it restores: a live row is nobody's trash
- * entry. Resolves to the `restored` events for the collateral; the subject's is the caller's.
+ * Takes the subtree of `containerId` out of the trash, with the links pointing into it: only the rows
+ * carrying exactly `stamp` — the ones *this* delete reached (ADR 0123). `"own"` reads the stamp off
+ * the subject's row in the same statement, for a caller that knows a restore happened but not which
+ * delete it undoes (the tree reconciler), without a round trip through a millisecond `Date`. Clears
+ * `deleted_by` on what it restores: a live row is nobody's trash entry. Resolves to the `restored`
+ * events for the collateral; the subject's is the caller's.
  */
 export async function restoreSubtree(
     db: Database,
     log: Logger,
     containerId: string,
-    stamp: Date | null
+    stamp: Date | "own"
 ): Promise<ContainerChangeEvent[]> {
-    const reached = stamp === null ? sql`true` : sql`deleted_at = ${stamp.toISOString()}::timestamptz`;
+    const reached =
+        stamp === "own"
+            ? sql`deleted_at = (select deleted_at from ${containers} where id = ${containerId})`
+            : sql`deleted_at = ${stamp.toISOString()}::timestamptz`;
     const rows = await db.execute<CollateralRow>(sql`
         with recursive subtree as (
             select id, deleted_at from ${containers} where id = ${containerId}

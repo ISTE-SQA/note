@@ -7,6 +7,7 @@ import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent } from "./service.js";
+import { restoreSubtree, trashSubtree } from "./service/trashing.js";
 
 /**
  * The containment tree, as the thing that decides it (ADR 0003).
@@ -463,10 +464,7 @@ export class TreeService {
                 changes.push({ containerId: placement.containerId, parentId: placement.parentId, change: "moved" });
             }
 
-            const deletion = await this.reconcileDeletion(placement, row, parent);
-            if (deletion) {
-                changes.push(deletion);
-            }
+            changes.push(...(await this.reconcileDeletion(placement, row, parent)));
         }
 
         if (reverts.length > 0 || strays.size > 0) {
@@ -492,13 +490,15 @@ export class TreeService {
 
     /**
      * Brings a row's trash state in line with its node's delete flag, marking the subtree, and answers
-     * the change it made — or undefined when the two agree or the difference carries no information.
+     * the changes it made: the subject's, then its collateral's (`service/trashing.ts`) — the links
+     * elsewhere and the separately shared rows a reader of the subject alone would not hear about.
+     * Empty when the two agree or the difference carries no information.
      */
     private async reconcileDeletion(
         placement: ContainerPlacement,
         row: RegionRow,
         parent: RegionRow | undefined
-    ): Promise<ContainerChangeEvent | undefined> {
+    ): Promise<ContainerChangeEvent[]> {
         /*
          * **The document records the subject of a delete; the columns record its collateral, and
          * the two are not the same list.**
@@ -529,27 +529,26 @@ export class TreeService {
          * back in SQL (`ContainerService.restore`), and a link restored on its own would point
          * into the trash, so there is nothing for the document to say here either.
          *
-         * The delete direction needs no such guard. A flag *is* information, and `markSubtree`
-         * applies it downwards exactly as a REST delete does.
+         * The delete direction needs no such guard. A flag *is* information, and `trashSubtree`
+         * applies it downwards exactly as a REST delete does — the same statement, since 2026-12-14,
+         * so a child trashed earlier keeps its own stamp here too.
+         *
+         * A restore takes the whole subtree back, not only the rows one delete reached as a REST
+         * restore does (ADR 0123): the document says the subject is alive and nothing about which
+         * delete marked what beneath it.
          */
         const collateral = parent?.deletedAt != null || row.targetTrashed;
         const shouldBeDeleted = placement.deletedAt !== null;
+        const subject = { containerId: placement.containerId, parentId: placement.parentId };
         if (shouldBeDeleted && row.deletedAt === null) {
-            await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
-            return {
-                containerId: placement.containerId,
-                parentId: placement.parentId,
-                change: "deleted"
-            };
+            const deletedAt = new Date(placement.deletedAt!);
+            const others = await trashSubtree(this.deps.db, this.deps.log, placement.containerId, deletedAt);
+            return [{ ...subject, change: "deleted" }, ...others];
         } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
-            await this.markSubtree(placement.containerId, null);
-            return {
-                containerId: placement.containerId,
-                parentId: placement.parentId,
-                change: "restored"
-            };
+            const others = await restoreSubtree(this.deps.db, this.deps.log, placement.containerId, null);
+            return [{ ...subject, change: "restored" }, ...others];
         }
-        return undefined;
+        return [];
     }
 
     /** Writes the refused placements back into the document and detaches the stray nodes, in one write. */
@@ -644,6 +643,12 @@ export class TreeService {
         // Loro's fractional indices are not the ones `fractional-indexing` produced, so every sort key
         // in the region is rewritten from what the document now says. Order is unchanged: the document
         // was built in the order the columns already had.
+        //
+        // **Not announced**, unlike every other sort-key rewrite (2026-12-14): this is a repair, the
+        // order every reader already holds is the order written here, and announcing it would be one
+        // event per container in the region — seventeen thousand of them, below. The cost, accepted for
+        // a repair: a reader later pushed one row's new key beside its siblings' old ones compares
+        // keys from two schemes, and may misplace that row until it lists the level again.
         //
         // **In batches, not one statement per node.** This used to be a `for` loop with an `await`
         // inside it, which is a round trip per container: on a region of seventeen thousand — an
@@ -801,22 +806,5 @@ export class TreeService {
             }
         }
         return siblings.length;
-    }
-
-    /** Soft-deletes or restores a subtree, exactly as `ContainerService` does for a REST call. */
-    private async markSubtree(containerId: string, deletedAt: Date | null): Promise<void> {
-        const value = deletedAt === null ? sql`null` : sql`${deletedAt.toISOString()}::timestamptz`;
-        await this.deps.db.execute(sql`
-            with recursive subtree as (
-                select id from ${containers} where id = ${containerId}
-                union all
-                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
-            )
-            update ${containers} set deleted_at = ${value}, updated_at = now()
-            where id in (
-                select id from subtree
-                union select id from ${containers} where link_target_id in (select id from subtree)
-            )
-        `);
     }
 }

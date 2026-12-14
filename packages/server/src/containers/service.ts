@@ -34,6 +34,7 @@ import { destroyRows, discardedRegion, purgeRegion, type DoomedRow } from "./ser
 import { asInstant, childCounts, toDto } from "./service/dto.js";
 import { childConditions, linkReach, matchedWithinReach, sortExpression } from "./service/listing.js";
 import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
+import { restoreSubtree, trashSubtree } from "./service/trashing.js";
 
 /**
  * Container CRUD and the containment tree.
@@ -711,23 +712,9 @@ export class ContainerService {
 
         const deletedAt = row.deletedAt ?? new Date();
         await this.attached.tree?.setDeleted(containerId, deletedAt);
-        // Cast rather than bound as a Date: a raw `sql` template has no column type to infer from,
-        // and the driver will not serialise a bare Date.
-        await this.db.execute(sql`
-            with recursive subtree as (
-                select id from ${containers} where id = ${containerId}
-                union all
-                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
-            )
-            update ${containers} set deleted_at = ${deletedAt.toISOString()}::timestamptz, updated_at = now()
-            where id in (
-                select id from subtree
-                -- The links that point into what is being deleted go with it. A link is a second name
-                -- for something, and a second name for something in the trash is a row that opens
-                -- nothing. They are ordinary rows in the trash themselves, restored below.
-                union select id from ${containers} where link_target_id in (select id from subtree)
-            ) and deleted_at is null
-        `);
+        // The subtree and the links into it; what comes back is what a reader of the subject alone
+        // would never hear about (see `service/trashing.ts`).
+        const collateral = await trashSubtree(this.db, this.log, containerId, deletedAt);
 
         // **The subject, and only the subject.** `deleted_by` is what makes the trash a list of
         // deletes rather than a list of rows: trashing a folder of five hundred things is one entry,
@@ -746,6 +733,7 @@ export class ContainerService {
         await forgetSecrets(this.db, this.log, this.secrets, containerId);
 
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
+        this.emitAll(collateral);
     }
 
     /**
@@ -792,33 +780,25 @@ export class ContainerService {
         }
 
         await this.attached.tree?.setDeleted(containerId, null);
-        const deletedAt = before.deletedAt.toISOString();
-        await this.db.execute(sql`
-            with recursive subtree as (
-                select id, deleted_at from ${containers} where id = ${containerId}
-                union all
-                select c.id, c.deleted_at from ${containers} c join subtree on c.parent_id = subtree.id
-            ),
-            restoring as (
-                select id from subtree where deleted_at = ${deletedAt}::timestamptz
-            )
-            update ${containers} set deleted_at = null, deleted_by = null, updated_at = now()
-            where id in (
-                select id from restoring
-                union select id from ${containers} where link_target_id in (select id from restoring)
-            )
-        `);
+        const collateral = await restoreSubtree(this.db, this.log, containerId, before.deletedAt);
 
         if (home !== null && home !== before.parentId) {
             this.log.info(
                 { containerId, was: before.parentId, now: home },
                 "restored a container to the nearest live ancestor; where it was is gone"
             );
-            return this.move(actor, containerId, { parentId: home });
+            // The move announces `moved`, which is what re-checks who may read the subtree under its
+            // new parent; `restored` after it is what says it came back — a workflow under it is
+            // subscribed again only on that word (`Workflows.onContainerChanged`).
+            const moved = await this.move(actor, containerId, { parentId: home });
+            this.emit({ containerId, parentId: home, change: "restored" });
+            this.emitAll(collateral);
+            return moved;
         }
 
         const row = await this.row(containerId);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
+        this.emitAll(collateral);
         return toDto(row, permission, await this.hasChildren(containerId));
     }
 
@@ -1006,6 +986,13 @@ export class ContainerService {
                 // that produced the event — it has already been committed by the time we are here.
                 this.log.error({ err: error, event }, "a container change listener failed");
             }
+        }
+    }
+
+    /** {@link emit}, for each of a list of events in order. */
+    private emitAll(events: readonly ContainerChangeEvent[]): void {
+        for (const event of events) {
+            this.emit(event);
         }
     }
 

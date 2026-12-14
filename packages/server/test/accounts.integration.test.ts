@@ -170,7 +170,7 @@ beforeAll(async () => {
                             name: "Account",
                             icon: "mail",
                             creatableIn: ["directory"],
-                            contains: ["acct-message", "acct-grid"],
+                            contains: ["acct-message", "acct-grid", "acct-folder"],
                             structural: true,
                             requiresConfiguration: true,
                             configSchema: {
@@ -206,6 +206,17 @@ beforeAll(async () => {
                             offered: false,
                             contains: [],
                             crdt: { schema: "acct-grid@1" }
+                        },
+                        {
+                            // What a mirror makes: its `config` is where upstream the service acts,
+                            // with the account's credential (security review 2026-12-14, H4).
+                            type: "acct-folder",
+                            name: "Folder",
+                            icon: "folder",
+                            creatableIn: ["acct-account"],
+                            offered: false,
+                            contains: [],
+                            derived: true
                         }
                     ]
                 })
@@ -1113,6 +1124,93 @@ describe("a layout of a plugin's own, written as the container is made", () => {
             payload: { type: "chat", parentId: rootId, title: "Rewritten", crdt: cells("I never said this") }
         });
         expect(chat.statusCode).toBe(400);
+    });
+});
+
+/**
+ * Security review 2026-12-14, H4: a mirror keeps its upstream locator in `config` and acts there with
+ * the owner's credential, so a grantee may neither rewrite it nor make a row of the type with one.
+ */
+describe("the configuration of a container a mirror made", () => {
+    /** An account with a folder in it, shared at `edit` with the stranger. */
+    async function sharedFolder(): Promise<{ accountId: string; folderId: string }> {
+        const { accountId } = await makeAccount();
+        const folder = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "acct-folder", parentId: accountId, title: "Work", config: { path: "Work" } }
+        });
+        expect(folder.statusCode).toBe(201);
+        const shared = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [{ subjectType: "user", subjectId: stranger.id, level: "edit" }] }
+        });
+        expect(shared.statusCode).toBeLessThan(300);
+        return { accountId, folderId: folder.json().id as string };
+    }
+
+    const patch = (token: string, id: string, payload: Record<string, unknown>) =>
+        app.server.inject({ method: "PATCH", url: `/api/containers/${id}`, headers: auth(token), payload });
+
+    it("is not a grantee's to rewrite, though the owner and the service may", async () => {
+        const { folderId } = await sharedFolder();
+        expect((await patch(stranger.token, folderId, { config: { path: "INBOX" } })).statusCode).toBe(403);
+        expect((await patch(stranger.token, folderId, { config: null })).statusCode).toBe(403);
+        // What `edit` is for is untouched: a rename is still the grantee's to make.
+        expect((await patch(stranger.token, folderId, { title: "Renamed" })).statusCode).toBe(200);
+
+        expect((await patch(owner.token, folderId, { config: { path: "Work", seen: 1 } })).statusCode).toBe(200);
+        const token = await serviceToken();
+        expect((await patch(token, folderId, { config: { path: "Work", seen: 2 } })).statusCode).toBe(200);
+
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${folderId}`,
+            headers: auth(owner.token)
+        });
+        expect(read.json().config).toEqual({ path: "Work", seen: 2 });
+    });
+
+    it("cannot be forged by a grantee making a row of the type", async () => {
+        const { accountId } = await sharedFolder();
+        const forged = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(stranger.token),
+            payload: { type: "acct-folder", parentId: accountId, title: "Inbox", config: { path: "INBOX" } }
+        });
+        expect(forged.statusCode).toBe(403);
+        // A type the mirror does not make is still the grantee's to create, config and all.
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(stranger.token),
+            payload: { type: "acct-message", parentId: accountId, title: "Note", config: { tag: "x" } }
+        });
+        expect(message.statusCode).toBe(201);
+    });
+
+    it("is bounded in size for a person, owner included", async () => {
+        const { accountId } = await makeAccount();
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "acct-message", parentId: accountId, title: "Big", config: { blob: "x".repeat(70_000) } }
+        });
+        expect(created.statusCode).toBe(400);
+        const small = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "acct-message", parentId: accountId, title: "Small", config: { blob: "x" } }
+        });
+        expect(small.statusCode).toBe(201);
+        const grown = await patch(owner.token, small.json().id as string, { config: { blob: "x".repeat(70_000) } });
+        expect(grown.statusCode).toBe(400);
     });
 });
 

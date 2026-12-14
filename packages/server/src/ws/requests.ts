@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isSocketRead, type ClientRequest, type ServerMessage, type SocketRate } from "@note/protocol";
+import { isSocketRead, type ClientRequest, type ServerMessage, type SocketOp, type SocketRate } from "@note/protocol";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
@@ -148,6 +148,15 @@ function spendingOf(app: FastifyInstance): Spending {
 
 const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
+/**
+ * The operations a scoped session may ask although their params name no container — the socket's
+ * `scopedMetadataRoutes` (`auth/plugin.ts`). **Empty**: every socket operation that names nothing in
+ * its params reads about the account (roots, trash, shares, a page of rows after a cursor, a batch by
+ * id), and HTTP refuses all of their routes to a render token. A batched read of the render's own
+ * container is refused here as it is there; the shell falls back to the single-container read.
+ */
+const scopedIdlessOps: ReadonlySet<SocketOp> = new Set<SocketOp>();
+
 /** The weak entity tag HTTP gives the same JSON (`http/transport.ts`). */
 function etagOf(text: string): string {
     return `W/"${createHash("sha1").update(text).digest("base64url")}"`;
@@ -295,11 +304,15 @@ export class SocketRequests {
     /**
      * Whether a scoped session (a render token, ADR 0006) may ask this.
      *
-     * The HTTP rule (`auth/plugin.ts`) restated for a frame, which is easier to state because the ids
-     * are not hidden in a URL: **reads only**, and every id the operation names — in its parameters
-     * or its query — must be the scoped container. An operation that names no container answers about
-     * something else (the roots, the trash, the shares) and is refused, as HTTP refuses an id-less
-     * route that is not instance metadata.
+     * The HTTP rule (`auth/plugin.ts`, `enforceScope`) restated for a frame: **reads only**; the
+     * operation's **params** — HTTP's path — must name the scoped container and nothing else; and any id
+     * in its query must be the scoped one too, but **a query never counts as naming**. An operation
+     * whose params name no container answers about something else (the roots, the trash, the shares, a
+     * page of the account after a cursor) and is refused unless it is in {@link scopedIdlessOps}.
+     *
+     * The query half used to count (security review 2026-12-14, M6): `containerFirstCopy` names nothing
+     * in its path and takes `after`, a container id, so a render asking `{after: <its own id>}` passed
+     * and read a thousand of the account's rows.
      */
     private withinScope(who: AuthPrincipal, message: ClientRequest, read: boolean): boolean {
         const scope = who.scope?.containerId.toLowerCase();
@@ -309,10 +322,13 @@ export class SocketRequests {
         if (!read) {
             return false;
         }
-        const named = [...Object.values(message.params ?? {}), ...Object.values(message.query ?? {})].flatMap(
-            (value) => value.match(uuidPattern) ?? []
-        );
-        return named.length > 0 && named.every((id) => id.toLowerCase() === scope);
+        const idsIn = (values: Record<string, string> | undefined) =>
+            Object.values(values ?? {}).flatMap((value) => value.match(uuidPattern) ?? []);
+        const named = idsIn(message.params);
+        if (named.length === 0 && !scopedIdlessOps.has(message.op)) {
+            return false;
+        }
+        return [...named, ...idsIn(message.query)].every((id) => id.toLowerCase() === scope);
     }
 
     /**

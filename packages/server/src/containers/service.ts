@@ -30,6 +30,7 @@ import {
     writeFirstContent
 } from "./service/creation.js";
 import { assertMayConfigure, forgetSecrets, writeSecrets } from "./service/credentials.js";
+import { assertMayWriteConfig } from "./service/mirror-config.js";
 import {
     announceDestroyedWithin,
     destroyRows,
@@ -383,6 +384,7 @@ export class ContainerService {
         }
         const descriptor = await this.types.assertCreatableIn(request.type, parent.type);
         await assertServiceMayCreateIn(this.acl, actor, parent.id, descriptor.type);
+        await assertMayWriteConfig(this.types, actor, parent.ownerId, descriptor, request.config, "create");
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
         // Asked before anything is written, so a text that cannot go in is a refusal, not a blank row.
         const content = request.content;
@@ -468,6 +470,8 @@ export class ContainerService {
             const existing = await this.row(containerId);
             const descriptor = await this.types.describeType(existing.type);
             assertMayConfigure(actor, existing, descriptor.secrets);
+            // A mirror's locator is the owner's and the mirror's, as an account's address is (H4).
+            await assertMayWriteConfig(this.types, actor, existing.ownerId, descriptor, patch.config, "update");
             const split = splitSecrets(patch.config, descriptor.secrets);
             config = split.config;
             await writeSecrets(this.secrets, containerId, descriptor.pluginId, split.secrets);

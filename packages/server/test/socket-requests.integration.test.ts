@@ -697,7 +697,13 @@ describe("a render token over the socket", () => {
                 await ask("container", { params: { id: other.id } }),
                 await ask("containerBatch", { query: { ids: `${scoped.id},${other.id}` } }),
                 await ask("containerRoots", {}),
-                await ask("containerUpdate", { params: { id: scoped.id }, body: { title: "Renamed" } })
+                await ask("containerUpdate", { params: { id: scoped.id }, body: { title: "Renamed" } }),
+                // Named only by a query value — a cursor or a batch — is not named (review 2026-12-14,
+                // M6): the first copy after the render's own id was a page of the whole account.
+                await ask("containerFirstCopy", { query: { after: scoped.id, limit: "1000" } }),
+                await ask("containerBatch", { query: { ids: scoped.id } }),
+                // Named in params, and another id in the query: refused, as HTTP's `?target=`.
+                await ask("containerCanEmbed", { params: { id: scoped.id }, query: { target: other.id } })
             ]) {
                 expect(refused.type).toBe("error");
                 expect(refused.code).toBe("forbidden");
@@ -764,6 +770,105 @@ describe("how many sockets one account may hold", () => {
             for (const client of held) {
                 client.close();
             }
+        }
+    });
+});
+
+/** A socket that has said nothing yet, with what it was sent and how it closed. */
+async function bareSocket(): Promise<{ socket: WebSocket; frames: Frame[]; closed: Promise<number> }> {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+    const frames: Frame[] = [];
+    socket.addEventListener("message", (event: MessageEvent) => {
+        if (typeof event.data === "string") {
+            frames.push(JSON.parse(event.data) as Frame);
+        }
+    });
+    const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
+    await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+    return { socket, frames, closed };
+}
+
+/** Resolves with the close code, or rejects when the socket is still open after `ms`. */
+function closedWithin(closed: Promise<number>, ms: number): Promise<number> {
+    return Promise.race([
+        closed,
+        new Promise<number>((_, reject) => setTimeout(() => reject(new Error("the socket stayed open")), ms))
+    ]);
+}
+
+/** 8 KiB deflated was 8 MiB to parse (review 2026-12-14, H1): many tiny objects, each a parse step. */
+const parseHeavy = (bytes: number) => `[${"{},".repeat(Math.floor(bytes / 3) - 1)}{}]`;
+
+describe("what a text frame may cost", () => {
+    /**
+     * Measured before it is parsed: a few KiB until a hello is accepted, HTTP's megabyte after. Before
+     * the hello any frame the server cannot use closes the socket; signed in, it is refused, and a
+     * socket that keeps sending them is closed.
+     */
+    it("closes a socket whose first frame is over the pre-hello cap, unparsed", async () => {
+        const { socket, closed } = await bareSocket();
+        socket.send(parseHeavy(64 * 1024));
+        expect(await closedWithin(closed, 5000)).toBe(1009);
+    });
+
+    it("closes a socket whose first frame is not a message, rather than answering and waiting", async () => {
+        const { socket, frames, closed } = await bareSocket();
+        socket.send(JSON.stringify({ channel: "system", type: "nonsense" }));
+        expect(await closedWithin(closed, 5000)).toBe(4001);
+        expect(frames.some((frame) => frame.code === "bad_frame")).toBe(false);
+    });
+
+    it("refuses a request over a megabyte by its id, and keeps the socket", async () => {
+        const client = await connect(owner.token);
+        try {
+            const requestId = id();
+            const answer = await client.ask({
+                channel: "system",
+                type: "request",
+                id: requestId,
+                op: "containerCreate",
+                body: { type: "directory", parentId: rootId, title: "Too large", padding: parseHeavy(1100 * 1024) }
+            });
+            expect(answer).toMatchObject({ type: "error", code: "too_large", replyTo: requestId });
+
+            const after = await client.ask({ channel: "system", type: "request", id: id(), op: "containerRoots" });
+            expect(after.type).toBe("response");
+        } finally {
+            client.close();
+        }
+    });
+
+    it("closes a signed-in socket after a handful of frames it cannot use", async () => {
+        const client = await connect(owner.token);
+        try {
+            for (let at = 0; at < 9; at += 1) {
+                client.send({ channel: "system", type: "nonsense" });
+            }
+            const deadline = Date.now() + 5000;
+            while (!client.frames.some((frame) => frame.type === "error" && frame.code === "1008")) {
+                if (Date.now() > deadline) {
+                    throw new Error("the socket was not closed");
+                }
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            expect(client.frames.filter((frame) => frame.code === "bad_frame")).toHaveLength(9);
+        } finally {
+            client.close();
+        }
+    });
+
+    it("drops a presence state over its size without counting it against the socket", async () => {
+        const client = await connect(owner.token);
+        try {
+            const state = { drawing: "x".repeat(70 * 1024) };
+            for (let at = 0; at < 12; at += 1) {
+                client.send({ channel: "presence", type: "awareness", containerId: rootId, state });
+            }
+            const after = await client.ask({ channel: "system", type: "request", id: id(), op: "containerRoots" });
+            expect(after.type).toBe("response");
+            expect(client.frames.some((frame) => frame.type === "error")).toBe(false);
+        } finally {
+            client.close();
         }
     });
 });

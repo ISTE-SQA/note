@@ -46,7 +46,10 @@ export default defineConfig({
          */
         env: { REDIS_URL: "redis://127.0.0.1:6399" },
         // Integration tests talk to the real Postgres from infra/docker-compose.yaml. Argon2 hashing
-        // alone eats a second or two, so the default 5s timeout is too tight for the auth flow.
+        // alone eats a second or two, so the default 5s timeout is too tight for the auth flow. It is
+        // also headroom for load, not slowness: with several runs on the box at once, a test that
+        // passes alone in well under a second can take more than 5s. The price is that a real hang
+        // takes 30s to fail. `packages/server/vitest.config.ts` reuses all of this for runs started there.
         testTimeout: 30_000,
         hookTimeout: 30_000,
         /**

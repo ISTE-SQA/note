@@ -189,3 +189,4 @@ run is labelled `(simulated)`; nothing is delivered to a subscription and filter
 - 2026-08-20 — The canvas moved into the workflow plugin; the runner stayed (see [0052](0052-a-platform-type-can-have-a-plugins-face.md)).
 - 2026-08-29 — `confirm` steps run once the workflow is on; only `ask` parks (see [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md)).
 - 2026-09-02 — A manual run acts as whoever started it, not the owner (see [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)).
+- 2026-12-14 — A run's start and end are announced as an `updated` change of the workflow container, with no write (no `rev` bump). The Runs tab re-reads on it and on `shell.reconnected`, and polls only for a shown run's steps.

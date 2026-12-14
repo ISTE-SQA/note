@@ -2,6 +2,56 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, last — the rest of the propagation audit, done by six agents in parallel.** Every
+fix has a test that fails without it; most were also probed live on the dev stack. The "Open" lists
+in the entry below are now mostly closed:
+
+- **Mail "mark as read" could be undone by the mirror** (`7c0566dcf`). A flag pass that fetched
+  before the `STORE` wrote `seen: false` back over the read. Reads now take the account lock and
+  write only `seen` on a fresh read of the mail, and the touched folders' `flagDigest` is dropped. That
+  last part also fixes a mail read here and then marked unread elsewhere, which stayed read for good.
+  Remote images' `imagesLoaded` write had the same stale-config fault, and the mirror's account lock
+  could release under queued work.
+- **Server** (`4dd34e9cb`, `0aed3e035`, `50b00d6d8`, `9c92f1bce`):
+  - Trash and restore announce links into the subtree and shared descendants.
+  - Section and embed reorders are announced.
+  - Notifications deleted by a container's destruction are announced as removed. Index 0015 finds
+    them by container.
+- **Wire** (`6b29b6140`, `829974afa`, `58aee9ac4`, `1a559fc97`):
+  - Rows carry `rev`, and readers keep the newer of two.
+  - A share change, or a move, re-asks the rows held beneath it in a browser.
+  - A Redis gap closes user sockets with 4005 so they catch up, rewound to before the gap.
+- **Database** (`216425ffd`, `3a026e801`):
+  - Migration 0014 adds an index on `crdt_snapshot.through_seq`.
+  - Row times are written with `clock_timestamp()`, so a long transaction no longer looks settled.
+  - The blob ledger announces per transaction.
+- **Views** (`8588f88b7`, `7224a2a11`):
+  - Workflow runs started elsewhere appear in an open Runs tab.
+  - Directory, category and listing views follow their links' targets.
+- **Desktop** (`7062b8234`, `b4dd78255`, needs a desktop release):
+  - Walk pages reach the windows while the socket is down.
+  - The access sweep runs offline too, and what it drops is relayed as `unreadable`.
+  - The copy keeps `rev`.
+  - A 4005 close redials at once.
+- **Still open:**
+  - A revision held uncommitted longer than the 60 s window can still be skipped. The real fix is a
+    per-row xid against the reader's snapshot.
+  - Plugin service sockets get no catch-up after a bus gap.
+  - Section and code-block deletes in `projection/sections.ts` bypass `destroyRows`, so their
+    notifications still cascade silently.
+  - A re-homing restore delivers `container.changed` twice to workflows (`moved`, then `restored`).
+    Reorders now deliver it too.
+  - `BlobService.store()` (render output) does not `touch` its container.
+  - On the desktop:
+    - a share gained while the socket is down is not relayed to windows;
+    - offline search titles are not `rev`-guarded;
+    - outside "Everything" mode with WebSockets blocked, the access sweep never runs.
+  - Notification mutes are not pushed to other tabs.
+  - `projection.integration` "takes a heading's node out…" and `tree.integration` "records the trash
+    in the document…" failed once each in a combined run at load average ~40 (17 unexpected reconcile
+    changes: settles from earlier tests still in flight). Both pass alone, and the projection file
+    passed three times in a row at load ~7. They are flaky under load, not broken; watch them in CI.
+
 **2026-12-14, later — does "a change made elsewhere never reaches an open view" hit anything besides
 mail? Yes, broadly; the main classes are fixed.** Three audits: every server write path against the
 push, every plugin view against a dropped socket, and the desktop core's writers against its windows.

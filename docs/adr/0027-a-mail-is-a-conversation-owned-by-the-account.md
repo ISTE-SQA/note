@@ -171,3 +171,4 @@ every type in the product inside its own containers.
   own conversations (see [0164](0164-drafts-and-deletion-reach-the-server.md)).
 - 2026-09-23 — Every mail gets a link row in the folder it arrived in, including its home folder;
   `config.filed` and `mendFiled` (was ADR 0217).
+- 2026-12-14 — A read's local write takes the account lock (`mirror/reading.ts`): `STORE \Seen` first, outside it, then each mail re-read and only `seen` written, and the touched folders' `flagDigest` dropped so the next pass applies the server's answer. Every `seen` and `imagesLoaded` write re-reads the mail first. A flag pass that fetched before the `STORE` used to write `seen: false` back.

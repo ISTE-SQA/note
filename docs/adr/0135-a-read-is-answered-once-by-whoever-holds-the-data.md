@@ -198,3 +198,4 @@ for the copy once per connection.
 - 2026-09-26 — The launch reads are answered once and kept level by `readChanged`; the early session does not queue (was ADR 0220).
 - 2026-09-29 — A blob's source is answered from the kept server answer while connected, while the copy still holds the container it names; kept `null`s are let go of when a share appears.
 - 2026-12-14 — A browser tab catches up after a dropped socket from the `position` its `welcome`/`pong` named; destroyed containers are announced to readers of their parent.
+- 2026-12-14 — A browser tab re-asks the rows held beneath a container on `aclChanged` or `moved`, through the batch route; a `resync` close (4005) rewinds the tab's resume position to before the gap and reconnects at once.

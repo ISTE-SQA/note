@@ -1,6 +1,16 @@
-import { markRead, owed, OWED_FOR_MS, RETRY_AFTER_MS, settleOwed } from "../src/lib/read";
+import {
+    drawnRead,
+    HELD_AFTER_MS,
+    markRead,
+    owed,
+    OWED_FOR_MS,
+    readHere,
+    RETRY_AFTER_MS,
+    RETRY_SCHEDULE_MS,
+    settleOwed
+} from "../src/lib/read";
 import type { ContainerContext } from "@note/plugin-api";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 
 /**
@@ -141,23 +151,23 @@ describe("markRead", () => {
         const now = () => clock;
 
         // The service restarting under a deploy: the first open fails.
-        markRead(ctx, id, now);
+        markRead(ctx, id, { now });
         await new Promise((resolve) => setTimeout(resolve, 0));
         // Redraws inside the wait send nothing.
-        markRead(ctx, id, now);
+        markRead(ctx, id, { now });
         clock += RETRY_AFTER_MS - 1;
-        markRead(ctx, id, now);
+        markRead(ctx, id, { now });
         expect(calls).toHaveLength(1);
 
         // Opened again once it is back: asked again, and marked.
         failing = false;
         clock += 1;
-        markRead(ctx, id, now);
+        markRead(ctx, id, { now });
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(calls).toHaveLength(2);
 
         // And the failure is forgotten, so the next unread mail in it is asked for straight away.
-        markRead(ctx, id, now);
+        markRead(ctx, id, { now });
         expect(calls).toHaveLength(3);
     });
 
@@ -168,10 +178,10 @@ describe("markRead", () => {
         });
         const id = anId();
 
-        markRead(ctx, id, () => clock);
+        markRead(ctx, id, { now: () => clock });
         await new Promise((resolve) => setTimeout(resolve, 0));
         clock += RETRY_AFTER_MS;
-        markRead(ctx, id, () => clock);
+        markRead(ctx, id, { now: () => clock });
 
         expect(calls).toHaveLength(2);
     });
@@ -276,5 +286,129 @@ describe("a read owed from a window that has gone", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(calls).toEqual([]);
         expect(owed(ctx)).toEqual({});
+    });
+});
+
+/**
+ * The bold row used to wait for IMAP: a login, a `STORE`, a write per message and a recount before
+ * anything was pushed. This tab now draws what it asked for as read at once (2026-12-14).
+ */
+describe("drawn read before the server answers", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("draws the mail and every message it covers read from the moment it is asked", async () => {
+        vi.useFakeTimers();
+        let release: (() => void) | undefined;
+        const { ctx } = fakeCtx(() => new Promise((resolve) => (release = () => resolve({ read: 2 }))));
+        const thread = anId();
+        const [first, second] = [anId(), anId()];
+
+        markRead(ctx, thread, { covers: [first, second] });
+
+        expect([readHere(thread), readHere(first), readHere(second)]).toEqual([true, true, true]);
+        release!();
+        await vi.advanceTimersByTimeAsync(HELD_AFTER_MS - 1);
+        expect(readHere(first)).toBe(true);
+        // By now the service's own rows are here, and they are the truth.
+        await vi.advanceTimersByTimeAsync(1);
+        expect([readHere(thread), readHere(first), readHere(second)]).toEqual([false, false, false]);
+    });
+
+    it("takes the claim back at once when the platform refuses", async () => {
+        const { ctx } = fakeCtx(async () => {
+            throw forbidden();
+        });
+        const thread = anId();
+        const message = anId();
+
+        markRead(ctx, thread, { covers: [message] });
+        expect(readHere(message)).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(readHere(message)).toBe(false);
+    });
+
+    it("lets the menu's awaited call draw the row read, and undraw it if it fails", async () => {
+        const id = anId();
+        let reject: ((error: Error) => void) | undefined;
+        const asked = drawnRead([id], () => new Promise((_, no) => (reject = no)));
+        expect(readHere(id)).toBe(true);
+
+        reject!(new Error("IMAP said no"));
+        await expect(asked).rejects.toThrow("IMAP said no");
+        expect(readHere(id)).toBe(false);
+    });
+});
+
+/**
+ * A phone woken by a notification tap: the first request fails while the shell still says online,
+ * and a conversation on screen asks again only when something under it changes — so it never did.
+ */
+describe("asking again without being asked", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("sends a failed call again on its own, and draws the mail read throughout", async () => {
+        vi.useFakeTimers();
+        let failing = true;
+        const { ctx, calls } = fakeCtx(async () => {
+            if (failing) {
+                throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+            }
+            return { read: 1 };
+        });
+        const id = anId();
+
+        markRead(ctx, id);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(calls).toHaveLength(1);
+        expect(readHere(id)).toBe(true);
+
+        failing = false;
+        await vi.advanceTimersByTimeAsync(RETRY_SCHEDULE_MS[0]);
+        expect(calls).toHaveLength(2);
+        expect(readHere(id)).toBe(true);
+
+        // And it stops: one success is the end of it.
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(calls).toHaveLength(2);
+        expect(readHere(id)).toBe(false);
+    });
+
+    it("gives up after the schedule, and the row says what the mailbox says", async () => {
+        vi.useFakeTimers();
+        const { ctx, calls } = fakeCtx(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        const id = anId();
+
+        markRead(ctx, id);
+        for (const delay of RETRY_SCHEDULE_MS) {
+            await vi.advanceTimersByTimeAsync(delay);
+        }
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(calls).toHaveLength(RETRY_SCHEDULE_MS.length + 1);
+        expect(readHere(id)).toBe(false);
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(calls).toHaveLength(RETRY_SCHEDULE_MS.length + 1);
+    });
+
+    it("does not stack a second call on a retry that is already waiting", async () => {
+        vi.useFakeTimers();
+        const { ctx, calls } = fakeCtx(async () => {
+            throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+        });
+        const id = anId();
+
+        markRead(ctx, id);
+        await vi.advanceTimersByTimeAsync(0);
+        markRead(ctx, id, { now: () => Date.now() + RETRY_AFTER_MS - 1 });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(calls).toHaveLength(1);
     });
 });

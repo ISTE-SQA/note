@@ -6,7 +6,7 @@ import { registerBody } from "../lib/finder";
 import { startMailDrag } from "../lib/drag";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onBeforeUnmount, ref, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 /**
  * **One mail on the page** — the whole of how a message looks, wherever it is read.
@@ -74,6 +74,40 @@ const canSwitch = computed(() => props.open && senderDocument.value && readerIsD
 
 function toggleOnPaper(): void {
     onPaper.value = !onPaper.value;
+}
+
+/**
+ * **Everybody it went to** (2026-12-14). The To and Cc lines are one line each and cut at the edge,
+ * which on a reply-all to a committee — or on any phone — hid most of the people the mail was sent
+ * to, with no way to see them. They open to the whole list, wrapped, the way every mail client's
+ * "details" does; the control is there only when something is actually cut, or when it is open.
+ */
+const recipientsOpen = ref(false);
+const recipientsCut = ref(false);
+const recipientsEl = useTemplateRef<HTMLElement>("recipientsEl");
+
+/** Whether either line is wider than the space it is drawn in, and so cut. */
+function measureRecipients(): void {
+    const lines = recipientsEl.value?.querySelectorAll<HTMLElement>("[data-recipients]") ?? [];
+    recipientsCut.value = [...lines].some((line) => line.scrollWidth > line.clientWidth + 1);
+}
+
+const recipientsSize = new ResizeObserver(measureRecipients);
+watch(recipientsEl, (element, was) => {
+    if (was) {
+        recipientsSize.unobserve(was);
+    }
+    if (element) {
+        recipientsSize.observe(element);
+        measureRecipients();
+    }
+});
+onBeforeUnmount(() => recipientsSize.disconnect());
+
+function toggleRecipients(): void {
+    if (recipientsCut.value || recipientsOpen.value) {
+        recipientsOpen.value = !recipientsOpen.value;
+    }
 }
 
 /**
@@ -153,14 +187,63 @@ onBeforeUnmount(
                         >&lt;{{ info.from }}&gt;</span
                     >
                 </p>
-                <template v-if="open && detailed">
-                    <p v-if="info.to.length > 0" class="truncate text-[0.8125rem] text-muted-foreground">
-                        to {{ info.to.join(", ") }}
-                    </p>
-                    <p v-if="info.cc.length > 0" class="truncate text-[0.8125rem] text-muted-foreground">
-                        cc {{ info.cc.join(", ") }}
-                    </p>
-                </template>
+                <!--
+                    The recipients open in place. The clicks stop here: the header around them is what
+                    collapses the message, and asking who else got a mail is not asking to close it.
+                -->
+                <div
+                    v-if="open && detailed && (info.to.length > 0 || info.cc.length > 0)"
+                    ref="recipientsEl"
+                    class="mail-recipients flex min-w-0 items-start gap-1 text-[0.8125rem] text-muted-foreground"
+                    :class="(recipientsCut || recipientsOpen) && 'cursor-pointer'"
+                    :data-open="recipientsOpen || undefined"
+                    data-testid="mail-recipients"
+                    @click.stop="toggleRecipients"
+                >
+                    <div class="min-w-0 flex-auto">
+                        <p
+                            v-if="info.to.length > 0"
+                            data-recipients
+                            :class="recipientsOpen ? 'wrap-anywhere' : 'truncate'"
+                        >
+                            to {{ info.to.join(", ") }}
+                        </p>
+                        <p
+                            v-if="info.cc.length > 0"
+                            data-recipients
+                            :class="recipientsOpen ? 'wrap-anywhere' : 'truncate'"
+                        >
+                            cc {{ info.cc.join(", ") }}
+                        </p>
+                    </div>
+                    <button
+                        v-if="recipientsCut || recipientsOpen"
+                        type="button"
+                        class="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[calc(var(--radius)-4px)] hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                        :aria-expanded="recipientsOpen"
+                        :aria-label="recipientsOpen ? 'Show fewer recipients' : 'Show all recipients'"
+                        :data-tip="recipientsOpen ? 'Show less' : 'Show all recipients'"
+                        data-testid="mail-recipients-toggle"
+                        @click.stop="toggleRecipients"
+                        @keydown.enter.stop
+                        @keydown.space.stop
+                    >
+                        <svg
+                            viewBox="0 0 24 24"
+                            width="14"
+                            height="14"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                            :class="recipientsOpen && 'rotate-180'"
+                        >
+                            <path d="m6 9 6 6 6-6" />
+                        </svg>
+                    </button>
+                </div>
                 <!-- Closed: the opening words, which is what tells you whether this is the message you
                      were looking for without opening every one of them. -->
                 <p v-else-if="!open" class="m-0 truncate text-[0.8125rem] text-muted-foreground">{{ info.preview }}</p>

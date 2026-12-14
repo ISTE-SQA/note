@@ -247,8 +247,10 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
          * and the reason this is one call on the thread rather than one per message: a thread of
          * fifteen is a single `STORE` upstream.
          */
-        if (rows.some((row) => !row.info.seen)) {
-            markRead(props.ctx, props.ctx.containerId);
+        const unseen = rows.filter((row) => !row.info.seen).map((row) => row.container.id);
+        if (unseen.length > 0) {
+            // The messages too: a folder lists them one row each, through links (`readHere`).
+            markRead(props.ctx, props.ctx.containerId, { covers: unseen });
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);

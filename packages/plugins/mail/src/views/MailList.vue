@@ -21,7 +21,7 @@ import { partyAvatar, partyLabel, text, type MessageInfo, type RowParty } from "
 import { readSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
-import { settleOwed } from "../lib/read";
+import { drawnRead, markRead, readHere, settleOwed } from "../lib/read";
 import { emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import { describe, readAhead, type Row, type RowSource } from "./mail-list/rows";
@@ -816,6 +816,14 @@ async function follow(): Promise<void> {
  * rows would otherwise be fifty conversations nobody has asked about yet.
  */
 function openThread(row: Row): void {
+    /*
+     * Read from the click, not from the conversation's first draw beside the list: that is a mount and
+     * a listing later, and the other mails of the same exchange sat bold beside the one being read.
+     * The conversation asks again as it loads; the call in flight is the one it joins.
+     */
+    if (canEdit.value && rows.value.some((other) => other.reference === row.reference && isUnread(other))) {
+        markRead(props.ctx, row.reference, { covers: sameConversation(row) });
+    }
     selected.value = row.reference;
     selectedRow.value = row.id;
     // What the reader's header says. A conversation opened from a link is not a row of this folder, so
@@ -885,8 +893,21 @@ function isMail(row: Row): boolean {
  */
 function markRowRead(row: Row): Promise<void> {
     return fromMenu(props.ctx, "Marking as read", () =>
-        props.ctx.rpc({ containerId: row.container.id, action: "read" })
+        drawnRead(sameConversation(row), () => props.ctx.rpc({ containerId: row.container.id, action: "read" }))
     );
+}
+
+/** Bold: unread by its own data, and not read in this tab a moment ago (`readHere`). */
+function isUnread(row: Row): boolean {
+    return row.unread && !readHere(row.container.id);
+}
+
+/**
+ * Every row of this folder that opening `row` reads: those of its conversation. A conversation opens
+ * whole (`MailThread.vue`), and its other mails here are rows of their own through links.
+ */
+function sameConversation(row: Row): string[] {
+    return rows.value.filter((other) => other.reference === row.reference).map((other) => other.container.id);
 }
 
 function moveRow(row: Row, action: "trash" | "junk" | "notJunk"): Promise<void> {
@@ -1188,7 +1209,7 @@ onMounted(() => {
                                         type="button"
                                         draggable="true"
                                         :data-row="row.id"
-                                        :data-unread="row.unread || undefined"
+                                        :data-unread="isUnread(row) || undefined"
                                         :data-selected="isReading(row) || undefined"
                                         :aria-current="isReading(row) ? 'true' : undefined"
                                         @click="openThread(row)"
@@ -1264,7 +1285,7 @@ onMounted(() => {
                                 <template v-if="isMail(menuRow)">
                                     <ContextMenuSeparator />
                                     <ContextMenuItem
-                                        :disabled="!canEdit || !menuRow.unread"
+                                        :disabled="!canEdit || !isUnread(menuRow)"
                                         @select="markRowRead(menuRow)"
                                     >
                                         <component

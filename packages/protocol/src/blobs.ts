@@ -108,10 +108,11 @@ export const updateBlobRequestSchema = z.object({
 export type UpdateBlobRequest = z.infer<typeof updateBlobRequestSchema>;
 
 /**
- * Somebody vouched for these bytes, or took it back, in another of **this person's** windows or
- * devices (2026-12-14): the shell says `blob.safetyChanged` to its plugins, as the window that made the
- * change does. Addressed to the person who changed it, on `notify`; somebody else with the same file
- * open learns it the next time the row is read.
+ * Somebody vouched for these bytes, or took it back (2026-12-14): the shell says `blob.safetyChanged`
+ * to its plugins, as the window that made the change does. On `notify`, to the person who changed it
+ * and to everybody the ACL guard lets read a container holding the file through a verified reference
+ * (`BlobService.readersAmong`, the file's 500 newest homes). A reader reached only through an older
+ * home learns it the next time the row is read.
  */
 export const blobSafetyChangedSchema = z.object({
     channel: z.literal("notify"),

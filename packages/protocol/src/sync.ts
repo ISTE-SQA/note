@@ -80,6 +80,16 @@ export const syncContainersSinceSchema = z.object({
     blobs: z.boolean().optional()
 });
 
+/**
+ * The largest presence state a client may send, serialised.
+ *
+ * Sized from what is sent: a caret is a few hundred characters, and the largest state is a drawing's
+ * — an unfinished stroke the plugin caps at 32 KiB (`excalidraw/src/lib/presence.ts`), a pointer and
+ * the selected element ids. 64 KiB holds those with a selection of about a thousand elements; a state
+ * past it is dropped by the server, so that peer's presence stops moving until it is small again.
+ */
+export const PRESENCE_STATE_CHARS = 64 * 1024;
+
 export const presenceUpdateSchema = z.object({
     channel: z.literal("presence"),
     type: z.literal("awareness"),
@@ -87,8 +97,13 @@ export const presenceUpdateSchema = z.object({
     /**
      * Opaque to the platform — cursor, selection, viewport, whatever the container type uses. It is
      * never persisted and never inspected; it is relayed to the other subscribers as-is.
+     *
+     * At most {@link PRESENCE_STATE_CHARS} serialised (security review 2026-12-14, M7): it is relayed
+     * to every co-reader and kept for each newcomer, and an 8 MiB state cost 8 KiB to send.
      */
-    state: z.record(z.string(), z.unknown())
+    state: z
+        .record(z.string(), z.unknown())
+        .refine((state) => JSON.stringify(state).length <= PRESENCE_STATE_CHARS, "Presence state is too large")
 });
 
 // --- server → client ---------------------------------------------------------------------------------

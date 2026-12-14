@@ -109,6 +109,21 @@ compaction; the read path never consults the flag. `npm run compact:blobs`
 to. `docs/runbooks/enable-blob-compression.md` is the procedure. This could not be a migration: SQL cannot
 touch object storage.
 
+### Each upload attempt is its own object
+
+An upload never writes the digest's key with unverified bytes (security review 2026-12-14, M9). Each attempt streams
+to its own `uploads/<uuidv7>` key and is hashed on the way; on a match it is promoted under a `for update`
+lock on the row — copied server-side to `blobs/aa/bb/<sha>` when the row is pending or its object is gone,
+compared as a duplicate when another attempt got there first. A mismatch deletes only the attempt's own
+object and leaves the pending row, which another account's honest upload may still be filling. The
+collector removes `uploads/` keys older than a fixed one-day lease, read from the UUIDv7.
+
+A duplicate is compared to the end before it is answered: the whole upload is read and hashed up to the
+row's size, so a refusal no longer says at which byte it differed (L18). A later ticket on a pending row
+refreshes its clock and size and may raise `safety` to `unsafe`; it never changes `contentType` or clears
+the flag, and `store` keeps an existing row's type (L19). A file's text is read only through a verified
+reference to a ready blob. A `HEAD` of a blob is answered from the row and never opens the object (L20).
+
 ## Consequences
 
 - Every byte crosses this process once in and once per download, streamed, never buffered. The cost is
@@ -129,3 +144,4 @@ touch object storage.
 - 2026-09-16 — zstd compression at rest on server and desktop, behind `BLOB_COMPACTION_ENABLED` (was ADR 0181; its installer pruning is in [0101](0101-installers-and-updates-come-from-the-instance.md)).
 - 2026-10-09 — The desktop and Android origin answers `Range` for a blob it holds, so a video on the device seeks ([0226](0226-a-video-streams-by-range-and-keeps-a-still-beside-it.md)).
 - 2026-10-09 — A ticket may name the blob's id, honoured as the row's or as an alias of it, for a file taken offline by the apps ([0227](0227-a-file-is-taken-by-the-machine-it-was-chosen-on.md)).
+- 2026-12-15 — Upload attempts get their own key and are promoted after verification; duplicates answered at the end; a later ticket cannot retype a row; `HEAD` answered from the row (security review 2026-12-14).

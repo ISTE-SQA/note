@@ -96,6 +96,12 @@ PLUGIN=<name>`), with its own Deployment and Service. `note-plugin-origin` is go
      unsigned plugins, loudly, which `plugins:sync` then refuses. Development signs with a key made on
      first use in `~/.config/note/plugin-signing-dev.pem`, so a checkout runs the production code path.
 
+### The key signs, and nothing else sees it
+
+The build runs with `NOTE_PLUGIN_SIGNING=deferred`, and the key is mounted only in a separate
+`--network=none` step that runs `plugin-signing.mjs` over the finished dists; a signed build without the key
+fails there (security review 2026-12-14, L3).
+
 ## Consequences
 
 - A compromised plugin backend cannot change the code or the manifest users get: without the
@@ -114,3 +120,7 @@ PLUGIN=<name>`), with its own Deployment and Service. `note-plugin-origin` is go
   With the copy filled it rarely fires.
 - Rolling back to an older release is a re-install by `plugins:sync`, which may go back in time; the
   sweep alone refuses the older builds.
+
+## History
+
+- 2026-12-15 — The key is mounted only in an offline signing step (security review 2026-12-14, L3).

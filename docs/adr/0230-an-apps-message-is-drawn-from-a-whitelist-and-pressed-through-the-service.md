@@ -56,6 +56,13 @@ message titled "(no text)" with nothing in it, in the transcript, in search and 
 not the act somebody performed. It is a push (ADR 0035) and the agent has no way to reach it. Offline, the controls are disabled and one line under them says they need a connection, rather
 than offering a click whose only answer is the shell's offline refusal.
 
+### Who can rewrite what is pressed
+
+"The app it tells is the one the stored block names" holds against an `edit` grantee because nobody but
+the owner and the service may write a mirror's configuration: a message's `messageId` and `blocks`, a
+room's `channelId`, are platform-protected ([0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md) §6). A form on a draft, which people
+write, is protected by a seal instead ([0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)) (security review 2026-12-14, H4).
+
 ## Consequences
 
 - Polls and other app messages read and work in Note for the common case: in-message buttons, menus
@@ -79,3 +86,4 @@ than offering a click whose only answer is the shell's offline refusal.
   poll app, so the round trip this ADR could not test is tested there.
 - 2026-11-22 — `lead` removed: a poll drew its question twice, because the app puts it in `msg` too.
   Inline code inside blocks keeps its spaces, so a poll's bars line up as they do in RocketChat.
+- 2026-12-15 — Pressed blocks come only from owner-and-service configuration (security review 2026-12-14, H4).

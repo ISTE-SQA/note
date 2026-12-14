@@ -68,6 +68,11 @@ own `If-None-Match` never goes up where there is a store.
 **`GET /api/containers/:id/children` takes `type`**, so a caller wanting three drafts out of a long
 level is not sent the level.
 
+### Inbound cost
+
+Compression made a frame's inflated size cheap to send, so the server measures a text frame before
+parsing it and closes a socket that sends garbage before its hello ([0138](0138-container-operations-are-frames-on-the-socket.md); security review 2026-12-14, H1).
+
 ## Consequences
 
 - A browser tab, same stack, same room, before and after: signing in 20.2 MB → 8.4 MB; first open of
@@ -81,3 +86,7 @@ level is not sent the level.
 - **A proxy that decodes and forwards is exactly the shape that broke here.** Anything new that sits
   between a window and this server and uses `fetch` must drop `Content-Encoding` and send the opt-in
   header, or send neither.
+
+## History
+
+- 2026-12-15 — Inbound text frames bounded before parsing (security review 2026-12-14, H1).

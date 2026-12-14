@@ -160,6 +160,16 @@ budget (`pullsSpent`), columns so that a park an hour long does not reset them.
 **trigger** and a payload the canvas asks for, using the trigger's own output ports as the form. The
 run is labelled `(simulated)`; nothing is delivered to a subscription and filters are not applied.
 
+### Who a triggered run acts as, and what it may reach
+
+A triggered run acts as the person who switched the workflow on, a copy arrives switched off, and a
+run's outputs are its own user's — [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md) §4 holds the rule (security review 2026-12-14, H5, M12). An
+`operate` node refuses any operation that reaches outside the platform (`Operation.reachesOut`: plugin
+capabilities and actions, upstream search and mirror) when it resolves to `confirm`, because nobody is
+there to be asked; platform `confirm` operations such as `delete_container` still run as before (M15). That
+also refuses imports, fetch-everything actions, invitations and any pull past the budget inside a
+workflow.
+
 ## Consequences
 
 - The agent and workflows are one mechanism with two front ends. The cost was paid up front by the
@@ -191,3 +201,4 @@ run is labelled `(simulated)`; nothing is delivered to a subscription and filter
 - 2026-09-02 — A manual run acts as whoever started it, not the owner (see [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)).
 - 2026-12-14 — A run's start and end are announced as an `updated` change of the workflow container, with no write (no `rev` bump). The Runs tab re-reads on it and on `shell.reconnected`, and polls only for a shown run's steps.
 - 2026-12-14 — One action, one `container.changed` run: an event marked `incidental` (`reorder`, `restore`, `collateral`) is skipped by the trigger. A move among the same siblings, the move a re-homing restore makes, a page's embed reorder and a trash or restore's collateral fire nothing; a move to another folder still fires `moved`. A tree settle no longer repeats a server write's event (`TreeService.hold`).
+- 2026-12-15 — Triggered runs act as their enabler; `operate` refuses outward `confirm` calls (security review 2026-12-14, H5, M15).

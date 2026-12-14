@@ -98,6 +98,25 @@ always answered from the cache.
   it would be with no server: out of the copy, or with the 503 that says why. Until the real session
   lands, the window **is** offline — it draws from the copy and says so where offline is shown.
 
+### What the local origin admits
+
+A request is answered only when it says `Host: 127.0.0.1:<the origin's port>`, secret or not, and a
+socket upgrade likewise; anything else is refused, which closes DNS rebinding (security review 2026-12-14, L31). The two
+paths let in without the launch secret — `/sandbox/*` and a plugin's content-hashed assets — are answered
+**anonymously**: the caller's `authorization` and cookies are stripped, the bearer the main process reads
+with is never replaced from them, and nothing they are answered is kept.
+
+The window navigates, redirects and receives the launch header only on the origin's exact address: `http`,
+`127.0.0.1`, the origin's own port, no user name, decided by parsing the URL (`isOwnOrigin` in
+`window.ts`), never by a prefix (L39).
+
+An offline token is the prefix, a nonce and its HMAC under a key made at launch and made again when the
+session ends, and it counts only while a refresh cookie is held (`mintedHere`). Any other offline-shaped
+token is a 401 and is never forwarded (M11). **The server clearing the refresh cookie is a sign-out** the
+main process acts on — logout, or a refresh refused with 401/403: the session forgets its user, the copy is
+closed and detached (the disk is untouched), and it is opened again at the account's next sign-in. An app
+launched with no network and a remembered session is let in exactly as before.
+
 ## Consequences
 
 - One interception point for caching, offline answers, the outbox and the local peer, and a desktop
@@ -133,3 +152,4 @@ always answered from the cache.
 - 2026-09-23 — The origin no longer waits for the VPN; only the shell check does (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).
 - 2026-09-26 — Launch reads answered once from the copy; the early session skips the refresh queue (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 - 2026-10-15 — The built-in VPN was removed; the shell check no longer waits for a tunnel's decision (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).
+- 2026-12-15 — After the security review 2026-12-14: the origin checks `Host`, answers secretless paths anonymously, holds navigation to its exact port, and signs offline tokens; a sign-out closes the copy.

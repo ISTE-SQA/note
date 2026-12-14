@@ -96,6 +96,19 @@ second table). `table.fromCells` creates one from a person's paste and runs in t
 It is not offered to a turn, and asked for by name it says why. `callBackend` tells a 404
 `unknown_action` ("does not implement") apart from a service fault.
 
+### Who a composed answer belongs to
+
+Every `container.*` action name is the platform's: the plugin RPC route refuses one from a browser or a
+token on HTTP and on the socket alike, and a manifest may not declare one (`isPlatformAction`). Without
+that a person could call a service's `container.toText` with no ticket and have it read whatever id the
+container's `config` named, at the service's authority (security review 2026-12-14, M1).
+
+A service composes another container's text only with a ticket, and resolves the ids it composes from —
+an event's `notesId`, a source's `commentId` — only among the container's own children. The indexer's walk
+composes only from inside the indexed container's subtree, and a plugin's composed answer is cached per
+reader and never written to the cache by the indexer, because the index row is served to every reader
+(M2).
+
 ## Consequences
 
 - The index and the assistant read through the same door and cannot drift.
@@ -113,3 +126,4 @@ It is not offered to a turn, and asked for by name it says why. `callBackend` te
 - 2026-09-01 — `GET …/crdt` opened to users with `view` for the desktop walk (amendment in ADR 0036, from ADR 0103).
 - 2026-09-01 — The chat built-in reads the `chat@1` layout instead of chat tables (from ADR 0110).
 - 2026-09-05 — A link is followed only if the walk's reader may read its target (from ADR 0117).
+- 2026-12-15 — `container.*` names reserved to the platform; composition needs a ticket and stays within the container; plugin answers cached per reader (security review 2026-12-14).

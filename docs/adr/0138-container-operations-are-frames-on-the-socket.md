@@ -143,6 +143,18 @@ exhaustive per-route decisions (ADR 0042, 0107). **What changes is the leg behin
 The window keeps `socket` absent in `lib/api.ts` (`state/auth.ts`), because its HTTP ends in this
 process, and the gateway still refuses a window's `request` frame.
 
+### What a frame may cost
+
+A text frame is measured before it is parsed (`ws/frame-guard.ts`). Before a hello it may be 16 KiB, and
+anything that is not a valid message closes the socket; after it, 1 MiB, HTTP's body limit, with
+`too_large` naming the request. More than eight unusable frames a minute close a signed-in socket. `ws`'s
+`maxPayload` stays 8 MiB for binary updates; it cannot be set per connection (security review 2026-12-14, H1).
+
+A render token is held to HTTP's rule: reads only, and the operation's parameters must name the scoped
+container; a cursor in the query never counts as naming it (M6). A call holds its in-flight slot until its
+answer is sent, and a socket with 16 Mi characters waiting answers `busy` (M7). A presence state is at most
+64 KiB serialised, and a socket may send 40 a second and 512 KiB a second; more is dropped.
+
 ## Consequences
 
 - **Container operations no longer cross the network as HTTP.** Measured on the development stack
@@ -195,3 +207,4 @@ process, and the gateway still refuses a window's `request` frame.
 - 2026-11-24 — The desktop and Android core fetch a container call while the socket is not welcomed,
   instead of failing it. Back from the background the Android app's socket was down or refused while
   HTTP worked, and a tapped notification's container, not yet in the copy, was "no longer available".
+- 2026-12-15 — Text frames measured before parsing, render scope as on HTTP, answers and presence bounded (security review 2026-12-14).

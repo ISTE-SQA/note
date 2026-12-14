@@ -152,6 +152,13 @@ handle pins its whole document. So text is read through `LocalDocuments.text()` 
 `ContainerTree` releases every node it walks (`release` in `@note/container-model`) and has `free()`,
 and `open()` is **a borrow**, good until the next call into `LocalDocuments`.
 
+### What "Nothing" keeps
+
+**"Nothing" keeps no answers for working offline**, but the rows and the search index the push fills
+stay in the sealed database, because since [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md) the window is answered from them while
+connected. They are swept for withdrawn shares like every other mode, and the settings say what stays
+(security review 2026-12-14, M10).
+
 ## Consequences
 
 - Memory tracks the working set, not the instance; the copy is bounded by the user's disk.
@@ -184,3 +191,4 @@ and `open()` is **a borrow**, good until the next call into `LocalDocuments`.
 - 2026-09-16 — Yield per statement, conditional upserts, checkpoint after writes; a `utilityProcess` planned (was ADR 0188).
 - 2026-09-16 — Fixed file modes; an unopenable database set aside, not deleted (was ADR 0189).
 - 2026-09-23 — The engine moves to a `worker_threads` thread instead of a `utilityProcess`; clean close at Windows session end; one-time date fill; warm-up (was ADR 0215).
+- 2026-12-15 — "Nothing" keeps the rows and search index, and is swept like the other modes (security review 2026-12-14, M10).

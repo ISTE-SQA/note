@@ -92,6 +92,14 @@ and so is the browser panel — a person typing is not an assistant in a loop.
   mail server", which is what a 403 looks like by accident and sends people to check a server that is
   fine.
 
+### Where an upstream may be searched from
+
+Search and mirror-on-demand are answered only where their reach is the caller's (security review 2026-12-14, H3).
+RocketChat answers them on a server, a section or a room, never on a message, draft or person; a mirror is
+filed only inside the scope it was asked from, and a fetched message must belong to that room. A wiki
+answers them on the site, or for the site's owner; a page shared alone checks only itself for changes.
+Mail answered only on an account or folder already.
+
 ## Consequences
 
 - "Search my mail" means the mail, once an administrator allows it, and the assistant gets the same door.
@@ -118,3 +126,4 @@ and so is the browser panel — a person typing is not an assistant in a loop.
 - 2026-08-25 — Upstream search off by default, one admin-set instance switch, enforced in the service
   (was ADR 0065).
 - 2026-09-03 — The upstream is asked per search scope rather than once per panel (see [0059](0059-ctrl-f-asks-the-open-container-a-list-of-questions.md)).
+- 2026-12-15 — Upstream search and mirror held to their scope: RocketChat server/section/room, the wiki's site (security review 2026-12-14, H3).

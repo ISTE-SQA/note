@@ -92,6 +92,21 @@ of its own — the whole of one, never a part — until it is submitted or throw
 - **Not deferrable**, for ADR 0230's reason: offline, Submit and the form's buttons are disabled and say
   so; what is typed is still kept.
 
+### The stored form is the service's, sealed
+
+The service signs a form it opened, with its token, tied to the draft: the view as the app sent it (app
+id, view id, every block, action and option) and the command line, kept inside `form` as `form.seal` so an
+older copy written back carries its own seal. A press, a submit and `formSteps` act only on a form whose
+seal checks out; what the person typed stays plain, and only the fields the signed view has are sent. A
+form stored before this has to be opened again (security review 2026-12-14, H4).
+
+`formSteps` takes a required `command` — the draft's command line, or a message-opened form's title — and
+refuses unless it matches what the draft holds, so the question the person approves names what will run.
+These two capabilities are the one exception to pull-never-push, and only in a chat: a workflow's `operate`
+node refuses any outward `confirm` call ([0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)), and the manifest test holds them at `confirm` or
+stricter and six related action names at `never` (M15). Running a command from the composer stays what
+`edit` on the room allows, as sending a message does.
+
 ## Consequences
 
 - `/poll` works in Note as it does in RocketChat, and an unsubmitted poll is a draft like a half-written
@@ -158,3 +173,4 @@ fresh load, submit, and an agent-drafted form.
   service takes the command line off the draft once it ran (`leaveText`, only if the text is still what
   ran), and an empty box giving way to a newer draft only shows it, deleting nothing — it runs in every
   window with the room open, prompted by somebody else's draft.
+- 2026-12-15 — The stored form is sealed by the service; `formSteps` names its command; workflows cannot run them (security review 2026-12-14, H4, M15).

@@ -148,6 +148,24 @@ the work headless and answers what to open. A type offered must have both. The p
 line the agent is held to (CLAUDE.md §4.5), for the same reason: a share sheet is two taps from anywhere,
 and a message is not undone.
 
+### The phone holds its secret to its own origin
+
+The window loads only `http://127.0.0.1:<the running origin's port>` with no user name, and nothing before
+the Node is ready; the launch cookie is a host cookie and ports do not scope it, so the port check in code
+is what protects it — the network security config cannot name a port. Downloads send `x-note-desktop`
+only to exactly that origin, take the secret from the running Node, and follow no redirect (security review 2026-12-14,
+H2). A link leaves the app only from the main frame, on a gesture, by `http`, `https`, `mailto` or `tel`
+(L42). `NoteAndroid` answers only calls carrying a per-window token held in the document-start script
+injected for the origin alone (L41). A share reads only other apps' `content:` streams: 32 files, 256 MiB
+each, 1 GiB in all (L40).
+
+A `push_device` row carries the session family it was registered on, and revoking a family deletes its
+rows — logout, a revoked session, revoke-others and password change, disable and role change, reuse
+detection. Only an enabled account's devices on a live family are pushed to. On sign-out the phone deletes
+its device, forgets the key, cancels its notifications and deletes its FCM token; with no key it draws
+nothing (M8). Removing a device still does not rotate the account's key: every other phone gets the key
+only by registering, which it does when its Node starts.
+
 ## Consequences
 
 - **A phone and a desktop run one sync engine.** A fix to the copy reaches both; a change to `core.ts` is
@@ -184,3 +202,4 @@ and a message is not undone.
   (was ADR 0218).
 - 2026-10-15 — The built-in VPN was removed ([0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)): no tunnel in the APK, no `VpnIdleWorker`, and the
   Node is no longer told about downloads, which only kept the tunnel up.
+- 2026-12-15 — Window and downloads held to the origin's port, bridge token, link and share limits; push rows end with their session (security review 2026-12-14).

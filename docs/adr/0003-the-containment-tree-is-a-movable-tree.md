@@ -95,6 +95,14 @@ subtree.** So reconcile reads the absence of a flag under a trashed parent, or o
 is trashed, as no information — reading it as "restore" once lifted a trashed folder's children back
 out and the purge rescued them to the account root.
 
+### A peer's placement must be rooted and acyclic
+
+Two refusals joined the containment check in `reconcile` after the security review 2026-12-14 (M3), where one crafted
+update wrote a cycle into `parent_id`: a placement is written only when its chain climbs to the document's
+root, and only when it would not close a cycle against the columns as they stand at that step; a placement
+refused for a cycle is tried once more after the rest, so a legitimate swap lands. A peer's delete is a flag
+and the server stamps its time. [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md) §3 holds the full rule and the bounds on every walk.
+
 ## Consequences
 
 - Offline create, move, reorder, trash and restore merge without a conflict UI. Concurrent moves
@@ -123,3 +131,4 @@ out and the purge rescued them to the account root.
 - 2026-09-02 — `reconcile` checks a peer's placement and reverts what it refuses ([0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)).
 - 2026-09-05 — With inheritance unbreakable, one document per root, i.e. per account ([0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)).
 - 2026-09-21 — The projection's derived placements go through `TreeService.arrange` (was ADR 0206).
+- 2026-12-15 — Placements must be rooted and must not close a cycle; a peer's delete is stamped by the server (security review 2026-12-14, M3).

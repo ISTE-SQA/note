@@ -52,6 +52,20 @@ the release its images were published for.
   cannot know the namespace; a fully-qualified name is right in one namespace and silently wrong in the rest
   (no error, just no text projection for those types). A deployment names its Services that way.
 
+### What a release trusts
+
+A release refuses a tag whose commit is not an ancestor of `main`. That stops a mistaken tag, not a
+malicious one — a tag runs its own commit's workflow — so the authority is GitHub's: a tag ruleset on `v*`
+and required reviewers on the `release` environment, which hold the signing key (security review 2026-12-14, M16). Every
+action is pinned by commit, and `check.yml`'s token reads only (L48).
+
+The packaged chart pins all sixteen images by digest (`image.digests`), applied only while an image runs
+at the chart's appVersion; `:latest` moves only for `vX.Y.Z`. A separate job, the only one with
+`id-token: write`, attests the images' and the chart's provenance (M17). The chart's NetworkPolicies are
+default-deny with one allow per component, plugin services' egress kept off cluster addresses; they stay
+off by default because a CNI that does not enforce them fails silently (M19). Redis and RustFS run as
+non-root with a read-only root (L47).
+
 ## Consequences
 
 - Deploying is a tag and a pull credential. The deploying host needs no source tree and no Docker.
@@ -72,3 +86,4 @@ the release its images were published for.
   `infra/tofu` are gone. The deployment is the Helm chart in `charts/note`, published with each release.
 - 2026-12-03: `plugin-origin` is gone; every first-party plugin is an image of its own, sixteen in all
   (ADR 0233).
+- 2026-12-15: Tags must be on `main`; images pinned by digest and attested; per-component NetworkPolicies; Redis and RustFS non-root (security review 2026-12-14).

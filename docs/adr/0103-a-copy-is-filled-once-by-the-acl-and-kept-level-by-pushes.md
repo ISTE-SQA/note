@@ -287,6 +287,13 @@ bearer, so it shares the window's budget: **`API_READ_RATE_LIMIT` (30,000 a minu
 operator's knob**. `walkVersion` (now 4) invalidates watermarks written by a walk whose copies cannot
 be trusted.
 
+### The sweep is never dropped
+
+A welcome inside the sweep's five-minute interval is swept when the interval ends — one timer, stopped
+with the copy — rather than not at all, and the sweep runs in every offline mode, "Nothing" included
+(security review 2026-12-14, M10). A withdrawal whose follow-up read is not answered is asked again, from 5 s doubling to
+5 min, until it is answered or the copy closes (L34).
+
 ## Consequences
 
 - **A quiet pass costs three requests** — the registry, the feed and the share list — against tens
@@ -329,3 +336,4 @@ be trusted.
 - 2026-12-14 — The feed's rows carry `sourceCreatedAt`/`sourceUpdatedAt` (they were `null`, overwriting the true dates on every catch-up); the settled ceiling is the highest settled revision below the oldest young one, never a number an in-flight transaction holds; documents are read from snapshots' `through_seq` as well as the update log, in clock order, so compaction no longer erases them from the feed.
 - 2026-12-14 — Every wire `Container` carries an optional `rev`, and readers (the browser cache, the desktop copy) keep the higher of two. The settle window measures from the row's write time (`clock_timestamp()`, migration 0014), not its transaction's start; a revision held uncommitted longer than the window still escapes, and the real fix would be a per-row xid against the reader's snapshot. Blob changes are announced per transaction, after its commit. A trash or restore announces its collateral (links from outside the subtree, rows with their own grant; at most 500) and a re-homing restore emits `restored` after `moved`. The projection announces order-only changes as `updated`, for levels whose order changed. A destroyed container's cascaded notifications are announced as removed. A Redis bus gap closes user sockets with 4005 (reason: milliseconds lost) so each catches up; plugin services are not closed. `TreeService.rebuild` stays unannounced. On the desktop: walk pages are relayed to windows while the socket is down, the access sweep also runs after a walk pass when offline, and ids a batch re-read drops are relayed as `unreadable`.
 - 2026-12-14 — The settled ceiling is drawn below the oldest writer still in flight (`pg_locks` on `note_change_seq`), not by age; a holder whose start cannot be seen holds the feed. The tail follow-up repeats (at most ten windows) until the connection reaches where the feed stood when it asked. On the desktop, a share gained or lost while the socket is down reaches the windows (`readChanged: "shares"`, and what it forgot as `unreadable`); the access sweep also runs when HTTP answers and the socket has been down a minute; offline search titles follow the rev-guarded container row, from a harvest and from a push.
+- 2026-12-15 — A throttled sweep is deferred, every mode is swept, and a failed withdrawal read is retried (security review 2026-12-14).

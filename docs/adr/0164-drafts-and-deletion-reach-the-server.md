@@ -85,6 +85,19 @@ undeclared already costs `edit` — and a declared action is drawn in the contex
 platform's levels ask (`admin` is still held by grants written before [0112](0112-only-the-owner-shares-and-a-grant-confers-exactly-its-level.md)), so the rule lives
 where the credential is used, in the service.
 
+### Removal acts only on the server's own drafts
+
+A draft is removed, and older copies replaced on save, only in the server's own `\Drafts` mailbox from its
+listing — never a mailbox a draft's `config` names — and only exact `Message-ID` matches carrying `\Draft`;
+a non-draft match refuses the whole removal. A drafts folder whose `path` disagrees with the server saves
+nothing. `upstream: { path, uid }` is this side's note for the mirror, never an address to act on. The
+courier's "sent" mark carries its own seal, and an unsealed one is ignored (security review 2026-12-14, M4). Actions
+resolve their account by walking up to the `mail-account`, never by taking the parent (M5). IMAP refuses to
+log in where `STARTTLS` is not offered, unless `MAIL_TLS_INSECURE` is set (L22).
+
+Discarding a draft is still `edit`'s, and it is a delete upstream; the deletion event names no actor, so it
+is logged without one. A grantee can therefore remove the owner's **drafts** from the server — nothing else.
+
 ## Consequences
 
 - An Outlook draft opens here as a draft and can be finished and sent; a draft started here is in
@@ -108,3 +121,4 @@ where the credential is used, in the service.
   are server operations; Trash and Junk keep their own conversations (was ADR 0164).
 - 2026-09-17 — Expunge and Empty restricted to the account's owner, after security review M2 (was ADR
   0196).
+- 2026-12-15 — Draft removal only in the server's `\Drafts`, exact `\Draft` matches; sealed sent mark; account by ancestor; IMAP requires STARTTLS (security review 2026-12-14).

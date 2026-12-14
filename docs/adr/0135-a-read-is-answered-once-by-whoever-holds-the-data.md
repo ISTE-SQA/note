@@ -183,6 +183,13 @@ for the copy once per connection.
 - **A loading indicator appears only after 200 ms** (`lib/slow.ts`), so a listing the desktop answers
   from its copy draws nothing in between.
 
+### Only this copy's own session reads it
+
+An offline token counts only if this process minted it under its current key and a refresh cookie is
+held ([0002](0002-the-desktop-app-is-electron-around-a-local-origin.md)); anything else offline-shaped is a 401 and never forwarded. A shell from before this
+record that asks copy-first is answered container reads only on its own session too; its stored launch
+reads are answered before it holds any token, as before (security review 2026-12-14, M11).
+
 ## Consequences
 
 - A page load costs the roots and one listing, whatever the size of the account.
@@ -221,3 +228,4 @@ for the copy once per connection.
 - 2026-12-14 — A browser tab re-asks the rows held beneath a container on `aclChanged` or `moved`, through the batch route; a `resync` close (4005) rewinds the tab's resume position to before the gap and reconnects at once.
 - 2026-12-14 — Plugin services catch up after a reconnect or a bus gap (`serviceCatchUp`/`serviceChanges`), and get `resync` closes too. Mutes and blob safety reach a person's other windows. The tail follow-up repeats until it reaches where the feed stood.
 - 2026-12-14 — A blob's safety change reaches every connected reader of a container holding it (bus topic `notify.blobSafetyReaders`), not only the person who made it.
+- 2026-12-15 — Offline tokens are verified, and copy-first container reads need the copy's session (security review 2026-12-14, M11).

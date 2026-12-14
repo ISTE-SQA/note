@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-02
-- **Revised:** 2026-09-05
+- **Revised:** 2026-12-15
 - **Absorbs:** 0116, 0117, 0118
 - **Related:** [0003](0003-the-containment-tree-is-a-movable-tree.md), [0035](0035-what-the-agent-may-do-and-where-it-is-asked.md), [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), [0036](0036-a-containers-text-is-its-plugins-answer.md), [0010](0010-an-account-is-a-container-and-its-secrets-are-not.md), [0103](0103-a-copy-is-filled-once-by-the-acl-and-kept-level-by-pushes.md)
 
@@ -87,23 +87,53 @@ region, not in the trash, and would take the child under the containment rule �
 and `move` ask. A failing placement is **reverted in the document** to what the columns say; a node naming
 a container with a row in another region is detached. A node naming a container with **no row at all** is
 left alone: that is an offline peer's create arriving before its row, and deleting it would erase an edit
-received out of order. A plugin service may write only the `content` document (`PUT
+received out of order.
+
+Two more questions since the 2026-12-14 security review (M3), because a crafted update could write a
+cycle into `parent_id` and every recursive walk over it then ran until the pool was gone. A placement is
+written only when its chain in the document **climbs to the document's root** — a parentless node and
+everything under it is ignored — and only when it would **not close a cycle** against the columns as they
+stand at that step of the loop (`tree/guards.ts`). A placement refused for a cycle is retried once after the
+rest, so a legitimate swap of two folders' nesting lands in either order. A peer's delete is a flag: the
+server stamps the time. Behind these, every recursive walk over `parent_id` is bounded at `maxTreeDepth` or
+written with `union`, and every statement has a timeout (`DATABASE_STATEMENT_TIMEOUT_MS`, 60 s; the
+migration CLI runs without one). A plugin service may write only the `content` document (`PUT
 /api/containers/:id/crdt` accepts no `kind: "tree"`); a place in the tree changes through create, move
 and delete.
 
 ### 4. A run and a tool act as the person who started them
 
 The manual `POST /api/workflows/:id/runs` (needs `edit`) runs as the caller. A **triggered** run — a
-schedule, a mail arriving, a container changing — acts as the owner, because nobody pressed anything and
-the owner wrote `enabled: true` ([0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)). The agent has always followed the same rule
-([0035](0035-what-the-agent-may-do-and-where-it-is-asked.md)): a tool runs with its caller's ACL, never a credential of its own.
+schedule, a mail arriving, a container changing — **acts as the person who turned the workflow on**
+([0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)). It used to act as the owner, and
+since a container takes its parent's owner, `edit` on any folder was enough to create a workflow there,
+switch it on, and have it read everything the folder's owner could (security review 2026-12-14, H5).
+
+- The platform records the signed-in person whose update over the sync socket flips `enabled` to true
+  (`workflow_enabler`, `WorkflowEnablers`, fed by `CrdtService.watchWrites`). A write that is not a
+  person's — the platform's own, a copy's import, a plugin service, a REST `PUT …/crdt` — records nobody,
+  and a workflow with no enabler subscribes nothing. Any write that turns it off forgets the enabler.
+- A run is delivered only while the enabler still holds `edit` on the workflow and their account is not
+  disabled; both are checked again at delivery, because a revoke changes no graph.
+- **A copied workflow arrives switched off**, and so has no enabler until somebody turns it on.
+- Workflows that existed when this was introduced were given their owner as enabler, so what ran kept
+  running as before.
+- A run's outputs, trigger payload, step summaries and errors are shown only to the run's own user; anyone
+  else with `view` sees its state and timing.
+
+The agent has always followed the same rule ([0035](0035-what-the-agent-may-do-and-where-it-is-asked.md)):
+a tool runs with its caller's ACL, never a credential of its own.
 
 ### 5. A link is read with the reader's eyes
 
 When the text walk (`packages/server/src/containers/text.ts`) reaches a link, it asks `AclService.resolve`
 whether **the person the walk belongs to** may read the target, and follows it only then; otherwise the
 link reads as its own title, as a link with no target does. The indexer and a service's read walk as the
-container's owner ([0036](0036-a-containers-text-is-its-plugins-answer.md)); a person walks as themselves. **Revoking a grant revokes every link to
+container's owner ([0036](0036-a-containers-text-is-its-plugins-answer.md)); a person walks as themselves.
+Because the indexer's answer is served to every reader of the row, **an index walk composes only from the
+indexed container's own subtree** — a service's ticket read or a link outside it is not followed — and a
+plugin's composed answer is cached per reader, never written to the cache by the indexer (security review
+2026-12-14, M2). **Revoking a grant revokes every link to
 it, for everybody, at once.** A link's _title_ in a listing is still the target's, for anybody who can see
 the link: a title is a name, the text is the thing.
 
@@ -118,6 +148,19 @@ rule follows what a type declares, not a list; the test writes the list down any
 `mediawiki-site`, `rocketchat-server`) so a change in its reach is visible. What `edit` on a shared
 account may do with the owner's credential beyond this is the plugin's to bound — mail refuses expunge to
 anybody but the owner ([0164](0164-drafts-and-deletion-reach-the-server.md)).
+
+**A mirror's configuration is its owner's and its service's too.** A mirror keeps its upstream address in
+`config` — a room's `channelId`, a folder's `path`, a page's `wikiTitle` — and its service acts on that
+address with the owner's credential, so a grantee who could rewrite it could point the owner's account at
+another room or mailbox and read the result (security review 2026-12-14, H4). For a type that is `derived`
+**and** belongs to a plugin that has a credentialed type, a person who is not the owner may neither change
+`config` nor create a row (`containers/service/mirror-config.ts`). `derived` alone would be too wide: a
+grantee's browser creates a shared calendar's month rows (`calendar-period`, with `{year, month}`) when an
+event lands in a new month. The rule covers RocketChat's group, channel, people, user and message, mail's
+folder, thread and message, and MediaWiki's page, media and categories. Drafts are not mirrors — people
+write them — and each plugin keeps a draft from acting on a grantee's address itself
+([0164](0164-drafts-and-deletion-reach-the-server.md), [0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)). A person's `config`, on any type, is at most
+64 KiB serialised.
 
 ### 7. The local copy belongs to an account
 
@@ -150,11 +193,11 @@ first account to sign in after it.
   owner's tree a child of a readable container is always readable. A private pocket inside a shared folder,
   if ever wanted, means superseding §2 with a per-person exclusion on the inherited row and a marker on the
   parent — not a flag on the container.
+- A workflow a grantee switched on runs as the grantee and reads only what they can. The UI does not yet
+  say whom a workflow runs as, and a person switching it on through `PUT …/crdt` with a personal token is
+  not recorded, so the workflow stays off.
 - **Open, deliberately:**
-  - Run history is readable at `view` on the workflow and holds the node outputs of whatever the starter
-    could read, which a viewer may not be able to (security audit 2026-09-07, M10, read half).
-  - A triggered run acts as the owner while `enabled` lives in a graph any `edit` grantee may write; an
-    `edit` grantee on a shared calendar changes when the owner's reminder workflow fires.
+  - An `edit` grantee on a shared calendar changes when the owner's reminder workflow fires.
   - The copy is not re-sealed per account: the store's key is the installation's, under the OS keyring, and
     two accounts on one OS login share it. The boundary drawn is which files the app opens.
 
@@ -172,3 +215,7 @@ first account to sign in after it.
   ADR 0116's amendment).
 - (undated in the records) — The `comment` level was removed from `permissionLevels` before 1.0.0; the
   ladder is `view`, `edit`, `admin`.
+- 2026-12-15 — After the 2026-12-14 security review: tree placements must be rooted and acyclic, and a
+  peer's delete is stamped by the server (§3); a triggered run acts as whoever switched the workflow on,
+  a copy arrives off, run outputs are the run's user's (§4); the indexer composes only within the
+  container (§5); a mirror's configuration is its owner's and its service's (§6).

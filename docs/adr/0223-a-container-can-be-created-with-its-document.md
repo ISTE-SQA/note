@@ -56,6 +56,11 @@ has never heard of) is retried alone through the path that rebuilds the document
 opens filled, and the update goes up once the queued create has made the row. The queued call leaves
 `crdt` out.
 
+### The socket carries what HTTP does
+
+A create's `crdt` travels in a text frame, which is now held to HTTP's 1 MiB like every other body
+([0138](0138-container-operations-are-frames-on-the-socket.md); security review 2026-12-14, H1). The schema's 8,000,000 characters are reachable in principle only.
+
 ## Consequences
 
 - The same paste (13 tables, 33 KB) on the same dev stack: the edit that swaps in the tables now goes
@@ -77,3 +82,4 @@ opens filled, and the update goes up once the queued create has made the row. Th
 ## History
 
 - 2026-10-01 — Written with the change it describes.
+- 2026-12-15 — A `crdt` create over 1 MiB is refused on the socket as over HTTP (security review 2026-12-14, H1).

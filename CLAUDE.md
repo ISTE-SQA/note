@@ -501,6 +501,13 @@ Two things it needs, and both are easy to get wrong:
   shell always holds one — the sync socket, which by design does not end — so an awaited plain close
   never resolves and the run hangs at whatever it does next.
 
+The harness wires what `packages/desktop/src/core.ts` wires — the access sweep, the walk's hooks
+(`copied`, `sharesMoved`), a real share list narrowed to what a spec shares (`copyEverything(roots,
+{ shared })`) — and `harness.forwarded()` lists what the proxy sent to the API, which is how a spec
+proves something was answered without the network. `startHarness({ sweepGraceMs, sweepIntervalMs })`
+shortens the sweep's clock. The share specs use the `seed:sharing` partner (robin@note.local) and
+skip without it.
+
 Neither `npm run test:desktop` nor `npm run test:offline` is in `check`. Both attach to a server that
 is already running (`npm run dev` provides one) rather than starting their own, so neither can follow
 `test:e2e`, which owns and tears down its stack. Run both by hand after anything that touches

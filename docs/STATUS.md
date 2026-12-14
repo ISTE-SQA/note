@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, night — four of the open points that cost nothing to close.** Three agents, then a
+fix for a spec they found broken.
+
+- **A file's safety flag reaches every reader** (`09120af35`, ADR 0135 §4), not only the person who
+  changed it. Each instance asks the ACL guard about its connected people, over the file's 500 newest
+  verified homes.
+- **The `container.changed` trigger says "moved to another folder"** (`2ad4b4759`). A reorder has
+  not fired it since `cca88d89e`.
+- **Server tests run from `packages/server` now load the shared config** (`2c297a1b2`). vitest 5 reads
+  only the config in the directory it starts from, so those runs had the 5 s default timeout, ran
+  files in parallel, and used the dev stack's real Redis instead of the test one (6399). That, and not
+  slow code, was the wall of 5 s timeouts seen earlier today. Runs from the root were never affected.
+  The timeout is the root's 30 s.
+- **`test:offline` covers today's desktop fixes** (`9795069f1`, `4eb7dcc26`). The harness wires the
+  access sweep, the walk's hooks and a real share list as `core.ts` does. New specs: a download of a
+  drawn picture sends nothing to the API; a pushed or harvested rename is findable offline; a share
+  withdrawn or gained with the socket refused reaches the copy and the window. All five pass, and
+  the share specs fail with the sweep's grace set to ten minutes, so they test the sweep. They use the
+  `seed:sharing` partner (robin@note.local) and remove what they make; they skip without it.
+- **`plugin-update.spec.ts` had been broken since plugin signing** (2026-12-03): its rebuilt manifest
+  kept the old `plugin.sig.json` and was refused. It now signs as the build does (`177bfaed5`).
+- **Full offline suite:** 30 passed and 2 failed before that fix. The other failure, "gives up on a
+  request that never begins", was over its 5 s limit under load and passes alone.
+- **Still open, on purpose:** the rest of the list in the entries below (per-process
+  `TreeService.hold`, unannounced `rebuild`, outright deletes not replayed to services, recipient
+  chips), the phone trace for "opened from a notification and still unread", and the desktop release.
+
 **2026-12-14, last of all — a Download button in the image viewer, and downloads in the desktop app
 come from the copy.**
 

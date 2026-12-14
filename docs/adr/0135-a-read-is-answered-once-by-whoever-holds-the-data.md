@@ -127,7 +127,10 @@ question and goes to the server.
 - **Notification mutes and a file's safety flag reach a person's other windows**:
   `notify/notificationMutesChanged` (the whole set, coalesced 1 s) and `notify/blobSafetyChanged` (to
   the person who changed it). The shell adopts the mutes and re-emits `blob.safetyChanged` to plugins.
-  Another reader of the same file still sees the old flag until their next read.
+  Everybody else who may read a container holding the file through a verified reference is told
+  too: each instance asks the ACL guard (`AclService.filterReadable`, via `BlobService.readersAmong`)
+  about the people connected to it, over at most the file's 500 newest homes; a reader reached only
+  through an older home sees the flag on their next read.
 
 ### 5. A window hears of a change only once the copy has it
 
@@ -217,3 +220,4 @@ for the copy once per connection.
 - 2026-12-14 — A browser tab catches up after a dropped socket from the `position` its `welcome`/`pong` named; destroyed containers are announced to readers of their parent.
 - 2026-12-14 — A browser tab re-asks the rows held beneath a container on `aclChanged` or `moved`, through the batch route; a `resync` close (4005) rewinds the tab's resume position to before the gap and reconnects at once.
 - 2026-12-14 — Plugin services catch up after a reconnect or a bus gap (`serviceCatchUp`/`serviceChanges`), and get `resync` closes too. Mutes and blob safety reach a person's other windows. The tail follow-up repeats until it reaches where the feed stood.
+- 2026-12-14 — A blob's safety change reaches every connected reader of a container holding it (bus topic `notify.blobSafetyReaders`), not only the person who made it.

@@ -449,10 +449,11 @@ export class BlobService {
                 })
                 .onConflictDoUpdate({
                     target: blobs.sha256,
+                    // Not `contentType` (security review 2026-12-14, L19): the row is every holder's
+                    // file, and the type it is served as is the one it was first stored with.
                     set: {
                         status: "ready",
                         size: bytes.byteLength,
-                        contentType,
                         updatedAt: new Date(),
                         ...encodingOf(written)
                     }

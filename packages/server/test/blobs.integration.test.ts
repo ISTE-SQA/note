@@ -604,6 +604,45 @@ describe("an upload attempt", () => {
         expect(served.body).toBe(new TextDecoder().decode(honest));
     });
 
+    it("does not let a later ticket rewrite another account's pending file (L19)", async () => {
+        const bytes = new TextEncoder().encode(`pending, somebody else's ${prefix} ${Date.now()}`);
+        const ticket = (sha256: string, containerId: string, contentType: string, safety: string, token: string) =>
+            app.server.inject({
+                method: "POST",
+                url: "/api/blobs",
+                headers: auth(token),
+                payload: { containerId, sha256, size: bytes.byteLength, contentType, safety, role: "content" }
+            });
+        const strangers = await newContainer("A stranger's folder");
+        await acl.replaceGrants(strangers, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "edit" }]);
+
+        // The owner's mirror flags the attachment; the sender, holding the same bytes, asks again.
+        const first = await ticket(digestOf(bytes), folderA, "application/pdf", "unsafe", owner.token);
+        expect(first.statusCode).toBe(201);
+        const second = await ticket(digestOf(bytes), strangers, "text/html", "safe", stranger.token);
+        expect(second.statusCode).toBe(201);
+        const row = await blobRow((first.json() as UploadTicket).blob.id);
+        expect(row).toMatchObject({ status: "pending", contentType: "application/pdf", safety: "unsafe" });
+
+        // The one change a later ticket may make: flag the file, never clear it.
+        const other = new TextEncoder().encode(`pending, flagged later ${prefix} ${Date.now()}`);
+        const unflagged = await ticket(digestOf(other), folderA, "text/plain", "safe", owner.token);
+        await ticket(digestOf(other), strangers, "text/plain", "unsafe", stranger.token);
+        expect((await blobRow((unflagged.json() as UploadTicket).blob.id))?.safety).toBe("unsafe");
+    });
+
+    it("keeps the type a stored file was first stored with when the platform stores it again (L19)", async () => {
+        const bytes = new TextEncoder().encode(`stored twice ${prefix} ${Date.now()}`);
+        const service = app.server.blobService;
+        const first = await service.store(bytes, "text/plain", {
+            containerId: folderB,
+            role: "content",
+            uploadedBy: owner.id
+        });
+        await service.store(bytes, "text/html", { containerId: folderA, role: "content", uploadedBy: owner.id });
+        expect((await blobRow(first.id))?.contentType).toBe("text/plain");
+    });
+
     it("leaves its object to the collector only when a process died with it, and only after a day", async () => {
         const storage = app.server.blobStorage;
         // A key from a process that died two days ago, and one from an upload still arriving.

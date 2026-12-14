@@ -410,13 +410,26 @@ export class BlobUploads {
         return row ?? (await this.ledger.row((await this.ledger.byDigest(request.sha256))!.id));
     }
 
+    /**
+     * A later ticket for a digest whose bytes have not arrived yet — possibly another account's
+     * (security review 2026-12-14, L19). It restarts the grace period and changes nothing the first
+     * ticket said about the file, with two exceptions that cannot hurt its owner:
+     *
+     * - `size`, which the PUT is held to. The digest has exactly one length, so whichever ticket
+     *   states it wrongly only makes its own upload fail; keeping the first one's instead would let a
+     *   ticket with a wrong length block every honest upload of the file, for good, because each
+     *   honest retry refreshes the clock the collector would otherwise take the row by.
+     * - `safety`, only ever towards `unsafe`. A mirror that flags an attachment is not overruled by a
+     *   ticket its sender took first; clearing the flag is `setSafety`'s, behind `edit`.
+     *
+     * `contentType` stays the first ticket's: it is the type every holder of the file is served.
+     */
     private async refreshPending(blobId: string, request: CreateUploadRequest): Promise<BlobRow> {
         const [row] = await this.db
             .update(blobs)
             .set({
                 size: request.size,
-                contentType: request.contentType,
-                safety: request.safety,
+                ...(request.safety === "unsafe" && { safety: "unsafe" as const }),
                 updatedAt: new Date()
             })
             .where(and(eq(blobs.id, blobId), eq(blobs.status, "pending")))

@@ -141,7 +141,7 @@ export const platformTriggers: TriggerDefinition[] = [
     {
         id: "container.changed",
         label: "Container changed",
-        description: "Starts when a container is edited, renamed, moved or restored.",
+        description: "Starts when a container is edited, renamed, moved to another folder or restored.",
         icon: "file-pen",
         source: "note.core",
         configSchema: {

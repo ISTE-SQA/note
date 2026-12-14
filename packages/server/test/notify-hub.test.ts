@@ -253,6 +253,10 @@ describe("the notify hub", () => {
             safety: "safe"
         };
         expect(mine[0]!.sent).toEqual([frame]);
-        expect(bus.published.map((message) => message.topic)).toEqual(["notify.blobSafetyChanged"]);
+        // The person's own frame, and the one each instance resolves for the file's other readers.
+        expect(bus.published.map((message) => message.topic)).toEqual([
+            "notify.blobSafetyChanged",
+            "notify.blobSafetyReaders"
+        ]);
     });
 });

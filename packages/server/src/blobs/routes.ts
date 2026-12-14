@@ -213,8 +213,9 @@ function registerBlobMetadataRoutes(app: FastifyInstance): void {
 }
 
 /**
- * Setting a blob's safety flag — and telling the person's other windows and devices, which say
- * `blob.safetyChanged` to their plugins as the window that asked does (2026-12-14).
+ * Setting a blob's safety flag — and telling the person's other windows and devices, and everybody
+ * who may read a container holding the file, whose windows say `blob.safetyChanged` to their plugins
+ * as the window that asked does (2026-12-14).
  */
 function registerBlobSafetyRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
@@ -239,10 +240,9 @@ function registerBlobSafetyRoute(app: FastifyInstance): void {
                 request.query.containerId,
                 request.body.safety
             );
-            // The person's other windows say `blob.safetyChanged` too, as the one that asked does.
-            if (!request.service && request.principal) {
-                app.notify.blobSafetyChanged(request.principal.userId, blob.id, blob.safety);
-            }
+            // The person's other windows say `blob.safetyChanged` too, as the one that asked does, and
+            // so do the windows of everybody the guard lets read a container holding the file.
+            app.notify.blobSafetyChanged(request.service ? undefined : request.principal?.userId, blob.id, blob.safety);
             return blob;
         }
     );

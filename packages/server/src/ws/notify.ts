@@ -20,6 +20,10 @@ import type { ConnectionRegistry } from "./gateway.js";
  * that `NotificationService` decided was allowed to receive it, so the delivery step must not run a
  * permission check of its own — there is nothing here to check. Keeping the two hubs apart is what
  * stops that difference from being a subtle special case inside a class full of ACL walks.
+ *
+ * One frame is addressed by a file instead: `blobSafetyChanged` goes to whoever may read a container
+ * holding it (2026-12-14). Who that is, is not decided here either — {@link BlobReaders} asks the
+ * guard, and the hub only delivers what it answers.
  */
 const topics = {
     notification: "notify.new",
@@ -32,6 +36,21 @@ const topics = {
 } as const;
 
 const topicNames: ReadonlySet<string> = new Set(Object.values(topics));
+
+/**
+ * A file's safety change, for the readers each instance has connected (2026-12-14). Not one of
+ * {@link topics}: those name their recipient, and this one is resolved where it lands, because only
+ * the instance holding a socket knows that its person is connected at all.
+ */
+const blobReadersTopic = "notify.blobSafetyReaders";
+
+/**
+ * Who, among the people connected to this instance, may read a file through some container that
+ * holds it. `BlobService.readersAmong`, which asks the ACL guard; never throws.
+ */
+export interface BlobReaders {
+    readersAmong(blobId: string, userIds: readonly string[]): Promise<Set<string>>;
+}
 
 /**
  * How long a launch read may keep moving before its readers are told (ADR 0135).
@@ -60,11 +79,17 @@ export class NotifyHub {
 
     constructor(
         private readonly registry: ConnectionRegistry,
-        private readonly bus: Bus
+        private readonly bus: Bus,
+        /** Without it a file's safety change reaches only the person who made it. */
+        private readonly blobReaders?: BlobReaders
     ) {}
 
     start(): void {
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
+            if (message.topic === blobReadersTopic) {
+                this.blobReadersFromBus(message.header);
+                return;
+            }
             if (!topicNames.has(message.topic)) {
                 return;
             }
@@ -118,14 +143,55 @@ export class NotifyHub {
     }
 
     /**
-     * This person vouched for a blob's bytes, or took it back: their other windows and devices tell
-     * their plugins `blob.safetyChanged`, as the window that did it does (2026-12-14). At once: it is
-     * one click, not a burst.
+     * Somebody vouched for a blob's bytes, or took it back: their windows and devices, and those of
+     * everybody who may read a container holding the file, tell their plugins `blob.safetyChanged`
+     * (2026-12-14). At once: it is one click, not a burst.
+     *
+     * `actorId` is told unconditionally, as before — they could edit the container they changed it
+     * through — and absent when a service changed it. Everybody else is told only if the guard lets
+     * them read one of the file's homes, which each instance asks about the people connected to it.
      */
-    blobSafetyChanged(userId: string, blobId: string, safety: BlobSafety): void {
+    blobSafetyChanged(actorId: string | undefined, blobId: string, safety: BlobSafety): void {
         const frame: BlobSafetyChanged = { channel: "notify", type: "blobSafetyChanged", blobId, safety };
-        this.deliver(userId, frame);
-        this.bus.publish(topics.blobSafetyChanged, { userId, frame });
+        if (actorId) {
+            this.deliver(actorId, frame);
+            this.bus.publish(topics.blobSafetyChanged, { userId: actorId, frame });
+        }
+        void this.toBlobReaders(frame, actorId);
+        this.bus.publish(blobReadersTopic, { frame, ...(actorId && { exceptUserId: actorId }) });
+    }
+
+    /** Another instance's {@link blobSafetyChanged}, for the readers connected here. */
+    private blobReadersFromBus(header: Record<string, unknown>): void {
+        const frame = header.frame as Partial<BlobSafetyChanged> | undefined;
+        const except = header.exceptUserId;
+        if (typeof frame?.blobId !== "string" || typeof frame.safety !== "string") {
+            return;
+        }
+        void this.toBlobReaders(frame as BlobSafetyChanged, typeof except === "string" ? except : undefined);
+    }
+
+    /**
+     * Sends the frame to every person connected here, bar `except`, whom {@link BlobReaders} says may
+     * read a container holding the file. No query at all when nobody else is connected.
+     */
+    private async toBlobReaders(frame: BlobSafetyChanged, except: string | undefined): Promise<void> {
+        if (!this.blobReaders) {
+            return;
+        }
+        const candidates = new Set<string>();
+        for (const connection of this.registry.all()) {
+            const userId = connection.principal.userId;
+            if (!connection.principal.scope && userId !== except) {
+                candidates.add(userId);
+            }
+        }
+        if (candidates.size === 0) {
+            return;
+        }
+        for (const userId of await this.blobReaders.readersAmong(frame.blobId, [...candidates])) {
+            this.deliver(userId, frame);
+        }
     }
 
     /**

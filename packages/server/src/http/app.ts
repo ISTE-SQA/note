@@ -261,7 +261,8 @@ function buildPush(
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
-    const notify = new NotifyHub(connections, bus);
+    // The blob service answers who may hear of a file's safety change, through the guard.
+    const notify = new NotifyHub(connections, bus, core.blobService);
     // For the routes that move a launch read nothing else announces (ADR 0135).
     server.decorate("notify", notify);
     return { blobPush, containerPush, notify };

@@ -228,9 +228,10 @@ export const blobApi: BlobApi = {
 };
 
 /**
- * The same announcement for a change made in **another** of this person's windows or devices, which
- * the server pushes (`notify/blobSafetyChanged`, 2026-12-14). This window's own change arrives here
- * too; a view that already shows the answer ignores it.
+ * The same announcement for a change made in **another** of this person's windows or devices, or by
+ * somebody else who shares a container holding the file, which the server pushes
+ * (`notify/blobSafetyChanged`, 2026-12-14) to whoever may read one of its homes. This window's own
+ * change arrives here too; a view that already shows the answer ignores it.
  */
 connection.on((message) => {
     if (message.channel === "notify" && message.type === "blobSafetyChanged") {

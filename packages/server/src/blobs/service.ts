@@ -18,6 +18,7 @@ import type { Logger } from "../logger.js";
 import { OrphanCollector } from "./collector.js";
 import { BlobExtraction } from "./extraction.js";
 import { BlobLedger, referenceCount, toDto } from "./ledger.js";
+import { readersOfBlob } from "./readers.js";
 import { BlobStorage } from "./storage.js";
 import { StoredObjects } from "./stored-object.js";
 import { BlobUploads } from "./uploads.js";
@@ -402,6 +403,14 @@ export class BlobService {
             return row!;
         });
         return toDto(updated);
+    }
+
+    /**
+     * Which of these people may read the file through some container that holds it, asked of the
+     * guard — who may be told its safety flag changed (2026-12-14). See {@link readersOfBlob}.
+     */
+    async readersAmong(blobId: string, userIds: readonly string[]): Promise<Set<string>> {
+        return readersOfBlob(this.db, this.acl, this.log, blobId, userIds);
     }
 
     /**

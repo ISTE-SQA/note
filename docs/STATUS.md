@@ -2,6 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14 — mail read state, the mail header's recipients, and dialogs on a phone.** Four
+reports, three commits in the client and one in the desktop app.
+
+- **Mark as read was slow, and missed.** A row went thin only once the service had logged in to IMAP,
+  sent `STORE`, written each message and recounted the thread. The tab now draws what it asked for as
+  read at once (`mail/src/lib/read.ts` `readHere`). The list marks a conversation from the click, with
+  every one of its rows covered, and lets the hold go 10 s after the service answers. Measured on dev:
+  both rows of a conversation thin 161 ms after the click, against 803 ms for the service on GreenMail.
+  A failed read is now sent again by itself (2 s, 5 s, 15 s, 1 min, 1 min). It used to wait for the
+  view to ask, and an open conversation asks only when something under it changes. That is the likely
+  "opened from a notification and still unread": the first request after a phone wakes fails while the
+  shell still says online. Not proved on the phone; no export with a mail open in it exists yet.
+- **The desktop app missed a read made in the browser** (`c31b0d0dd`, needs a desktop release).
+  `pushSince` floored the push's catch-up at the "Everything" walk's mark, and the walk runs over HTTP
+  while the socket is still on its backoff after a wake. So the catch-up started past the change, and
+  the walk tells the windows nothing. Reproduced and verified in the offline harness. Still open:
+  while the socket stays down for a long time with HTTP up, rows the walk copies reach open views only
+  when the socket comes back.
+- **To and Cc open in place** when the line is cut (`MailEntry.vue`). The composer's address field is
+  still a one-line input.
+- **Every `Dialog` takes the whole screen on a phone; `AlertDialog` stays a box** (ADR 0234, one rule
+  in `@note/ui/base.css`). Forward message drew its rooms over the comment box at 390×844, and
+  New channel, New discussion, the slash-command form and Configure had the same `calc(80vh - Nrem)`
+  arithmetic. `.measure/dialog-phone.mjs` checks Forward, New channel and Share at three sizes. Not
+  re-measured one by one: New discussion, the slash-command form, Configure, Simulate trigger.
+  `SimulateTriggerDialog`'s unbounded `ScrollArea` still overflows on the desktop.
+- **A probe flooded the dev server**: an unbounded loop over row ids asked for
+  `/api/containers/undefined` about 350 times a second for 18 minutes. It tripped the rate limiter,
+  which turned every other probe's timings into 429 waits, and wrote 900 MB of log. Bound every
+  probe loop, and treat a 429 as a stop.
+
 **2026-12-04, end of the round — cluster6 runs `v0.99.4`, all thirteen plugins installed, and the
 migration from OpenTofu is finished.** Release revision 8. The `.mjs` fix works end to end: the
 worker that broke `v0.99.3` answers 200 as `text/javascript`, `dev.note.file` is on its own service

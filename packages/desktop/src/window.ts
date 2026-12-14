@@ -31,6 +31,33 @@ function openExternally(target: string): void {
 }
 
 /**
+ * Whether `target` is a page of the app's own loopback origin, `origin` (the URL the window was
+ * opened on): `http:`, host `127.0.0.1`, exactly the origin's port, and no user name or password.
+ *
+ * Parsed, never a prefix. `http://127.0.0.1:` admitted every other port on the machine — another
+ * program's server, which the launch secret must never reach — and `http://127.0.0.1:1@evil.example/`,
+ * which is a page on `evil.example` (security review 2026-12-14, L39; H2 on the phone).
+ */
+export function isOwnOrigin(target: string, origin: string): boolean {
+    let url: URL;
+    let own: URL;
+    try {
+        url = new URL(target);
+        own = new URL(origin);
+    } catch {
+        return false;
+    }
+    return (
+        url.protocol === "http:" &&
+        url.hostname === "127.0.0.1" &&
+        url.port !== "" &&
+        url.port === own.port &&
+        url.username === "" &&
+        url.password === ""
+    );
+}
+
+/**
  * The application window.
  *
  * ### No title bar, no menu bar
@@ -130,15 +157,21 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     const shared = window.webContents.session;
     if (!headed.has(shared)) {
         headed.add(shared);
+        // The filter is coarse on purpose; the port is checked on each request, so the secret never
+        // goes to another program listening on loopback.
         shared.webRequest.onBeforeSendHeaders(
             { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
             (details, callback) => {
-                callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
+                callback(
+                    isOwnOrigin(details.url, options.url)
+                        ? { requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } }
+                        : {}
+                );
             }
         );
     }
 
-    keepLinksOutside(window);
+    keepLinksOutside(window, options.url);
 
     registerAccelerators(window, options.development, options.onNewWindow);
     rememberBounds(window, options.onBounds);
@@ -183,18 +216,28 @@ function constructWindow(options: WindowOptions): BrowserWindow {
           });
 }
 
-/** Sends a link the page opens, or navigates to, off the loopback origin to the system browser instead. */
-function keepLinksOutside(window: BrowserWindow): void {
+/**
+ * Keeps the window on `origin` ({@link isOwnOrigin}): a link the page opens, or navigates to,
+ * anywhere else goes to the system browser instead, and a redirect anywhere else is refused.
+ */
+function keepLinksOutside(window: BrowserWindow, origin: string): void {
     // A link to somewhere else is somewhere else's business. Opening it in this window would replace
     // the application with a web page and leave no way back.
     window.webContents.setWindowOpenHandler(({ url }) => {
         openExternally(url);
         return { action: "deny" };
     });
-    window.webContents.on("will-navigate", (event, url) => {
-        if (!url.startsWith("http://127.0.0.1:")) {
+    window.webContents.on("will-navigate", (event) => {
+        if (!isOwnOrigin(event.url, origin)) {
             event.preventDefault();
-            openExternally(url);
+            openExternally(event.url);
+        }
+    });
+    // A redirect is the server's choice rather than a link anybody followed, so it is not opened
+    // outside either; the navigation just stops. Subframes are the CSP's (`frame-src 'self'`).
+    window.webContents.on("will-redirect", (event) => {
+        if (event.isMainFrame && !isOwnOrigin(event.url, origin)) {
+            event.preventDefault();
         }
     });
 }

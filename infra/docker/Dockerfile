@@ -7,10 +7,10 @@
 # Runtime dependencies are still installed per deployable, with `npm ci --workspace`, so sharing the
 # build does not mean sharing the tree that ships.
 #
-# One BuildKit feature, and only one: the plugin signing key is a secret mount on the build step
-# (ADR 0233), because that is the only way into a build that leaves nothing in a layer. Docker's own
-# builder, buildx and podman take it; a builder without BuildKit secrets (Kaniko) does not. No
-# `# syntax=` directive, no cache mounts. The release images are built by `scripts/release-images.sh`
+# Two BuildKit features, and only those: the plugin signing key is a secret mount on the signing
+# step (ADR 0233), because that is the only way into a build that leaves nothing in a layer, and that
+# step runs with no network. Docker's own builder, buildx and podman take both; a builder without
+# BuildKit secrets (Kaniko) does not. No `# syntax=` directive, no cache mounts. The release images are built by `scripts/release-images.sh`
 # (ADR 0129).
 #
 # Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
@@ -98,16 +98,10 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY scripts/ scripts/
 COPY packages/ packages/
 
-# The repo's own build: project references first, then every plugin bundle, then the shell.
-#
-# Every plugin bundle is signed with the key in the `plugin-signing-key` secret (ADR 0233), which
-# `scripts/release-images.sh` passes when it has one. Without it the file is absent and the plugins
-# are built unsigned, loudly. A secret is not part of the cache key, so `PLUGIN_SIGNING` is: an
-# unsigned build cached here must never stand in for a signed one, or the other way round.
-ARG PLUGIN_SIGNING=unsigned
-ENV NOTE_PLUGIN_SIGNING_KEY_FILE=/run/secrets/plugin-signing-key
-RUN --mount=type=secret,id=plugin-signing-key \
-    echo "plugin bundles: ${PLUGIN_SIGNING}" && npm run build
+# The repo's own build: project references first, then every plugin bundle, then the shell. It signs
+# nothing (`NOTE_PLUGIN_SIGNING=deferred`) and never sees the signing key: every build-time dependency
+# runs here, and none of them needs it. The bundles are signed below, once they are finished.
+RUN NOTE_PLUGIN_SIGNING=deferred npm run build
 
 # Every plugin's bundle has its `plugin.json`, which is what `PluginRegistry.install` fetches: a
 # bundle without one is useless to the platform, and failing here beats discovering it from a 404 in
@@ -119,6 +113,22 @@ RUN set -eu; \
             exit 1; \
         fi; \
     done
+
+# Every plugin bundle is signed with the key in the `plugin-signing-key` secret (ADR 0233), which
+# `scripts/release-images.sh` passes when it has one: the only step that mounts it, with no network,
+# running nothing but `scripts/lib/plugin-signing.mjs` (node:crypto and node:fs, no package). Without
+# the secret the file is absent and the plugins stay unsigned, loudly; a `signed` build without it
+# fails here (`--require`). A secret is not part of the cache key, so `PLUGIN_SIGNING` is: an unsigned
+# build cached here must never stand in for a signed one, or the other way round. Declared here and
+# not above, so the build itself is one cached layer for both.
+ARG PLUGIN_SIGNING=unsigned
+RUN --network=none --mount=type=secret,id=plugin-signing-key \
+    set -eu; \
+    echo "plugin bundles: ${PLUGIN_SIGNING}"; \
+    require=""; \
+    if [ "$PLUGIN_SIGNING" = signed ]; then require=--require; fi; \
+    NOTE_PLUGIN_SIGNING_KEY_FILE=/run/secrets/plugin-signing-key \
+        node scripts/lib/plugin-signing.mjs $require packages/plugins/*/dist
 
 
 # ---------------------------------------------------------------------------------------------

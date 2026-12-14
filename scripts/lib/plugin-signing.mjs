@@ -2,7 +2,8 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Signing a plugin bundle at build time (ADR 0233).
@@ -20,6 +21,11 @@ import { dirname, join } from "node:path";
  * - Unset, which is development: a key generated on first use at
  *   `$XDG_CONFIG_HOME/note/plugin-signing-dev.pem` (outside the repository), so a checkout signs
  *   exactly as a release does, with a key nobody else trusts.
+ *
+ * `NOTE_PLUGIN_SIGNING=deferred` makes the build sign nothing and say nothing: the image build does
+ * that, so that the key is never in the same step as the build's dependencies, and signs afterwards
+ * by running this file over the finished bundles, in a step with no network that has the key and
+ * runs nothing else (`node scripts/lib/plugin-signing.mjs [--require] <dist>…`, see the end).
  */
 
 const signatureFormat = "note-plugin-signature/1";
@@ -102,6 +108,10 @@ export async function signBundle(dir, key, now = new Date()) {
  * @param {string} id the plugin's id, for the warning
  */
 export async function signOrWarn(dir, id) {
+    if (process.env.NOTE_PLUGIN_SIGNING === "deferred") {
+        await rm(join(dir, "plugin.sig.json"), { force: true });
+        return;
+    }
     const { key, source } = signingKey();
     if (key) {
         await signBundle(dir, key);
@@ -111,4 +121,36 @@ export async function signOrWarn(dir, id) {
     process.stderr.write(
         `\n[${id}] BUILT UNSIGNED: ${source}. An instance that pins this plugin's key will refuse it.\n\n`
     );
+}
+
+/**
+ * The signing step on its own: signs every bundle named, each a plugin's finished `dist/`, with the
+ * key {@link signingKey} finds, or warns per bundle as the build would. With `--require`, finding no
+ * key is an error and nothing is signed. Exits non-zero on any failure.
+ *
+ * @param {string[]} args the command line after the script
+ */
+async function signDists(args) {
+    const required = args.includes("--require");
+    const dirs = args.filter((arg) => arg !== "--require");
+    if (dirs.length === 0) {
+        throw new Error("usage: node scripts/lib/plugin-signing.mjs [--require] <plugin dist>…");
+    }
+    const { key, source } = signingKey();
+    if (required && !key) {
+        throw new Error(`--require, and ${source}: refusing to leave the bundles unsigned`);
+    }
+    for (const dir of dirs) {
+        const { id } = JSON.parse(await readFile(join(dir, "plugin.json"), "utf8"));
+        await signOrWarn(dir, id);
+        process.stdout.write(`${key ? "signed" : "UNSIGNED"} ${id} (${dir})\n`);
+    }
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    delete process.env.NOTE_PLUGIN_SIGNING;
+    signDists(process.argv.slice(2)).catch((error) => {
+        process.stderr.write(`${error.message}\n`);
+        process.exitCode = 1;
+    });
 }

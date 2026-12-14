@@ -9,7 +9,13 @@
 #
 # `scripts/release-images.sh` does the work and is the same thing run by hand: it builds every image,
 # checks that each one is usable, and pushes only once all of them are. The tests are not re-run
-# here; `check.yml` runs them on every push to `main`, which is where a tagged commit comes from.
+# here; `check.yml` runs them on every push to `main`, and the job refuses a tag whose commit is not
+# on `main`, so a release is always of a commit that went through it.
+#
+# That refusal guards against a mistaken tag, not a malicious one: the workflow that runs is the one
+# in the tagged commit, so a tag on a commit that edits this file runs the edited file, check and
+# all. What actually limits who can release is GitHub's: a tag ruleset on `v*` that only release
+# managers may create, and required reviewers on the `release` environment, which holds the key.
 #
 # The plugin bundles are signed with the `PLUGIN_SIGNING_KEY` secret of the `release` environment
 # (ADR 0233), which only a `v*` tag may use; the job refuses to build without it.
@@ -52,9 +58,27 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+      # The whole history, so the tagged commit can be compared with `main` below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      # Fails closed: no `main` to compare with is a refusal too. The token is passed to this one
+      # fetch as a header, as checkout itself does, and is not left in .git/config.
+      - name: Refuse a tag that is not on main
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          commit=$(git rev-parse 'HEAD^{commit}')
+          main=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+          if ! git merge-base --is-ancestor "$commit" "$main"; then
+            echo "::error::$GITHUB_REF_NAME is $commit, which is not on main ($main): not released" >&2
+            exit 1
+          fi
+          echo "$GITHUB_REF_NAME is $commit, on main ($main)"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io

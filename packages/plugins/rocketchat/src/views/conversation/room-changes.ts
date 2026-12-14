@@ -83,7 +83,19 @@ function onChange(state: ChangeState, event: Change): void {
         state.bodyChanged(event.containerId);
         return;
     }
-    if (event.parentId === roomId.value) {
+    /*
+     * A catch-up names a container destroyed while the socket was down by its id alone (`parentId`
+     * null: there is no row left to say where it was). Recognised by the id instead — a message on
+     * screen, or an outgoing row whose draft the service finished with — or the sent draft stayed a
+     * "sending" row for good.
+     */
+    const ours =
+        event.parentId === roomId.value ||
+        (event.change === "deleted" &&
+            event.parentId === null &&
+            (isOutgoing(roomId.value, event.containerId) ||
+                messages.value.some((row) => row.container.id === event.containerId)));
+    if (ours) {
         // An import is rewriting the room, a message at a time; it is read again once it is done.
         if (importRun.value) {
             return;

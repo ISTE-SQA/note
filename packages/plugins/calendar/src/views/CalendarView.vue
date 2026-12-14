@@ -303,6 +303,8 @@ const windowKey = computed(() => {
 });
 
 let generation = 0;
+/** The period folders the last load went through: a change under one is a change to this calendar. */
+let folders = new Set<string>();
 
 async function load(): Promise<void> {
     const mine = ++generation;
@@ -312,6 +314,7 @@ async function load(): Promise<void> {
             return;
         }
         entries.value = result.entries;
+        folders = new Set(result.folders);
         truncated.value = result.truncated;
         status.value = "ready";
     } catch (error) {
@@ -337,7 +340,16 @@ const unsubscribe = props.ctx.containers.onChanged((event) => {
     }
     const mine = event.parentId === props.ctx.containerId || event.containerId === props.ctx.containerId;
     const known = entries.value.some((entry) => entry.container.id === event.containerId);
-    if (mine || known) {
+    /*
+     * Or filed under something this calendar holds (2026-12-14). Entries live in year and month
+     * folders, and a changed occurrence under its series, so an invitation the mail reader filed or
+     * an event made in another browser names a month as its parent — and was never drawn here until
+     * the calendar was opened again.
+     */
+    const under =
+        event.parentId !== null &&
+        (folders.has(event.parentId) || entries.value.some((entry) => entry.container.id === event.parentId));
+    if (mine || known || under) {
         clearTimeout(reloadTimer);
         reloadTimer = setTimeout(() => void load(), 60);
     }

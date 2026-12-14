@@ -44,6 +44,11 @@ export interface CalendarEntries {
     entries: CalendarEntry[];
     /** True when {@link maxEntries} stopped the read — the views say so instead of pretending. */
     truncated: boolean;
+    /**
+     * The year and month folders the read went through. An entry made elsewhere is filed into one of
+     * them, so its change names one of these as its parent and never the calendar (2026-12-14).
+     */
+    folders: string[];
 }
 
 export const eventType = "calendar-event";
@@ -82,6 +87,7 @@ export async function loadEntries(
     window?: Window
 ): Promise<CalendarEntries> {
     const entries: CalendarEntry[] = [];
+    const folders: string[] = [];
     const wanted = window ? monthsOf(window) : null;
     let truncated = false;
 
@@ -105,6 +111,7 @@ export async function loadEntries(
         if (!year || (wanted && !wanted.years.has(year.year))) {
             continue;
         }
+        folders.push(child.id);
         for (const grandchild of await pagesOf(containers, child.id)) {
             if (grandchild.type !== periodType) {
                 take(grandchild);
@@ -114,6 +121,7 @@ export async function loadEntries(
             if (!month || (wanted && !covers(wanted, month))) {
                 continue;
             }
+            folders.push(grandchild.id);
             for (const container of await pagesOf(containers, grandchild.id)) {
                 take(container);
             }
@@ -123,7 +131,7 @@ export async function loadEntries(
     const withExceptions = await withOverrides(containers, entries);
     const expanded = window ? expandEntries(withExceptions, window) : withExceptions;
     expanded.sort(compareEvents);
-    return { entries: expanded, truncated };
+    return { entries: expanded, truncated, folders };
 }
 
 /**

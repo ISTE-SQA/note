@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Input } from "@note/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { Textarea } from "@note/ui/textarea";
 import { parseAddresses } from "../lib/compose";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from "vue";
 
@@ -17,6 +17,11 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from "vue";
  * The list is a combobox in the shape of the calendar's invitee field: the caret never leaves the box,
  * the arrows move a highlight, Enter or Tab takes it, and `@mousedown.prevent` on a row is what stops
  * a click there blurring the field first.
+ *
+ * The line is a one-row `textarea` that grows with what it holds (`field-sizing: content`), so a long
+ * list of receivers wraps onto as many lines as it needs and every one of them stays in sight; an
+ * input scrolled them out of view sideways. A line break is never kept: Enter ends the address being
+ * typed with the comma the next one needs, and a pasted list one-per-line is joined with commas.
  */
 export interface AddressSuggestion {
     address: string;
@@ -43,8 +48,8 @@ const found = ref<AddressSuggestion[]>([]);
 const open = ref(false);
 const highlighted = ref(0);
 
-function input(): HTMLInputElement | null {
-    return box.value?.querySelector("input") ?? null;
+function input(): HTMLTextAreaElement | null {
+    return box.value?.querySelector("textarea") ?? null;
 }
 
 /** The address the caret is in: where it starts and ends in the line, and what it says so far. */
@@ -97,11 +102,37 @@ onBeforeUnmount(() => clearTimeout(timer));
  * has run, so the model here is still the value before the keystroke.
  */
 function typed(event: Event): void {
-    const element = event.target as HTMLInputElement;
+    const element = event.target as HTMLTextAreaElement;
+    unbreak(element);
     emit("update:modelValue", element.value);
     emit("edit");
     open.value = true;
     look(segmentAt(element.value, element.selectionStart ?? element.value.length).text);
+}
+
+/** A list pasted one address per line becomes one line, comma-separated, with the caret kept after it. */
+function unbreak(element: HTMLTextAreaElement): void {
+    if (!/[\r\n]/.test(element.value)) {
+        return;
+    }
+    const join = (text: string) => text.replace(/[,;]?\s*[\r\n]+\s*/g, ", ");
+    const caret = join(element.value.slice(0, element.selectionStart ?? element.value.length)).length;
+    element.value = join(element.value);
+    element.setSelectionRange(caret, caret);
+}
+
+/** Enter with no list open: the address typed so far is done, so the line gets the comma the next needs. */
+function commit(event: KeyboardEvent): void {
+    event.preventDefault();
+    const element = event.target as HTMLTextAreaElement;
+    const value = element.value;
+    if (props.readonly || element.selectionStart !== value.length || !/[^\s,;]\s*$/.test(value)) {
+        return;
+    }
+    const next = `${value.trimEnd()}, `;
+    emit("update:modelValue", next);
+    emit("edit");
+    void nextTick(() => element.setSelectionRange(next.length, next.length));
 }
 
 async function take(suggestion: AddressSuggestion): Promise<void> {
@@ -123,6 +154,9 @@ async function take(suggestion: AddressSuggestion): Promise<void> {
 
 function onKey(event: KeyboardEvent): void {
     if (!listOpen.value) {
+        if (event.key === "Enter" && !event.isComposing) {
+            commit(event);
+        }
         return;
     }
     const count = rows.value.length;
@@ -152,11 +186,13 @@ function onKey(event: KeyboardEvent): void {
     <div ref="box" class="min-w-0 flex-1">
         <Popover :open="listOpen" @update:open="(value: boolean) => !value && (open = false)">
             <PopoverAnchor as-child>
-                <Input
+                <Textarea
                     :model-value="modelValue"
-                    class="h-8 w-full min-w-0 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                    type="text"
+                    class="min-h-8 w-full min-w-0 resize-none overflow-hidden rounded-md border border-border bg-background px-[0.6rem] py-[5px] leading-5 shadow-none wrap-anywhere focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                    rows="1"
                     autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
                     role="combobox"
                     :aria-expanded="listOpen"
                     :aria-label="label"

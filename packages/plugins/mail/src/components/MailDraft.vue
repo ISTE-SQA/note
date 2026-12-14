@@ -297,6 +297,11 @@ watch(
  * what arrived: the echo of our own save is the same list of addresses, and re-drawing it would take
  * the trailing `, ` off somebody who is halfway through typing the next one. Nothing is taken while an
  * edit here is still waiting to be saved; that edit is newer, and it is about to be written.
+ *
+ * Nor is the echo of an **earlier** save of ours ({@link ownHeaders}). On a slow line the echo of the
+ * save before last can arrive after the last one has gone out, and it put the field back the way it
+ * was two saves ago — the address just typed vanished from the line, and the next keystroke saved
+ * the line without it.
  */
 watch(
     () => [props.draft.config, props.draft.title] as const,
@@ -305,22 +310,31 @@ watch(
             return;
         }
         const incoming = readDraft(props.draft);
-        if (!sameList(parseAddresses(toField.value), incoming.to)) {
-            toField.value = incoming.to.join(", ");
+        if (ownHeaders.includes(headersKey(incoming))) {
+            fields.value = { ...incoming, to: fields.value.to, cc: fields.value.cc, subject: fields.value.subject };
+        } else {
+            takeHeaders(incoming);
+            fields.value = incoming;
         }
-        if (!sameList(parseAddresses(ccField.value), incoming.cc)) {
-            ccField.value = incoming.cc.join(", ");
-            showCc.value ||= incoming.cc.length > 0;
-        }
-        if (subjectField.value !== incoming.subject) {
-            subjectField.value = incoming.subject;
-        }
-        fields.value = incoming;
         if (incoming.sending?.state === "failed" && incoming.sending.at !== staleRequest) {
             handedOver.value = false;
         }
     }
 );
+
+/** Somebody else's headers into the fields, each only where what it means has changed. */
+function takeHeaders(incoming: { to: string[]; cc: string[]; subject: string }): void {
+    if (!sameList(parseAddresses(toField.value), incoming.to)) {
+        toField.value = incoming.to.join(", ");
+    }
+    if (!sameList(parseAddresses(ccField.value), incoming.cc)) {
+        ccField.value = incoming.cc.join(", ");
+        showCc.value ||= incoming.cc.length > 0;
+    }
+    if (subjectField.value !== incoming.subject) {
+        subjectField.value = incoming.subject;
+    }
+}
 
 function sameList(left: string[], right: string[]): boolean {
     return left.length === right.length && left.every((entry, index) => entry === right[index]);
@@ -364,6 +378,12 @@ async function suggest(query: string): Promise<AddressSuggestion[]> {
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let headersPending = false;
+/** The headers this window wrote, most recent last: what arrives equal to one of them is our own echo. */
+const ownHeaders: string[] = [];
+
+function headersKey(headers: { to: string[]; cc: string[]; subject: string }): string {
+    return JSON.stringify([headers.to, headers.cc, headers.subject]);
+}
 /**
  * Sent or thrown away. Nothing is written after that: the platform takes an update to a container in
  * the trash, so a header save still pending — or the flush on the way out — would write a deleted
@@ -392,6 +412,8 @@ async function writeHeaders(): Promise<void> {
         cc: parseAddresses(ccField.value),
         subject: subjectField.value
     };
+    ownHeaders.push(headersKey(fields.value));
+    ownHeaders.splice(0, ownHeaders.length - 8);
     try {
         // Merged into what is stored rather than written over it: the service keeps where the server's
         // copy of this draft is on the same config (ADR 0164), and these fields know nothing about it.
@@ -827,8 +849,8 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
                 {{ failure || refused }}
             </p>
 
-            <label class="flex w-full items-center gap-2">
-                <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">To</span>
+            <label class="flex w-full items-start gap-2">
+                <span class="w-14 flex-none text-[0.8125rem] leading-8 text-muted-foreground">To</span>
                 <AddressField
                     v-model="toField"
                     label="To"
@@ -841,8 +863,8 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
                     Cc
                 </Button>
             </label>
-            <label v-if="showCc" class="flex w-full items-center gap-2">
-                <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">Cc</span>
+            <label v-if="showCc" class="flex w-full items-start gap-2">
+                <span class="w-14 flex-none text-[0.8125rem] leading-8 text-muted-foreground">Cc</span>
                 <AddressField
                     v-model="ccField"
                     label="Cc"

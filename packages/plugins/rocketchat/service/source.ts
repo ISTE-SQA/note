@@ -383,8 +383,9 @@ export interface ChatSource {
      *
      * Undefined when the server no longer has it — deleted between the search and the click, or in a
      * room this account has since left. That is a fact to report rather than an error to raise.
+     * With `roomId`, also undefined when the message is in any other room.
      */
-    fetchMessage(messageId: string): Promise<ChatMessage | undefined>;
+    fetchMessage(messageId: string, roomId?: string): Promise<ChatMessage | undefined>;
     /** The bytes of one uploaded file. Undefined when the server no longer has it — retention. */
     fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined>;
     /**

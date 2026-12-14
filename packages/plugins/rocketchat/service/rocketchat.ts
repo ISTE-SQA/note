@@ -309,8 +309,12 @@ export class RocketChatSource implements ChatSource {
      * this account, which `chat.getMessage` answers with the same 400. Anything else (a 5xx, a 429,
      * no answer) throws: the callers act on "not there" — a quote retitled as gone for good, a send
      * thought not to have happened and made again — and an outage is neither.
+     *
+     * With `roomId`, also undefined for a message in any other room: `rid` is checked here because
+     * {@link toMessage} drops it, and a caller filing the message under a room must not be handed one
+     * from elsewhere (H3).
      */
-    async fetchMessage(messageId: string): Promise<ChatMessage | undefined> {
+    async fetchMessage(messageId: string, roomId?: string): Promise<ChatMessage | undefined> {
         const query = new URLSearchParams({ msgId: messageId });
         const result = await this.rest
             .call<{ message?: RawMessage }>(`chat.getMessage?${query}`)
@@ -320,7 +324,10 @@ export class RocketChatSource implements ChatSource {
                 }
                 throw error;
             });
-        return result?.message ? toMessage(result.message) : undefined;
+        if (!result?.message || (roomId !== undefined && result.message.rid !== roomId)) {
+            return undefined;
+        }
+        return toMessage(result.message);
     }
 
     /**

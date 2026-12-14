@@ -54,6 +54,8 @@ export interface RawRoom {
 /** A message document, from a REST answer or a realtime frame — the two are the same document. */
 export interface RawMessage {
     _id: string;
+    /** The room it was said in. Not carried into a `ChatMessage`; `fetchMessage` checks it. */
+    rid?: string;
     ts: string;
     _updatedAt?: string;
     /** Only on an entry of `chat.syncMessages`'s `deleted`. */

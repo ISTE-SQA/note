@@ -17,7 +17,7 @@ import { configText, type Container, type PluginRpcEnvelope } from "@note/protoc
 import { ChatMirror } from "./mirror.js";
 import type { ImportProgress } from "./mirror/import.js";
 import { titleOf } from "./mirror/messages.js";
-import { roomsToSearch } from "./mirror/rooms.js";
+import { roomsToSearch, scopeOf, type RoomScope } from "./mirror/rooms.js";
 import { watchHeap } from "./heap-watch.js";
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
@@ -188,6 +188,18 @@ async function serverOf(containerId: string): Promise<Container> {
     throw new Error("That container is not inside a RocketChat server");
 }
 
+/**
+ * Which rooms a mirror called on `containerId` may file into ({@link scopeOf}): a message or a draft
+ * stands for the room it is in, since a reveal from inside a room is the same click as from the room.
+ */
+async function mirrorScope(containerId: string): Promise<RoomScope> {
+    const container = await service.client.getContainer(containerId);
+    if ((container.type === "rocketchat-message" || container.type === "rocketchat-draft") && container.parentId) {
+        return scopeOf(await service.client.getContainer(container.parentId));
+    }
+    return scopeOf(container);
+}
+
 /** A signed-in source for one server container, from its own config and its own secrets. */
 async function connect(server: Container): Promise<RocketChatSource> {
     const secrets = await service.client.getSecrets(server.id);
@@ -337,6 +349,9 @@ const rpc = serveRpc({
         [searchAction]: async (envelope: PluginRpcEnvelope) => {
             const input = readSearchInput(envelope);
             const container = await service.client.getContainer(envelope.containerId);
+            // A server, a section or a room, and nothing else: refused before the owner's account is
+            // signed in to, let alone listed (H3).
+            scopeOf(container);
             const server = await serverOf(envelope.containerId);
             const source = await connect(server);
             source.log = (message, error) => logger.warn(message, error);
@@ -400,9 +415,10 @@ const rpc = serveRpc({
             if (!roomId || !messageId) {
                 throw new Error("A message can only be mirrored by room and message id");
             }
+            const scope = await mirrorScope(envelope.containerId);
             const server = await serverOf(envelope.containerId);
             mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
-            const containerId = await mirror.storeOne(server.id, roomId, messageId);
+            const containerId = await mirror.storeOne(server.id, roomId, messageId, scope);
             // Absent means it has gone upstream since the search, or that this account is not in that
             // room. The platform turns both into "no longer available", which is what the person who
             // clicked needs to be told.

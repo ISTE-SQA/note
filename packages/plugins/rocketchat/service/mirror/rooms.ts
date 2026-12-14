@@ -68,6 +68,53 @@ export function roomOf(container: Container): ChatRoom {
 export const maxSearchRooms = 12;
 
 /**
+ * Which of the owner's rooms an upstream search or mirror called on a container may reach: every room
+ * the account is in for a **server**, a **section**'s own group, a **room** itself.
+ *
+ * Both doors act with the owner's credential, and the platform has checked the caller's permission on
+ * this container and nothing else. A message, a draft or a person used to search the owner's twelve
+ * most recent rooms — direct messages included — from one shared room, and a mirror then filed what
+ * it found there (security review 2026-12-14, H3). So any other type is refused, as mail's
+ * `accountFor` refuses anything but an account.
+ */
+export interface RoomScope {
+    /** The one room, by upstream id. */
+    roomId?: string;
+    /** The one section. */
+    group?: RoomGroup;
+}
+
+/** {@link RoomScope} of a container; throws for a type that is not a server, a section or a room. */
+export function scopeOf(container: Container): RoomScope {
+    if (container.type === "rocketchat-server") {
+        return {};
+    }
+    if (container.type === "rocketchat-group") {
+        const group = textAt(container, "group");
+        if (!group) {
+            throw new Error("That section has no group");
+        }
+        return { group: group as RoomGroup };
+    }
+    if (container.type === "rocketchat-channel") {
+        const roomId = roomOf(container).id;
+        if (!roomId) {
+            throw new Error("That room has no upstream id");
+        }
+        return { roomId };
+    }
+    throw new Error("The chat server can only be searched from the account, a section or a room");
+}
+
+/** Whether a room, by its upstream id and sidebar group, lies within `scope`. */
+export function inScope(scope: RoomScope, roomId: string, group: RoomGroup | undefined): boolean {
+    if (scope.roomId !== undefined) {
+        return scope.roomId === roomId;
+    }
+    return scope.group === undefined || scope.group === group;
+}
+
+/**
  * Which rooms one upstream search asks, most recently spoken in first.
  *
  * The container decides the field: a **room** is itself and nothing else; a **section** is the rooms
@@ -77,12 +124,13 @@ export const maxSearchRooms = 12;
  * of — and the alphabet would mean every search on this account asked the same eight rooms.
  */
 export function roomsToSearch(container: Container, containerType: string, rooms: ChatRoom[]): ChatRoom[] {
-    if (containerType === "rocketchat-channel") {
+    const scope = scopeOf({ ...container, type: containerType });
+    if (scope.roomId !== undefined) {
         // From the container's own config rather than from the listing: a conversation the account
         // has closed is not in the listing at all, and it is still a room somebody has open in a tab.
         return [roomOf(container)];
     }
-    const group = textAt(container, "group");
+    const group = scope.group;
     const wanted = group ? rooms.filter((room) => groupOf(room) === (group as RoomGroup)) : rooms;
     return [...wanted]
         .sort((left, right) => (right.lastAt ?? "").localeCompare(left.lastAt ?? ""))

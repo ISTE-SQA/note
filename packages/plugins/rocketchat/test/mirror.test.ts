@@ -5,7 +5,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatMirror } from "../service/mirror.js";
 import type { ImportProgress } from "../service/mirror/import.js";
-import { maxSearchRooms, roomsToSearch } from "../service/mirror/rooms.js";
+import { maxSearchRooms, roomsToSearch, scopeOf } from "../service/mirror/rooms.js";
 import type { ChatCustomEmoji, ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 import { readBlocks } from "../src/lib/uikit.js";
 
@@ -1618,6 +1618,24 @@ describe("choosing the rooms an upstream search asks", () => {
         // somebody has open in a tab and is typing into the search box of.
         expect(roomsToSearch(channel, "rocketchat-channel", []).map((entry) => entry.id)).toEqual(["CLOSED"]);
     });
+
+    /**
+     * Security review 2026-12-14, H3: from a message, a draft or a person this searched the owner's
+     * twelve most recent rooms — direct messages included — on the owner's credential, though the
+     * platform had checked the caller's permission on that one row and nothing else.
+     */
+    it("refuses anything but the server, a section or a room", () => {
+        const platform = fakePlatform();
+        const rooms = [room("general", "2026-08-24T00:00:00.000Z"), room("nik", "2026-08-01T00:00:00.000Z")];
+        for (const type of ["rocketchat-message", "rocketchat-draft", "rocketchat-people", "rocketchat-user"]) {
+            const container = platform.make({ type, title: "x", config: { channelId: "general" } });
+            expect(() => roomsToSearch(container, type, rooms)).toThrow(/only be searched/);
+            expect(() => scopeOf(container)).toThrow(/only be searched/);
+        }
+        // A section that does not say which one it is would otherwise be read as the whole server.
+        const nameless = platform.make({ type: "rocketchat-group", title: "?", config: {} });
+        expect(() => roomsToSearch(nameless, "rocketchat-group", rooms)).toThrow(/no group/);
+    });
 });
 
 /**
@@ -1646,7 +1664,7 @@ describe("mirroring one message on demand", () => {
         // What the mirror holds is the recent window; the 2023 message is upstream and nowhere else.
         expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Morning"]);
 
-        const id = await mirror.storeOne(server.id, "GENERAL", "old");
+        const id = await mirror.storeOne(server.id, "GENERAL", "old", {});
 
         expect(id).toBeDefined();
         const stored = platform.containers.get(id!)!;
@@ -1665,8 +1683,8 @@ describe("mirroring one message on demand", () => {
         await mirror.syncServer(server.id);
         await open(platform, mirror, server);
 
-        const first = await mirror.storeOne(server.id, "GENERAL", "m1");
-        const second = await mirror.storeOne(server.id, "GENERAL", "m1");
+        const first = await mirror.storeOne(server.id, "GENERAL", "m1", {});
+        const second = await mirror.storeOne(server.id, "GENERAL", "m1", {});
 
         expect(first).toBe(second);
         expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
@@ -1681,7 +1699,7 @@ describe("mirroring one message on demand", () => {
 
         // Deleted between the search and the click. Nothing is written, and the platform turns the
         // absence into "no longer available on the server it came from".
-        expect(await mirror.storeOne(server.id, "GENERAL", "gone")).toBeUndefined();
+        expect(await mirror.storeOne(server.id, "GENERAL", "gone", {})).toBeUndefined();
         expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
     });
 
@@ -1693,7 +1711,7 @@ describe("mirroring one message on demand", () => {
         // No `syncServer`: nothing about this account has been mirrored at all, which is what a hit
         // clicked seconds after the account was added looks like.
 
-        const id = await mirror.storeOne(server.id, "GENERAL", "m1");
+        const id = await mirror.storeOne(server.id, "GENERAL", "m1", {});
 
         expect(id).toBeDefined();
         const room = ofType(platform, "rocketchat-channel")[0]!;
@@ -1701,6 +1719,48 @@ describe("mirroring one message on demand", () => {
         expect(platform.containers.get(id!)!.parentId).toBe(room.id);
         // In its section, like any other room — a hit must not create a shape a pass would not.
         expect(ofType(platform, "rocketchat-group")[0]!.title).toBe("Channels");
+    });
+
+    /**
+     * Security review 2026-12-14, H3: the locator is the caller's. A grantee on one room sent a hit
+     * from another room of the owner's with this room's id, and the message was filed here.
+     */
+    it("files nothing outside the room or section it was asked from", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const direct: ChatRoom = { ...GENERAL, id: "NIK", name: "nik", kind: "d" };
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")], [GENERAL, direct]);
+        const mirror = mirrorFor(platform, source);
+
+        // Before any pass, so the room comes from the listing; then after one, from the tree.
+        await expect(mirror.storeOne(server.id, "NIK", "m1", { group: "channels" })).rejects.toThrow(/searched from/);
+        expect(ofType(platform, "rocketchat-channel")).toHaveLength(0);
+        await mirror.syncServer(server.id);
+        const filed = ofType(platform, "rocketchat-message").length;
+        await expect(mirror.storeOne(server.id, "NIK", "m1", { roomId: "GENERAL" })).rejects.toThrow(/searched from/);
+        await expect(mirror.storeOne(server.id, "NIK", "m1", { group: "channels" })).rejects.toThrow(/searched from/);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(filed);
+    });
+
+    it("asks the server for the message in the room it is to be filed in, and nowhere else", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const asked: (string | undefined)[] = [];
+        // A server whose message `m1` is in some other room: `chat.getMessage` carries its `rid`.
+        const elsewhere: ChatSource = {
+            ...source,
+            fetchMessage: async (id, roomId) => {
+                asked.push(roomId);
+                return roomId === "OTHER" ? source.fetchMessage(id) : undefined;
+            }
+        };
+        // No pass first: the message is upstream only, so the click is what fetches it.
+        const mirror = mirrorFor(platform, elsewhere);
+
+        expect(await mirror.storeOne(server.id, "GENERAL", "m1", { roomId: "GENERAL" })).toBeUndefined();
+        expect(asked).toEqual(["GENERAL"]);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
     });
 
     it("does not steer an import", async () => {
@@ -1719,7 +1779,7 @@ describe("mirroring one message on demand", () => {
         });
 
         // A hit from 2023, clicked. It lands in the room like any other message (ADR 0062).
-        await mirror.storeOne(server.id, "GENERAL", "ancient");
+        await mirror.storeOne(server.id, "GENERAL", "ancient", {});
         expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
 
         await mirror.importRoom(server.id, room.id, { depth: "window" });

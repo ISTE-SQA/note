@@ -12,14 +12,15 @@ import {
     type ChatAccountSettings,
     type ChatMessage,
     type ChatRoom,
-    type ChatSource
+    type ChatSource,
+    type RoomGroup
 } from "./source.js";
 import { collect, writeImport, type ImportOptions, type ImportReport } from "./mirror/import.js";
 import { arrivedInOrder } from "./mirror/messages.js";
 import { PeopleIndex, syncAvatars, syncPeople } from "./mirror/people.js";
 import { textAt, type AccountAccess } from "./mirror/platform.js";
 import { inLine, ServerQueues, type Lane } from "./mirror/queue.js";
-import { ensureRoom, ensureSection, findRoom, mirroredRooms, roomOf } from "./mirror/rooms.js";
+import { ensureRoom, ensureSection, findRoom, inScope, mirroredRooms, roomOf, type RoomScope } from "./mirror/rooms.js";
 import { syncCustomEmoji, syncSettings } from "./mirror/server-facts.js";
 import { RoomUpkeep } from "./mirror/upkeep.js";
 import { storedMessages, storeMessage, writeRoom } from "./mirror/writer.js";
@@ -829,35 +830,69 @@ export class ChatMirror {
      *
      * Undefined when the server no longer has it, or when this account is not in that room — both of
      * which the platform turns into "no longer available on the server it came from".
+     *
+     * `scope` is what the container the platform checked may reach ({@link scopeOf}): a room outside
+     * it is refused, and so is a message the server says is in another room than `roomId` — the
+     * locator is the caller's, and the room it names is where the message is filed (H3).
      */
-    async storeOne(serverId: string, roomId: string, messageId: string): Promise<string | undefined> {
-        return this.queues.serialize(serverId, () => this.fetchAndStore(serverId, roomId, messageId));
+    async storeOne(serverId: string, roomId: string, messageId: string, scope: RoomScope): Promise<string | undefined> {
+        return this.queues.serialize(serverId, () => this.fetchAndStore(serverId, roomId, messageId, scope));
     }
 
-    private async fetchAndStore(serverId: string, roomId: string, messageId: string): Promise<string | undefined> {
+    /**
+     * The container of the room `roomId`, made from the listing when no pass has reached it yet;
+     * undefined when the account is not in that room. Throws for a room outside `scope`.
+     */
+    private async roomInScope(
+        source: ChatSource,
+        serverId: string,
+        roomId: string,
+        scope: RoomScope
+    ): Promise<Container | undefined> {
+        const refuse = () => new Error("A message can only be filed in the room it was searched from");
+        if (scope.roomId !== undefined && scope.roomId !== roomId) {
+            throw refuse();
+        }
+        const { room, sections } = await findRoom(this.deps, serverId, roomId);
+        if (room) {
+            if (!inScope(scope, roomId, textAt(room, "group") as RoomGroup | undefined)) {
+                throw refuse();
+            }
+            return room;
+        }
+        // A room this account is in that no listing pass has reached yet. Creating it here is the same
+        // operation the pass would do, and skipping it would mean a hit that can be found and never opened.
+        const listed = (await source.listRooms()).find((candidate) => candidate.id === roomId);
+        if (!listed) {
+            return undefined;
+        }
+        if (!inScope(scope, roomId, groupOf(listed))) {
+            throw refuse();
+        }
+        const section = await ensureSection(this.deps, serverId, groupOf(listed), sections);
+        return ensureRoom(this.deps, listed, section, undefined);
+    }
+
+    private async fetchAndStore(
+        serverId: string,
+        roomId: string,
+        messageId: string,
+        scope: RoomScope
+    ): Promise<string | undefined> {
         const { settings } = await this.accountOf(serverId);
         const source = this.connect(settings);
         try {
-            const { room, sections } = await findRoom(this.deps, serverId, roomId);
-            let container = room;
+            const container = await this.roomInScope(source, serverId, roomId, scope);
             if (!container) {
-                // A room this account is in that no listing pass has reached yet. Creating it here is
-                // the same operation the pass would do, and skipping it would mean a hit that can be
-                // found and never opened.
-                const listed = (await source.listRooms()).find((candidate) => candidate.id === roomId);
-                if (!listed) {
-                    return undefined;
-                }
-                const section = await ensureSection(this.deps, serverId, groupOf(listed), sections);
-                container = await ensureRoom(this.deps, listed, section, undefined);
+                return undefined;
             }
-
             const stored = await storedMessages(this.deps, container.id, { ids: [messageId] });
             const already = stored.get(messageId);
             if (already) {
                 return already.id;
             }
-            const message = await source.fetchMessage(messageId);
+            // In the room it is to be filed in, or not at all: undefined for one in any other room.
+            const message = await source.fetchMessage(messageId, roomId);
             if (!message) {
                 return undefined;
             }

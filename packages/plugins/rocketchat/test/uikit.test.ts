@@ -226,6 +226,19 @@ describe("the wire", () => {
         await expect(source("down.test").fetchMessage("m1")).rejects.toThrow("answered 503");
     });
 
+    // Security review 2026-12-14, H3: a message filed under a room must be one the server says is in it.
+    it("answers nothing for a message in another room than the one asked about", async () => {
+        const stub = server(
+            () => new Response(JSON.stringify({ message: { _id: "m1", rid: "OTHER", ts: "2026-10-15T10:00:00.000Z" } }))
+        );
+        vi.stubGlobal("fetch", stub.fetch);
+
+        await expect(source("rooms.test").fetchMessage("m1", "GENERAL")).resolves.toBeUndefined();
+        expect((await source("rooms.test").fetchMessage("m1", "OTHER"))?.id).toBe("m1");
+        // Without a room, as a quote's or a send's read-back asks, it is the message wherever it is.
+        expect((await source("rooms.test").fetchMessage("m1"))?.id).toBe("m1");
+    });
+
     it("reads a message's blocks, and none that are past the limit", async () => {
         const huge = [{ type: "section", text: { type: "plain_text", text: "x".repeat(BLOCKS_LIMIT) } }];
         const stub = server((url) => {

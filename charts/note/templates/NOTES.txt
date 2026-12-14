@@ -12,6 +12,17 @@ Note {{ include "note.revision" . }} is being deployed to namespace {{ .Release.
   them every upload over 1 MB fails with 413 and the sync socket is cut after 60 s.
 {{- end }}
 {{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+  WARNING: networkPolicy.enabled is false. Nothing separates the pods: any pod on the cluster can
+  open Postgres, Redis and RustFS, and a plugin backend dialling a user's IMAP, wiki or chat host
+  reaches the whole cluster network. Turn it on (README.md, "NetworkPolicies") on a CNI that
+  enforces NetworkPolicy, with networkPolicy.gatewayNamespace and serviceCIDR set for this cluster.
+{{- else if and (eq .Values.networkPolicy.serviceCIDR "10.43.0.0/16") (ne .Values.config.podCIDR "10.42.0.0/16") }}
+
+  networkPolicy.serviceCIDR is k3s's default (10.43.0.0/16) but config.podCIDR is not k3s's: set the
+  cluster's Service network, or the plugin backends may reach ClusterIPs.
+{{- end }}
 {{- if not .Values.tls.secretName }}
 
   No TLS. The shell needs a secure context and will not start on plain HTTP except on localhost.

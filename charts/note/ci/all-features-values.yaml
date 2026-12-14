@@ -62,3 +62,17 @@ gateway:
 tls:
   secretName: note-tls
   caSecretName: note-ca
+networkPolicy:
+  enabled: true
+  gatewayNamespace: kube-system
+  serviceCIDR: 10.96.0.0/12
+  pluginEgress:
+    deniedCIDRs: [192.0.2.0/24, 198.51.100.0/24]
+    extraRules:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: rocketchat
+        ports:
+          - protocol: TCP
+            port: 3000

@@ -1,72 +1,168 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy }}
-{{- $gwNamespace := $np.gatewayNamespace | default (.Values.gateway.namespace | default .Release.Namespace) }}
+{{- $backends := list }}
+{{- range $name, $spec := (include "note.enabledPluginBackends" . | fromJson) }}
+{{- $backends = append $backends (printf "svc-%s" $name) }}
+{{- end }}
+{{- $plugins := $backends }}
+{{- range $name, $spec := (include "note.pluginStatics" . | fromYaml) }}
+{{- $plugins = append $plugins (printf "plugin-%s" $name) }}
+{{- end }}
+{{- $backupToRustfs := and .Values.postgres.enabled .Values.backup.enabled (not .Values.backup.endpointURL) }}
 {{- /*
-Ingress only. Three policies, and they add up: a pod selected by several accepts what any of them
-allows. Egress stays open — the plugin backends dial arbitrary IMAP and HTTP servers, the server
-the LLM gateway, the Jobs the API server, the backups an external store.
+Per component, ingress: a pod of this release accepts a connection only from the pods that have a
+reason to open one, read from what each workload is handed (README.md, "NetworkPolicies"):
 
-Every connection inside the release is pod to pod in this namespace: plugin backends and the
-renderer to note-server (/api/internal), note-server to the backends, the renderer and the plugin
-origin, the renderer to note-client, everything to Redis, RustFS and Postgres, the Barman sidecar
-and the rclone CronJob to RustFS, the CNPG instances to each other. The first policy is that.
+  note-server        the Gateway's data plane; the renderer (/api/internal) and the plugin backends
+                     (NOTE_URL)
+  note-client        the Gateway's data plane; the renderer (RENDER_SHELL_ORIGIN)
+  plugin backends,   the server (RPC, bundles) and the bootstrap Jobs (plugins-sync installs from
+  plugin statics     them)
+  note-redis         the server, the renderer (its job queue) and the bootstrap Jobs
+  note-rustfs        the server, the bootstrap Jobs (buckets), the blob backup CronJob, and the
+                     Postgres instances when their WAL archive is this rustfs
+  note-pg-*          the server, the bootstrap Jobs, each other, the CNPG operator
+  everything else    nothing (the renderer, the Jobs, the backup CronJob)
+
+Policies add up: a pod selected by several accepts what any of them allows, and a pod selected by
+any accepts nothing else. Kubelet probes come from the node, which is always admitted.
+
+Egress is narrowed for the plugin backends only, the least-trusted workloads: they dial servers a
+user names (IMAP, a wiki, a chat), so those must not include anything inside the cluster.
 */}}
-# Every pod of this release accepts connections from pods in its own namespace, and from nowhere
-# else unless a policy below says so.
+# Every pod of this release accepts nothing, unless a policy below admits it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: note-same-namespace
+  name: note-default-deny
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "note.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/part-of: note
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- include "note.np.releaseLabels" . | nindent 6 }}
   policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {}
 ---
-# The two workloads the Gateway routes to, from its data-plane pods. 8080 is the container port
-# behind both Services (note-client's Service maps 80 to it).
+# The API: from the Gateway's data plane, the renderer and the plugin backends.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: note-from-gateway
+  name: note-server
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "note.labels" . | nindent 4 }}
 spec:
   podSelector:
-    matchLabels:
-      app.kubernetes.io/part-of: note
-      app.kubernetes.io/instance: {{ .Release.Name }}
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values: [server, client]
+    {{- include "note.np.pods" (list . (list "server")) | nindent 4 }}
   policyTypes: [Ingress]
   ingress:
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ $gwNamespace }}
-          {{- with $np.gatewayPodSelector }}
-          podSelector:
-            matchLabels:
-              {{- toYaml . | nindent 14 }}
-          {{- end }}
+        {{- include "note.np.gatewayPeer" . | nindent 8 }}
+        - podSelector:
+            {{- include "note.np.pods" (list . (prepend $backends "render")) | nindent 12 }}
       ports:
         - protocol: TCP
           port: 8080
+---
+# The shell: from the Gateway's data plane, and the renderer, which loads it to export.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    {{- include "note.np.pods" (list . (list "client")) | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "note.np.gatewayPeer" . | nindent 8 }}
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "render")) | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- if $plugins }}
+---
+# Every plugin's own pod, backend or static: from the server and the plugins-sync Job only. Never
+# from the Gateway (the browser gets plugin assets through the server's proxy) or another plugin.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-plugins
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    {{- include "note.np.pods" (list . $plugins) | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "server")) | nindent 12 }}
+        - podSelector:
+            matchLabels:
+              {{- include "note.np.bootstrapLabels" . | nindent 14 }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    {{- include "note.np.pods" (list . (list "redis")) | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "server" "render")) | nindent 12 }}
+        - podSelector:
+            matchLabels:
+              {{- include "note.np.bootstrapLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-rustfs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    {{- include "note.np.pods" (list . (list "rustfs")) | nindent 4 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "server" "rustfs-backup")) | nindent 12 }}
+        - podSelector:
+            matchLabels:
+              {{- include "note.np.bootstrapLabels" . | nindent 14 }}
+        {{- if $backupToRustfs }}
+        # The Barman Cloud sidecar in each Postgres instance archives WAL and base backups here.
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: note-pg
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 9000
 {{- if .Values.postgres.enabled }}
 ---
 # The CNPG instances are the operator's pods, not this chart's, so they carry none of its labels.
-# From this namespace (the app, the Jobs, each other: replication), and from the operator's: it
-# reaches every instance on 8000 for status and on 5432.
+# From the server and the bootstrap Jobs, from each other (replication), and from the operator's
+# namespace, which reaches every instance on 8000 for status and on 5432.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -81,7 +177,18 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector: {}
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "server")) | nindent 12 }}
+        - podSelector:
+            matchLabels:
+              {{- include "note.np.bootstrapLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: note-pg
     - from:
         - namespaceSelector:
             matchLabels:
@@ -92,4 +199,84 @@ spec:
         - protocol: TCP
           port: 5432
 {{- end }}
+{{- if and $backends $np.pluginEgress.enabled }}
+---
+# What the plugin backends may open: DNS, the API server, and addresses outside the cluster. Not the
+# pod network, the Service network, link-local (cloud metadata) or networkPolicy.pluginEgress.deniedCIDRs,
+# so a user-supplied IMAP, wiki or chat host can never be Postgres, Redis, RustFS or a node's metadata
+# endpoint. IPv4 only: an IPv6 address is refused unless an extra rule admits it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: note-plugin-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "note.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    {{- include "note.np.pods" (list . $backends) | nindent 4 }}
+  policyTypes: [Egress]
+  egress:
+    # DNS, wherever the cluster's resolver is (CoreDNS, or a node-local cache on a link-local address).
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            {{- include "note.np.pods" (list . (list "server")) | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range (splitList "," .Values.config.podCIDR) }}
+              - {{ trim . }}
+              {{- end }}
+              - {{ $np.serviceCIDR }}
+              - 169.254.0.0/16
+              {{- range $np.pluginEgress.deniedCIDRs }}
+              - {{ . }}
+              {{- end }}
+    {{- with $np.pluginEgress.extraRules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 {{- end }}
+{{- end }}
+
+{{- define "note.np.releaseLabels" -}}
+app.kubernetes.io/part-of: note
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "note.np.bootstrapLabels" -}}
+{{ include "note.np.releaseLabels" . }}
+app.kubernetes.io/component: bootstrap
+{{- end -}}
+
+{{/* A label selector for this release's pods of the given names. (list $ (list "server" "render")) */}}
+{{- define "note.np.pods" -}}
+{{- $root := index . 0 -}}
+matchLabels:
+  {{- include "note.np.releaseLabels" $root | nindent 2 }}
+matchExpressions:
+  - key: app.kubernetes.io/name
+    operator: In
+    values: {{ toJson (index . 1) }}
+{{- end -}}
+
+{{/* The Gateway's data-plane pods, as a NetworkPolicyPeer list entry. */}}
+{{- define "note.np.gatewayPeer" -}}
+{{- $np := .Values.networkPolicy -}}
+- namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: {{ $np.gatewayNamespace | default (.Values.gateway.namespace | default .Release.Namespace) }}
+  {{- with $np.gatewayPodSelector }}
+  podSelector:
+    matchLabels:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+{{- end -}}

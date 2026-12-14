@@ -32,3 +32,8 @@ gateway:
 tls:
   secretName: note-tls
   clusterIssuer: example-issuer
+# The policies without Postgres and with the backups elsewhere; the plugin egress off.
+networkPolicy:
+  enabled: true
+  pluginEgress:
+    enabled: false

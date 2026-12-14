@@ -402,12 +402,20 @@ tls:
   caSecretName: ""
 
 # ---------------------------------------------------------------------------------------------
-# NetworkPolicies (ingress only; egress stays open). Off by default, so an install that has none
-# keeps having none. On: every pod of the release, and the CNPG instances, accept connections only
-# from pods in the release's namespace, and note-server/note-client also from the Gateway's data
-# plane. Without it, any pod on the cluster can reach Redis, RustFS and Postgres directly, call
-# /api/internal (only RENDER_SERVICE_TOKEN stands in the way) and set X-Forwarded-For — both trust
-# config.podCIDR, which is every pod. README.md, "NetworkPolicies".
+# NetworkPolicies. **OFF BY DEFAULT, AND THEN NOTHING SEPARATES THE PODS**: any pod on the cluster,
+# a compromised plugin backend included, can open Postgres, Redis and RustFS directly (only their
+# credentials stand in the way), call /api/internal (only RENDER_SERVICE_TOKEN) and set
+# X-Forwarded-For (TRUSTED_PROXIES is config.podCIDR, every pod), and a plugin backend dialling a
+# user-supplied IMAP, wiki or chat host reaches anything the cluster network does. Turn it on.
+#
+# Off by default only because a wrong guess here fails badly: it needs a CNI that enforces policy
+# (with one that does not, it renders and does nothing, silently), and the Gateway's data-plane
+# namespace below to be right (wrong, and the site is down). Neither can be checked from a chart.
+#
+# On: per component, ingress only from the pods with a reason to connect (the data stores from the
+# server, the renderer, the Jobs and the backups; the plugins from the server and plugins-sync only;
+# the server and shell also from the Gateway), and the plugin backends' egress limited to DNS, the
+# server and addresses outside the cluster. README.md, "NetworkPolicies", has the table.
 #
 # Kubelet probes are not affected: traffic from a pod's own node is always admitted.
 # ---------------------------------------------------------------------------------------------
@@ -424,3 +432,18 @@ networkPolicy:
   # 5432; the Barman Cloud plugin lives there too and only talks to the operator, while its sidecar
   # in the instance pod connects out to the object store.
   cnpgOperatorNamespace: cnpg-system
+  # The cluster's Service network (ClusterIPs), which the plugin backends may not reach, as the pod
+  # network (config.podCIDR) and 169.254.0.0/16 (cloud metadata, node-local DNS) are not. **Set it to
+  # the cluster's**: k3s/k3d 10.43.0.0/16, kubespray 10.233.0.0/18, kubeadm 10.96.0.0/12.
+  serviceCIDR: 10.43.0.0/16
+  # The plugin backends' egress (note-plugin-egress). IPv4 only.
+  pluginEgress:
+    enabled: true
+    # More IPv4 ranges they may not reach: the nodes' own network, and any internal network that is
+    # not the internet. A user-supplied mail, wiki or chat host inside one is refused.
+    deniedCIDRs: []
+    # Extra egress rules (NetworkPolicyEgressRule) for them, for an upstream that is inside the
+    # cluster or a denied range on purpose, e.g. a RocketChat in this cluster:
+    #   - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: rocketchat } } }]
+    #     ports: [{ protocol: TCP, port: 3000 }]
+    extraRules: []

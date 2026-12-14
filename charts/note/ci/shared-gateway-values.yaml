@@ -23,3 +23,4 @@ networkPolicy:
   enabled: true
   gatewayPodSelector:
     gateway.networking.k8s.io/gateway-name: public
+  serviceCIDR: 10.233.0.0/18

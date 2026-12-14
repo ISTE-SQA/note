@@ -206,6 +206,9 @@ networkPolicy:
   gatewayPodSelector:
     gateway.networking.k8s.io/gateway-name: public
   cnpgOperatorNamespace: cnpg-system
+  # The Service network, which the plugin backends may not reach (kubespray's default).
+  serviceCIDR: 10.233.0.0/18
+  # pluginEgress.deniedCIDRs: add the nodes' network here.
 rustfs:
   image: rustfs/rustfs:1.0.0 # never lower than what runs: see "Pinning RustFS"
 seedAdmin:
@@ -216,7 +219,7 @@ llm:
 imagePullSecrets: [ghcr-pull]
 ```
 
-`podCIDR` above is kubespray's default: use the cluster's. `gateway.loadBalancerIP`, `addressPool`,
+`podCIDR` and `serviceCIDR` above are kubespray's defaults: use the cluster's. `gateway.loadBalancerIP`, `addressPool`,
 `httpPort`, `httpsPort` and `dataPlaneReplicas` do nothing here; the address is the shared Gateway's.
 `ci/shared-gateway-values.yaml` is the same setup, rendered and validated in CI.
 
@@ -229,28 +232,50 @@ already lives in Note's namespace and stays where it is.
 
 ## NetworkPolicies
 
-`networkPolicy.enabled` (off by default) renders three ingress policies; egress stays open.
+**Off by default, and turn them on.** Without them nothing separates the pods: any pod on the
+cluster, a compromised plugin backend included, can open Postgres, Redis and RustFS directly (only
+their credentials stand in the way), call `/api/internal` (only the renderer's token protects it) and
+set `X-Forwarded-For`, because `config.podCIDR`, trusted for both, is every pod; and a plugin backend
+that dials a user-supplied IMAP, wiki or chat host reaches whatever the cluster network does. They
+stay off by default only because both ways of getting them wrong are bad and invisible to the chart:
+a CNI that does not enforce NetworkPolicy (flannel alone) renders them and enforces nothing, and a
+wrong `gatewayNamespace` takes the site down. `helm install` says so while they are off.
 
-| Policy                | Selects                                | Admits                                                           |
-| --------------------- | -------------------------------------- | ---------------------------------------------------------------- |
-| `note-same-namespace` | every pod of the release               | pods in the release's namespace                                  |
-| `note-from-gateway`   | `note-server`, `note-client`           | the Gateway's data-plane pods, on 8080                           |
-| `note-pg`             | the CNPG instances (`cnpg.io/cluster`) | pods in the namespace; the operator's namespace on 8000 and 5432 |
+`networkPolicy.enabled` renders one policy per component. Ingress is admitted only from the pods
+with a reason to connect, read from what each workload is given:
 
-Everything Note does inside itself is pod to pod in its namespace, so it all keeps working: the
-bootstrap Jobs, the WebSocket sync and uploads (through the Gateway), exports (server ↔ renderer,
-renderer → shell), the plugin backends (both ways), Postgres replication, WAL archiving and base
-backups (the Barman Cloud sidecar in the instance pod writes to RustFS or an external store — egress),
-and the nightly blob copy. The Barman Cloud plugin's own Deployment talks only to the operator in
-its namespace. Kubelet probes come from the node, which is always admitted.
+| Policy               | Selects                                | Admits                                                                                                     |
+| -------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `note-default-deny`  | every pod of the release               | nothing, unless a policy below does (the renderer, the Jobs and the backup CronJob accept nothing)         |
+| `note-server`        | `note-server`                          | the Gateway's data plane, the renderer and the plugin backends, on 8080                                    |
+| `note-client`        | `note-client`                          | the Gateway's data plane and the renderer, on 8080                                                         |
+| `note-plugins`       | `note-svc-*`, `note-plugin-*`          | `note-server` and the bootstrap Jobs (plugins-sync installs from them)                                     |
+| `note-redis`         | `note-redis`                           | `note-server`, the renderer (its job queue) and the bootstrap Jobs, on 6379                                |
+| `note-rustfs`        | `note-rustfs`                          | `note-server`, the bootstrap Jobs, the blob backup CronJob, the Postgres instances (WAL archive) — on 9000 |
+| `note-pg`            | the CNPG instances (`cnpg.io/cluster`) | `note-server` and the bootstrap Jobs on 5432; each other; the operator's namespace on 8000 and 5432        |
+| `note-plugin-egress` | `note-svc-*`, egress                   | DNS (port 53, any address), `note-server` on 8080, and IPv4 outside the cluster                            |
 
-What they close: without them any pod on the cluster can reach Redis, RustFS and Postgres, call
-`/api/internal` (only the renderer's token protects it) and set `X-Forwarded-For`, because
-`config.podCIDR` — trusted for both — is every pod.
+The Postgres instances reach RustFS only while the WAL archive is this RustFS (`backup.endpointURL`
+empty). Kubelet probes come from the node, which is always admitted.
+
+**The plugin backends' egress** is what keeps a user-supplied upstream from being an address inside
+the cluster. It admits `0.0.0.0/0` except `config.podCIDR`, `networkPolicy.serviceCIDR`,
+`169.254.0.0/16` (cloud metadata) and `networkPolicy.pluginEgress.deniedCIDRs`. Both CIDRs must be
+the cluster's: **`serviceCIDR` defaults to k3s's `10.43.0.0/16`** (kubespray `10.233.0.0/18`,
+kubeadm `10.96.0.0/12`), and with the wrong pod CIDR a backend can reach every pod that has no policy
+of its own. Put the nodes' network and any internal network that is not the internet into
+`deniedCIDRs`; a mail, wiki or chat server inside one is then refused, and is admitted again by an
+explicit rule in `networkPolicy.pluginEgress.extraRules`. IPv6 is not admitted (a backend falls back
+to IPv4). A ClusterIP is translated to its pod before the policy applies on every common CNI, which
+is why the server is admitted by its pods and not by its Service address.
 
 Set `networkPolicy.gatewayNamespace` when the data plane does not run beside the Gateway (k3s's
-Traefik runs in `kube-system`). Something else that must reach Note from another namespace — a
-metrics scraper, an ACME HTTP-01 solver's challenge through the Gateway — needs a policy of its own.
+Traefik runs in `kube-system`), and narrow it with `gatewayPodSelector`. Something else that must
+reach Note from another namespace — a metrics scraper, an ACME HTTP-01 solver's challenge through
+the Gateway — needs a policy of its own. **Turning them on for an existing install**: check the
+Gateway namespace first (`kubectl get pods -A -l gateway.networking.k8s.io/gateway-name=<name>` for
+NGF), then upgrade and load the site; a wrong one shows as the Gateway answering 502/504 at once,
+and `--set networkPolicy.enabled=false` undoes it.
 
 ## Pod Security
 

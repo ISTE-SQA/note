@@ -94,6 +94,8 @@ export class Session {
     private state: Persisted = {};
     /** Told when the account a session belongs to changes; see {@link onUserChanged}. */
     private readonly userListeners: ((user: User) => void)[] = [];
+    /** Told when the session ends; see {@link onSignedOut}. */
+    private readonly signedOutListeners: (() => void)[] = [];
 
     constructor(
         private readonly file: string,
@@ -209,6 +211,14 @@ export class Session {
         return Number.isFinite(stored) ? stored : undefined;
     }
 
+    /**
+     * Whether a refresh cookie is held, without unsealing it: what the local origin asks on every
+     * request carrying an offline token, which is too often for the operating system's keyring.
+     */
+    signedIn(): boolean {
+        return this.state.refresh !== undefined;
+    }
+
     /** The `Cookie` header value to send with `/api/auth/*`, or undefined when there is no session. */
     refreshCookie(): string | undefined {
         const stored = this.state.refresh;
@@ -255,8 +265,7 @@ export class Session {
             }
             const value = pair.slice(separator + 1).trim();
             if (value === "") {
-                this.state.refresh = undefined;
-                this.save();
+                this.endSession();
                 this.log.info("session cleared by the server");
                 continue;
             }
@@ -394,7 +403,9 @@ export class Session {
         this.save();
     }
 
+    /** Forgets the session entirely, as {@link onSignedOut} describes, keeping only what belongs to the machine. */
     signOut(): void {
+        const held = this.state.refresh !== undefined || this.state.user !== undefined;
         // The policy and the store's key survive: neither is a credential, and a person who signs
         // back in should not have to say again how much of the instance they want on this machine.
         // Whether the *contents* survive is the store's business, and they do not.
@@ -405,6 +416,46 @@ export class Session {
             clientId: this.state.clientId
         };
         this.save();
+        if (held) {
+            this.signedOut();
+        }
+    }
+
+    /**
+     * Called when the session ends: the server cleared the refresh cookie — a sign-out, or a refresh
+     * it refused because the session was revoked, the family reused or the account disabled — or
+     * {@link signOut} was called. The local copy is detached on it (2026-12-14, M11): it belongs to a
+     * session, and one nobody holds any more must not go on answering for that account.
+     */
+    onSignedOut(listener: () => void): void {
+        this.signedOutListeners.push(listener);
+    }
+
+    /**
+     * The server ended the session: the refresh cookie goes, and so does who it belonged to — a
+     * session nobody holds has nobody signed in, and the next sign-in, even as the same account, is
+     * then a change of user that opens that account's copy again (`onUserChanged`). What belongs to the
+     * machine (the server, the policy, the store's key, the port, the window) stays.
+     */
+    private endSession(): void {
+        const held = this.state.refresh !== undefined || this.state.user !== undefined;
+        this.state.refresh = undefined;
+        this.state.user = undefined;
+        this.state.lastOnline = undefined;
+        this.save();
+        if (held) {
+            this.signedOut();
+        }
+    }
+
+    private signedOut(): void {
+        for (const listener of this.signedOutListeners) {
+            try {
+                listener();
+            } catch (error) {
+                this.log.warn({ err: error }, "something listening for the sign-out failed");
+            }
+        }
     }
 
     // --- persistence ------------------------------------------------------------------------------

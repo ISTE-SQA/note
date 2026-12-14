@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { copyFirstHeader, fromCopyHeader, offlineHeader } from "../src/origin/headers.js";
-import { offlineTokenPrefix, Session } from "../src/session.js";
+import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";
 import { forgetContainer } from "../src/store/forget.js";
@@ -19,6 +19,7 @@ import { Outbox } from "../src/store/outbox.js";
 import { LocalStore } from "../src/store/store.js";
 import { Courier } from "../src/sync/courier.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { mintedOfflineToken } from "./harness/offline-token.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -520,13 +521,13 @@ describe("when there is a server", () => {
  * write on this machine.
  */
 describe("a write carrying the token this machine invented", () => {
-    const offline = (method: string, path: string, body?: unknown): Promise<Response> =>
+    const offline = async (method: string, path: string, body?: unknown): Promise<Response> =>
         fetch(`http://127.0.0.1:${running.port}${path}`, {
             method,
             headers: {
                 [launchHeader]: running.secret,
                 "content-type": "application/json",
-                authorization: "Bearer note-offline.x"
+                authorization: `Bearer ${await mintedOfflineToken(session, running)}`
             },
             ...(body !== undefined && { body: JSON.stringify(body) })
         });
@@ -698,8 +699,9 @@ describe("reading many at once with no server", () => {
         });
 
         it("answers the same read without the header from the copy, and asks nobody (ADR 0135)", async () => {
+            const token = await mintedOfflineToken(session, running);
             const response = await fetch(`http://127.0.0.1:${running.port}/api/containers/contents?ids=${one},${two}`, {
-                headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
+                headers: { [launchHeader]: running.secret, authorization: `Bearer ${token}` }
             });
             expect(response.status).toBe(200);
             expect(response.headers.get(fromCopyHeader)).toBeNull();

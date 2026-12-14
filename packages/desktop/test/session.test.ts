@@ -153,6 +153,44 @@ describe("the session store", () => {
     });
 
     /**
+     * M11 (the 14 December review): the copy stayed attached after a sign-out, because nothing in the
+     * main process heard of one. The server clearing the cookie — a sign-out, or a refresh it refused —
+     * is the sign-out this process sees, and it forgets whose session it was so the next sign-in, even
+     * as the same account, opens that account's copy again.
+     */
+    it("says the session ended, and forgets whose it was, when the server clears the cookie", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        let ended = 0;
+        session.onSignedOut(() => (ended += 1));
+        session.absorbCookies(["note_refresh=value; Path=/api/auth"]);
+        session.rememberUser(user);
+
+        session.absorbCookies(["note_refresh=; Path=/api/auth; Max-Age=0"]);
+        expect(ended).toBe(1);
+        expect(session.user()).toBeUndefined();
+        expect(session.provenAt()).toBeUndefined();
+        // A second clearing, with nothing left to end, says nothing.
+        session.absorbCookies(["note_refresh=; Path=/api/auth; Max-Age=0"]);
+        expect(ended).toBe(1);
+
+        const users: string[] = [];
+        session.onUserChanged((next) => users.push(next.id));
+        session.rememberUser(user);
+        expect(users).toEqual([user.id]);
+    });
+
+    it("says the session ended on a sign-out", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=value; Path=/api/auth"]);
+        let ended = 0;
+        session.onSignedOut(() => (ended += 1));
+        session.signOut();
+        expect(ended).toBe(1);
+    });
+
+    /**
      * A refresh token means something only to the server that issued it. Carrying one to a different
      * address would be an authentication attempt against a stranger with somebody else's credential.
      */

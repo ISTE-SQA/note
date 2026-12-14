@@ -228,7 +228,13 @@ export class LocalOrigin {
 
     constructor(private readonly options: OriginOptions) {
         this.timing = new RequestTiming(options);
-        this.ctx = { options, reach: new Reachability(options), bearer: undefined };
+        this.ctx = { options, reach: new Reachability(options), bearer: undefined, offlineKey: randomBytes(32) };
+        // A session that ended takes the offline tokens minted for it, and the window's last bearer,
+        // with it (M11): neither may stand for an account nobody is signed in as.
+        options.session.onSignedOut?.(() => {
+            this.ctx.offlineKey = randomBytes(32);
+            this.ctx.bearer = undefined;
+        });
     }
 
     /**

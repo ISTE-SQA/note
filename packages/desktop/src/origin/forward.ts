@@ -5,13 +5,13 @@ import { URL } from "node:url";
 import { isOfflineToken } from "../session.js";
 import type { LocalStore } from "../store/store.js";
 import { carriedBySocket } from "../sync/upstream-calls.js";
-import { answerNotConfigured, blobPolicy } from "./answers.js";
+import { answerJson, answerNotConfigured, blobPolicy, platformError } from "./answers.js";
 import { safetyOffline } from "./blob-safety.js";
 import type { OriginContext } from "./context.js";
 import { downloadName } from "./download-names.js";
 import { answerCopyFirst, answerFromCopy, answerHeldBytes } from "./from-copy.js";
 import { copyFirstHeader } from "./headers.js";
-import { learnUser, navigable, rememberBearer, sessionAnswer } from "./held-session.js";
+import { learnUser, mintedHere, navigable, rememberBearer, sessionAnswer } from "./held-session.js";
 import { keepAnswer, revalidating, storeFor } from "./keeping.js";
 import { awaitRotation, refreshOutlivesMs, rotatesSession } from "./late-refresh.js";
 import { deferIfSend } from "./queued-writes.js";
@@ -235,7 +235,25 @@ async function answerWithoutForwarding(
      * 0042 not holding). They are run here with the network attempt switched off rather
      * than forwarded, because forwarding is exactly what the rule above forbids.
      */
-    if (url.pathname !== probePath && isOfflineToken(bearerOf(request))) {
+    const bearer = bearerOf(request);
+    if (url.pathname !== probePath && isOfflineToken(bearer)) {
+        /*
+         * **Only one this process minted, while a session is held** (2026-12-14, M11). Anything else
+         * with the prefix is somebody's string: it read the whole copy and queued writes delivered as
+         * the account at its next sign-in, after a sign-out included. A 401, not marked offline, so the
+         * window does what it does with any refused bearer — refreshes, and is let in again only on a
+         * session this machine still holds.
+         */
+        if (!mintedHere(ctx, bearer!)) {
+            answerJson(
+                ctx,
+                response,
+                401,
+                platformError("unauthorized", "This app did not issue that session, or it has ended."),
+                false
+            );
+            return true;
+        }
         if (
             (await takeUpload(ctx, request, url, response, false)) ||
             (await deferIfSend(ctx, request, url, response, false)) ||

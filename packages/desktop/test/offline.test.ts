@@ -83,6 +83,12 @@ async function startUpstream(): Promise<void> {
             response.end(JSON.stringify({ accessToken: "real-token", expiresIn: 900, user: signedInUser }));
             return;
         }
+        if (request.url === "/api/auth/logout") {
+            // What the platform answers a sign-out with: the refresh cookie, cleared.
+            response.writeHead(204, { "set-cookie": [`${refreshCookieName}=; Path=/api/auth; Max-Age=0`] });
+            response.end();
+            return;
+        }
         if (request.url === "/api/containers/roots") {
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify([{ id: "root", title: "Home" }]));
@@ -618,6 +624,78 @@ describe("the session, asked of this machine first", () => {
         expect(answer.status).toBe(503);
         expect(await answer.json()).toMatchObject({ code: "offline" });
         expect(asked).toEqual([]);
+    });
+});
+
+/**
+ * Only an offline token this process minted, for a session it still holds (M11, the 14 December
+ * review). The prefix alone used to be enough: `Bearer note-offline.x` read the copy and queued writes
+ * as the account, after a sign-out included.
+ */
+describe("an offline token", () => {
+    /** One the origin minted: a real sign-in, then the remembered session asked for copy-first. */
+    async function minted(): Promise<string> {
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+        const answer = await ask("/api/auth/refresh", { method: "POST", headers: { [copyFirstHeader]: "1" } });
+        return ((await answer.json()) as { accessToken: string }).accessToken;
+    }
+    const withToken = (token: string, init: RequestInit = {}): Promise<Response> =>
+        ask("/api/containers/roots", { ...init, headers: { authorization: `Bearer ${token}` } });
+
+    it("is refused when this process did not mint it", async () => {
+        const token = await minted();
+        expect((await ask("/api/containers/roots")).status).toBe(200);
+        asked = [];
+
+        expect((await withToken(token)).status).toBe(200);
+        for (const forged of ["note-offline.x", `${token.slice(0, -2)}AA`, `note-offline.${"A".repeat(43)}`]) {
+            const answer = await withToken(forged);
+            expect(answer.status).toBe(401);
+            expect(answer.headers.get(offlineHeader)).toBeNull();
+        }
+        // Refused here, not forwarded: an invented token still never leaves this machine.
+        expect(asked).toEqual([]);
+    });
+
+    it("is refused, reads and writes, once the session has ended", async () => {
+        const token = await minted();
+        expect((await ask("/api/containers/roots")).status).toBe(200);
+        expect((await withToken(token)).status).toBe(200);
+
+        expect((await ask("/api/auth/logout", { method: "POST" })).status).toBe(204);
+        expect(session.refreshCookie()).toBeUndefined();
+        expect((await withToken(token)).status).toBe(401);
+        const write = await ask("/api/containers", {
+            method: "POST",
+            body: "{}",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }
+        });
+        expect(write.status).toBe(401);
+        // And no new one is minted for a session nobody holds.
+        disconnect();
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(401);
+    });
+
+    it("is not valid again when somebody signs back in", async () => {
+        const token = await minted();
+        expect((await ask("/api/auth/logout", { method: "POST" })).status).toBe(204);
+        // A sign-in sets a new cookie; a token minted for the session before it stays dead.
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+        expect(session.signedIn()).toBe(true);
+        expect((await withToken(token)).status).toBe(401);
+    });
+
+    /** ADR 0042 and 0175: a launch with no network and a remembered session still reads its copy. */
+    it("still lets a launch with no network in on the session it remembers", async () => {
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+        expect((await ask("/api/containers/roots")).status).toBe(200);
+        disconnect();
+        const answer = await ask("/api/auth/refresh", { method: "POST" });
+        expect(answer.status).toBe(200);
+        const token = ((await answer.json()) as { accessToken: string }).accessToken;
+        const read = await withToken(token);
+        expect(read.status).toBe(200);
+        expect(await read.json()).toEqual([{ id: "root", title: "Home" }]);
     });
 });
 

@@ -6,7 +6,7 @@ import type { Container } from "@note/protocol";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { copyFirstHeader, fromCopyHeader, offlineHeader } from "../src/origin/headers.js";
-import { offlineTokenPrefix, Session } from "../src/session.js";
+import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
@@ -14,6 +14,7 @@ import { ContainerModel } from "../src/store/model.js";
 import { Projection } from "../src/store/projection.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { mintedOfflineToken } from "./harness/offline-token.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -384,9 +385,12 @@ describe("a tree read asked for copy-first while connected", () => {
      * The session this copy belongs to, as the window carries it. See `carriesThisSession`
      * (origin/held-session.ts).
      */
-    const mine = (path: string): Promise<Response> =>
+    const mine = async (path: string): Promise<Response> =>
         fetch(`http://127.0.0.1:${running.port}${path}`, {
-            headers: { [launchHeader]: running.secret, authorization: `Bearer ${offlineTokenPrefix}this-session` }
+            headers: {
+                [launchHeader]: running.secret,
+                authorization: `Bearer ${await mintedOfflineToken(session, running)}`
+            }
         });
 
     it("answers the same read without the header from the copy too, and that is the answer (ADR 0135)", async () => {

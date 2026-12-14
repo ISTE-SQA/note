@@ -35,6 +35,12 @@ export interface OriginContext {
      */
     bearer: string | undefined;
     /**
+     * The key the offline tokens this process mints are MACed with (`held-session.ts`, M11 of the
+     * 2026-12-14 review). Random per launch, and made again when the session ends, so a token outlives
+     * neither.
+     */
+    offlineKey: Buffer;
+    /**
      * A refresh the window went on without, still running upstream (`late-refresh.ts`). The next
      * refresh waits for it, so it presents the cookie that one is answered with.
      */

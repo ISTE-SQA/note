@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { offlineHeader } from "../src/origin/headers.js";
-import { offlineTokenPrefix, Session } from "../src/session.js";
+import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";
@@ -16,6 +16,7 @@ import { LocalStore } from "../src/store/store.js";
 import { rowPath } from "../src/store/uploads.js";
 import { Courier } from "../src/sync/courier.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { mintedOfflineToken } from "./harness/offline-token.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -229,7 +230,7 @@ describe("marking a file safe with no server", () => {
         // Up, but the window holds a token this process made: it is offline by definition (ADR 0002).
         answering = true;
 
-        const answer = await call("PATCH", rowUrl, { safety: "safe" }, `${offlineTokenPrefix}anything`);
+        const answer = await call("PATCH", rowUrl, { safety: "safe" }, await mintedOfflineToken(session, running));
 
         expect(answer.status).toBe(200);
         expect(patches).toHaveLength(0);

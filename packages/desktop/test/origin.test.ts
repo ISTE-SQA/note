@@ -413,8 +413,10 @@ describe("the API proxy", () => {
         expect(probe.status).toBe(200);
         expect(seen.at(-1)?.url).toBe("/api/health");
 
+        // Refused rather than answered: this process did not mint that token (M11), and either way the
+        // read is not forwarded.
         const read = await withSecret("/api/containers/roots", { headers: offline });
-        expect(read.status).toBe(503);
+        expect(read.status).toBe(401);
         // Still the probe: the read never reached the fake server at all.
         expect(seen.at(-1)?.url).toBe("/api/health");
     });

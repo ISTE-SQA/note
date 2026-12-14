@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { URL } from "node:url";
 import { isOfflineToken, offlineTokenPrefix } from "../session.js";
 import { answerJson, offlineError } from "./answers.js";
@@ -108,9 +108,10 @@ export function carriesThisSession(ctx: OriginContext, request: IncomingMessage)
         return false;
     }
     const token = header.slice("Bearer ".length);
-    // Invented here while there was no server (ADR 0002), for this very session.
+    // Invented here while there was no server (ADR 0002), for this very session — and only one this
+    // process did invent, while the session it stands for is still held (2026-12-14, M11).
     if (isOfflineToken(token)) {
-        return true;
+        return mintedHere(ctx, token);
     }
     const owner = ctx.options.session.user()?.id;
     const payload = token.split(".")[1];
@@ -191,9 +192,50 @@ export function answerRefreshOffline(ctx: OriginContext, response: ServerRespons
             : "continued the session with no server"
     );
     answerJson(ctx, response, 200, {
-        accessToken: `${offlineTokenPrefix}${randomBytes(18).toString("base64url")}`,
+        accessToken: mintOfflineToken(ctx),
         expiresIn: offlineSessionSeconds,
         user
     });
     return true;
+}
+
+/** The length of an offline token's nonce and of the part of its MAC that is kept, in bytes. */
+const offlineTokenPart = 16;
+
+/** The MAC of an offline token's nonce under this launch's key ({@link OriginContext.offlineKey}). */
+function offlineMac(ctx: OriginContext, nonce: Buffer): Buffer {
+    return createHmac("sha256", ctx.offlineKey).update(nonce).digest().subarray(0, offlineTokenPart);
+}
+
+/**
+ * A placeholder access token for the session this machine remembers: the offline prefix, then a
+ * random nonce and its MAC under {@link OriginContext.offlineKey}, so that {@link mintedHere} can tell
+ * one this process handed out from one somebody wrote (2026-12-14, M11). Still not a credential: it
+ * never leaves this machine.
+ */
+function mintOfflineToken(ctx: OriginContext): string {
+    const nonce = randomBytes(offlineTokenPart);
+    return `${offlineTokenPrefix}${Buffer.concat([nonce, offlineMac(ctx, nonce)]).toString("base64url")}`;
+}
+
+/**
+ * Whether an offline token is one this process minted, under the key it holds now, while a session
+ * is still held (2026-12-14, M11).
+ *
+ * The prefix alone used to be enough, so `Bearer note-offline.x` read the whole copy and queued
+ * writes as the account — with no session at all, after a sign-out or a revoke. The key is made per
+ * launch and made again when the session ends (`LocalOrigin`), so a token outlives neither the process
+ * nor the session it was minted for; and a token is refused while no refresh cookie is held, which is
+ * the state a sign-out or a refused refresh leaves behind. A launch with no network and a remembered
+ * session still mints and is still let in: that is the refresh cookie being held (ADR 0042).
+ */
+export function mintedHere(ctx: OriginContext, token: string): boolean {
+    if (!isOfflineToken(token) || !ctx.options.session.signedIn()) {
+        return false;
+    }
+    const raw = Buffer.from(token.slice(offlineTokenPrefix.length), "base64url");
+    if (raw.length !== offlineTokenPart * 2) {
+        return false;
+    }
+    return timingSafeEqual(raw.subarray(offlineTokenPart), offlineMac(ctx, raw.subarray(0, offlineTokenPart)));
 }

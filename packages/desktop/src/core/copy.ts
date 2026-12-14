@@ -71,6 +71,25 @@ export function prepareCopy(current: Session): void {
         void closeCopy();
         openCopy({ id: user.id, email: user.email });
     });
+    current.onSignedOut(() => detachOnSignOut());
+}
+
+/**
+ * The session ended — a sign-out, or a refresh the server refused (2026-12-14, M11) — so the copy is
+ * closed and detached from the origin.
+ *
+ * It used to close only when a different account signed in, so after a sign-out the window, a script
+ * still loaded in it or anybody at the machine went on reading the account's copy through the origin.
+ * Nothing on disk is touched: the copy is still its owner's, unsent work included, and opens again at
+ * their next sign-in — `Session` forgets the user with the session, so even the same account signing
+ * back in is a change of user.
+ */
+function detachOnSignOut(): void {
+    if (!copy.copyAccount) {
+        return;
+    }
+    app.log.info({ account: copy.copyAccount.email }, "the session ended; closing the local copy");
+    void closeCopy()?.catch((error: unknown) => app.log.warn({ err: error }, "the local copy did not close cleanly"));
 }
 
 /**

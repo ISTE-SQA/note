@@ -1,7 +1,7 @@
 import { ContainerTree } from "@note/container-model";
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import type { ContainerService } from "../src/containers/service.js";
 import type { TreeService } from "../src/containers/tree.js";
@@ -125,6 +125,19 @@ afterAll(async () => {
     await close?.();
 });
 
+/**
+ * Every structural write here — a create, a move, a delete — schedules a settle of the tree document
+ * whose reconcile writes the columns from it. On its timer it fires in the *next* test, and on a loaded
+ * machine its region query and its writes take seconds, so it ran alongside that test's own creates.
+ * This lets it finish where it started instead: `settleNow` runs the pending settle and waits behind
+ * one already running.
+ */
+afterEach(async () => {
+    if (rootId) {
+        await crdt.settleNow(rootId, "tree");
+    }
+});
+
 describe("the document decides", () => {
     it("puts a new container in the tree document and takes its sort key from there", async () => {
         const id = await makeDirectory(rootId, "First");
@@ -201,7 +214,9 @@ describe("the document decides", () => {
 
         await service.remove(owner.id, id);
         const doc = await crdt.document(rootId, "tree");
-        expect(new ContainerTree(doc, rootId).placementOf(id)?.deletedAt).not.toBeNull();
+        // A string, not merely "not null": a node that is missing altogether answers `undefined`,
+        // which `not.toBeNull()` passed, and the failure then surfaced one assertion later.
+        expect(new ContainerTree(doc, rootId).placementOf(id)?.deletedAt).toEqual(expect.any(String));
 
         await service.restore(owner.id, id);
         const after = await crdt.document(rootId, "tree");

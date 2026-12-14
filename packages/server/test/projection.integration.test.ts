@@ -2,7 +2,7 @@ import { ContainerTree } from "@note/container-model";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
@@ -93,12 +93,26 @@ function documentPeer(peer: number): { doc: LoroDoc; write: (source: string) => 
 }
 
 /**
- * Applies an edit the way a client would and waits for the document to settle. `settleNow` runs the
- * pending settle instead of waiting the quiet period out, so nothing here depends on a sleep.
+ * Applies an edit the way a client would and waits for everything it sets off to settle. `settleNow`
+ * runs the pending settle instead of waiting the quiet period out, so nothing here depends on a sleep.
+ *
+ * **Two settles, not one.** The content settle derives the page's sections and writes their places
+ * into the root's tree document (`TreeService.arrange`, with a whole-region `rebuild` first when the
+ * page is new to it, which every page made by {@link newContainer} is). That write schedules a settle
+ * of the *tree*, whose reconcile writes the columns from the document one row at a time. Left to its
+ * timer it fired in whatever came next, and on a loaded machine (load 40–60, seconds per query) that
+ * was inside the next edit: between the projection's transaction and its `arrange`, where it read the
+ * new columns against the old document and put the table back under its old heading ("moves it
+ * along…" failed with `['Numbers']`), or, after a rebuild, still writing keys row by row that the
+ * document had since replaced (`reconcile` then found 17 rows to move). Both are put right by the
+ * settle the *next* tree write schedules — 400 ms after the assertion had read the columns.
+ * `settleNow` on the tree runs that settle now, behind any already running, so an edit returns with
+ * the document and the columns at rest.
  */
 async function edit(containerId: string, peer: ReturnType<typeof documentPeer>, source: string): Promise<void> {
     await app.server.crdtService.applyUpdate(containerId, "content", peer.write(source), `peer-${prefix}`);
     await app.server.crdtService.settleNow(containerId, "content");
+    await app.server.crdtService.settleNow(rootId, "tree");
 }
 
 async function titleOf(containerId: string): Promise<string> {
@@ -160,6 +174,17 @@ afterAll(async () => {
     }
     await app?.close();
     await close?.();
+});
+
+/**
+ * Nothing a test wrote to the tree is still settling when the next one starts. A test whose last
+ * structural write was not an {@link edit} — a remove, a restore, a `rebuild` — leaves a tree settle on
+ * its timer, and its reconcile would otherwise run inside the next test's assertions.
+ */
+afterEach(async () => {
+    if (rootId) {
+        await app.server.crdtService.settleNow(rootId, "tree");
+    }
 });
 
 describe("title derivation", () => {
@@ -1008,6 +1033,9 @@ describe("a page's structure is in the tree document too", () => {
 
         await edit(doc, documentPeer(531), `# Title\n\n## Carries\n${embed(table)}\n`);
         const section = await parentOf(table);
+        // `edit` has let the tree settle, so this is already after one reconcile: had it undone the
+        // filing, the table would be back under the page here.
+        expect(section).not.toBe(doc);
 
         // What runs after any peer's structural update: the columns are written from the document.
         // With the document told nothing, this is the step that used to undo the filing.
@@ -1023,6 +1051,7 @@ describe("a page's structure is in the tree document too", () => {
         const peer = documentPeer(532);
         await edit(doc, peer, `# Title\n\n## Carries\n${embed(table)}\n`);
         const section = await parentOf(table);
+        expect(section).not.toBe(doc);
 
         await edit(doc, peer, `# Title\n\n${embed(table)}\n`);
 

@@ -603,7 +603,13 @@ export class ContainerPush {
         for (let round = 0; round < maxRounds; round += 1) {
             const changes = await this.feed.since(userId, watermark, rowsPerRead);
             watermark = changes.watermark;
-            const rows = changes.rows.map((change) => change.container);
+            // The change's own `rev` on the row it carries, which is what lets a reader refuse this
+            // page's copy of a row a live frame has already brought it a newer one of: the page was
+            // read before that change and may arrive after it (`containerSchema.rev`).
+            const rows = changes.rows.map((change) => ({
+                ...change.container,
+                rev: change.container.rev ?? change.rev
+            }));
 
             const batches = chunk(rows, rowsPerFrame);
             for (const [index, batch] of batches.entries()) {

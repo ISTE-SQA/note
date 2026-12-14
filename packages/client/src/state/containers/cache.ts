@@ -129,10 +129,29 @@ export function resolve(ids: readonly string[]): Container[] {
 }
 
 /**
+ * Whether `row` is an **older revision** of a row this window already holds, and so must not replace it.
+ *
+ * Rows reach a window by several roads at once — the live push, a catch-up page, a listing, a write's
+ * answer — and nothing orders them against each other: a catch-up page read before a change can be
+ * delivered after that change's live frame, and applying rows as they came put the older one back
+ * (2026-12-14). `rev` says which is newer. Only a strictly lower one is refused: the same revision may
+ * still bring a newer `permission` or `hasChildren`, which do not move it. When either side has no
+ * `rev` (an older server, a row from the change feed's first copy), the row applies as it always did.
+ */
+export function olderThanHeld(row: Container): boolean {
+    const held = containersById.get(row.id)?.rev;
+    return held !== undefined && row.rev !== undefined && row.rev < held;
+}
+
+/**
  * Writes a container into the cache. `hasChildren` is only ever populated by the children listing, so a
- * fetch that does not know about it must not clear what we already learned.
+ * fetch that does not know about it must not clear what we already learned. An older revision of a row
+ * already held is ignored ({@link olderThanHeld}).
  */
 export function cache(container: Container): void {
+    if (olderThanHeld(container)) {
+        return;
+    }
     /**
      * A soft-deleted container is **not** part of this user's tree, however it was fetched. The server
      * keeps such a row readable on purpose (restore, exports), and a mirror deletes containers on its

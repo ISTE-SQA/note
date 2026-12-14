@@ -252,7 +252,24 @@ export const containerSchema = z.object({
      * after it is sent, and its `sourceCreatedAt` is the whole of what it has.
      */
     sourceUpdatedAt: z.iso.datetime().nullable().default(null),
-    deletedAt: z.iso.datetime().nullable()
+    deletedAt: z.iso.datetime().nullable(),
+    /**
+     * **Which revision of the row this is**: `container.rev`, its place on the instance's clock (ADR
+     * 0103), which the database moves on every write to the row.
+     *
+     * What lets a reader tell an older copy of a row from a newer one when they arrive out of order.
+     * They do: a live push carries no watermark, and a catch-up page read before a change can be
+     * delivered after that change's live frame, so a window that applied rows as they came put the
+     * older one back over the newer (2026-12-14). A reader holding a row with a higher `rev` keeps it.
+     *
+     * Only the **row** moves it. A grant does not — `permission` is the reader's, worked out from the
+     * ACL — and neither does a child arriving, so two answers with the same `rev` may still differ in
+     * `permission` and `hasChildren`, and the later one is the one to keep.
+     *
+     * **Optional, and for ever.** An older server sends none, and the desktop copy stores answers
+     * with this schema; a reader that is missing either side applies the row as it always did.
+     */
+    rev: z.number().int().nonnegative().optional()
 });
 
 export type Container = z.infer<typeof containerSchema>;

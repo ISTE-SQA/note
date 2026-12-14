@@ -17,6 +17,7 @@ import {
     loadingChildren,
     markHasChildren,
     nextChildCursor,
+    olderThanHeld,
     resolve,
     rootIds,
     rootsLoaded,
@@ -51,12 +52,14 @@ import { watch } from "vue";
 export async function place(row: Container, previousParentId: string | null = null): Promise<void> {
     const wasKnown = containersById.has(row.id);
     cache(row);
-    if (!containersById.has(row.id)) {
+    // The row as held, which is not `row` when a push has already brought a newer revision of it.
+    const held = containersById.get(row.id);
+    if (!held) {
         return;
     }
-    relink(row, previousParentId, wasKnown);
-    if (row.parentId !== null && !loadedChildren.has(row.parentId)) {
-        await ensureChildren(row.parentId);
+    relink(held, previousParentId, wasKnown);
+    if (held.parentId !== null && !loadedChildren.has(held.parentId)) {
+        await ensureChildren(held.parentId);
     }
 }
 
@@ -82,6 +85,11 @@ export function placeWritten(row: Container, previousParentId: string | null = n
  */
 function applyPushed(batch: SyncContainers): void {
     for (const row of batch.rows) {
+        // An older revision than the one held: a catch-up page read before a change it is delivered
+        // after. Its deletion, too — a row restored since is not to be forgotten on its word.
+        if (olderThanHeld(row)) {
+            continue;
+        }
         // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older server
         // did not send is not a deletion.
         if (row.deletedAt) {

@@ -38,7 +38,13 @@ export async function childCounts(db: Database, parentIds: readonly string[]): P
     return result;
 }
 
-/** A container row as the wire's `Container`, with the caller's permission and whether it has children. */
+/**
+ * A container row as the wire's `Container`, with the caller's permission and whether it has children.
+ *
+ * `rev` goes out when the row carries one, so a reader can keep the newer of two copies that reach it
+ * out of order (`containerSchema.rev`). A row built without it — the change feed's raw rows do not
+ * read it into the row — answers without, which a reader takes as "cannot say".
+ */
 export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildren = false): Container {
     return {
         id: row.id,
@@ -58,8 +64,22 @@ export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildre
         updatedAt: row.updatedAt.toISOString(),
         sourceCreatedAt: row.sourceCreatedAt?.toISOString() ?? null,
         sourceUpdatedAt: row.sourceUpdatedAt?.toISOString() ?? null,
-        deletedAt: row.deletedAt?.toISOString() ?? null
+        deletedAt: row.deletedAt?.toISOString() ?? null,
+        ...revOf(row)
     };
+}
+
+/**
+ * The row's `rev` as the DTO's, or nothing. A `bigint` column read in number mode is a number; one read
+ * through a raw query is the driver's string, and either is accepted rather than trusted to be one.
+ */
+function revOf(row: ContainerRow): { rev?: number } {
+    const raw: unknown = row.rev;
+    if (raw === undefined || raw === null) {
+        return {};
+    }
+    const rev = Number(raw);
+    return Number.isSafeInteger(rev) && rev >= 0 ? { rev } : {};
 }
 
 /**

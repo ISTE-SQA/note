@@ -252,6 +252,33 @@ Set `networkPolicy.gatewayNamespace` when the data plane does not run beside the
 Traefik runs in `kube-system`). Something else that must reach Note from another namespace — a
 metrics scraper, an ACME HTTP-01 solver's challenge through the Gateway — needs a policy of its own.
 
+## Pod Security
+
+Every container the chart renders runs as a fixed non-root uid with no capabilities, no privilege
+escalation, the `RuntimeDefault` seccomp profile and a read-only root filesystem: the Note images,
+nginx, rclone, Redis (999) and RustFS (10001). So the chart's own pods meet the `restricted` Pod
+Security level, and Note's namespace can enforce it:
+
+```sh
+kubectl label namespace note pod-security.kubernetes.io/enforce=restricted
+```
+
+Pods made by operators are theirs to make conform: the CloudNativePG instances (with the Barman Cloud
+sidecar), and with `gateway.create` and `className: nginx` the NGINX Gateway Fabric data plane, which
+runs in this namespace. Check them with `--dry-run=server` before enforcing:
+`kubectl label --dry-run=server --overwrite namespace note pod-security.kubernetes.io/enforce=restricted`
+lists every running pod that would be refused.
+
+**Upgrading Redis from a release that ran it as root.** Redis's files on its volume were written by
+root. The kubelet hands them to uid 999 on the first start (it applies `fsGroup` recursively, making
+every file group-writable), which works on every volume type that supports `fsGroup` — all CSI
+block and most file storage. A volume that ignores it (`hostPath`, k3s's `local-path`) leaves Redis
+unable to open its append-only file, and `note-redis-0` crash-loops with `Permission denied`. Fix the
+ownership once, as root, on the node or from a debug pod that mounts the claim
+(`chown -R 999:999` on the volume's directory), and Redis starts. RustFS always ran as 10001; its
+volume needs nothing. RustFS's own log now goes to the pod's stdout (`kubectl logs note-rustfs-0`)
+instead of a file inside the container.
+
 ## Pinning RustFS
 
 `rustfs.image` is `rustfs/rustfs:1.0.0`, the build Note's development stack runs (same digest), and

@@ -29,12 +29,19 @@ spec:
       containers:
         - name: rustfs
           image: {{ .Values.rustfs.image | quote }}
+          # The image's own user, restated numerically, with everything the restricted Pod Security
+          # level asks. RustFS writes only /data once its log goes to stdout (below).
+          {{- include "note.containerSecurityContext" 10001 | nindent 10 }}
           ports:
             - name: s3
               containerPort: 9000
           env:
             - name: RUSTFS_ADDRESS
               value: ":9000"
+            # Empty: log to stdout, where `kubectl logs` sees it. The image's default, /logs, is a
+            # file in the container that nobody read, and a read-only root cannot hold it.
+            - name: RUSTFS_OBS_LOG_DIRECTORY
+              value: ""
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

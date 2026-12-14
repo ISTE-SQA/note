@@ -20,12 +20,18 @@ spec:
         # rotation restarts both sides. Not keyed on the release: a published image, not Note's.
         note/secrets: {{ include "note.appSecretChecksum" . }}
     spec:
+      # The volume group-owned by 999 and group-writable, on every mount: Redis ran as root before
+      # (below), and the kubelet's recursive fsGroup change is what hands its files to uid 999.
       securityContext:
         fsGroup: 999
       {{- include "note.scheduling" . | nindent 6 }}
       containers:
         - name: redis
           image: {{ .Values.redis.image | quote }}
+          # The image's entrypoint drops to its `redis` user (999), but `command` below replaces it,
+          # and Redis ran as root. Restated here instead, with everything the restricted Pod Security
+          # level asks; Redis writes only /data.
+          {{- include "note.containerSecurityContext" 999 | nindent 10 }}
           # A shell so --requirepass names the password without it being a literal in the pod
           # template; `exec` keeps redis PID 1. redis-server rewrites its argv, so the password does
           # not show in /proc either. --appendonly: the queues are durable work, not a cache.

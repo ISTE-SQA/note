@@ -117,7 +117,8 @@ tolerations:
 
 {{/* The restricted container securityContext every Note container runs with. The uid is restated
      numerically because the images declare their USER by name, which the kubelet cannot check
-     against runAsNonRoot. server/plugin backends 1000, render 1001, nginx 101, rclone 65532. */}}
+     against runAsNonRoot. server/plugin backends 1000, render 1001, nginx 101, rclone 65532,
+     redis 999, rustfs 10001. */}}
 {{- define "note.containerSecurityContext" -}}
 securityContext:
   runAsNonRoot: true

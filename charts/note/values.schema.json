@@ -16,6 +16,17 @@
                 "tag": {
                     "type": "string"
                 },
+                "digests": {
+                    "description": "The release's builds by image name, written by the release workflow into the chart it publishes.",
+                    "type": ["object", "null"],
+                    "propertyNames": {
+                        "pattern": "^(server|client|render|plugin-(calendar|chat|directory|document|excalidraw|file|hylimo|literature|mail|mediawiki|rocketchat|table|workflow))$"
+                    },
+                    "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^sha256:[a-f0-9]{64}$"
+                    }
+                },
                 "pullPolicy": {
                     "type": "string",
                     "enum": ["Always", "IfNotPresent", "Never"]

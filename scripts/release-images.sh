@@ -3,7 +3,7 @@
 # and with --push publishes them. `.github/workflows/release.yml` runs it on a release tag (ADR 0129);
 # run by hand without --push it is the same build and the same checks, on the local Docker daemon.
 #
-#   scripts/release-images.sh v1.2.3 [--push] [image …]
+#   scripts/release-images.sh v1.2.3 [--push [--digests=FILE]] [--require-signed] [image …]
 #
 # The images: server, client, render, and plugin-<name> for every first-party plugin, each serving its
 # own bundle (ADR 0233): the `plugin-service` target for a plugin with a backend (a `service/`
@@ -16,12 +16,17 @@
 # (ADR 0233). Without it they are built unsigned, loudly; `--require-signed`, which the release workflow
 # passes, refuses to build at all without it, and checks that every plugin image carries a signature.
 #
-# Each is tagged `$IMAGE_PREFIX/<image>:<tag>` and `:latest`. IMAGE_PREFIX defaults to
-# `ghcr.io/$GITHUB_REPOSITORY` in Actions and to `note-local` elsewhere, lowercased, since a
-# registry refuses capitals and the repository is `ISTE-SQA/note`.
+# Each is tagged `$IMAGE_PREFIX/<image>:<tag>`, and `:latest` as well when the tag is a release proper
+# (`v1.2.3`): a pre-release or a trial (`v1.2.3-rc.1`, `v0.0.0-try`) never moves `:latest`.
+# IMAGE_PREFIX defaults to `ghcr.io/$GITHUB_REPOSITORY` in Actions and to `note-local` elsewhere,
+# lowercased, since a registry refuses capitals and the repository is `ISTE-SQA/note`.
 #
 # Nothing is pushed until every image has been built and checked, so a release whose eighth image
 # fails publishes none of them rather than a set that does not fit together.
+#
+# `--digests=FILE` writes, once everything is pushed, one line `<image> sha256:<digest>` per image, as
+# the registry now serves it. The release workflow writes those into the packaged chart, so the chart
+# deploys these exact builds and not whatever the tag names later (charts/note, `image.digests`).
 #
 # The checks run each image with its own files and ask what its CMD needs: an image can build green
 # and still be unusable, because `npm ci` treats a workspace whose directory is absent as one that
@@ -33,17 +38,24 @@ cd "$(dirname "$0")/.."
 tag=""
 push=false
 require_signed=false
+digests_file=""
 only=()
 for arg in "$@"; do
     case "$arg" in
         --push) push=true ;;
         --require-signed) require_signed=true ;;
-        -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --digests=*) digests_file=${arg#--digests=} ;;
+        -h | --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option $arg" >&2; exit 2 ;;
         *) if [ -z "$tag" ]; then tag="$arg"; else only+=("$arg"); fi ;;
     esac
 done
-[ -n "$tag" ] || { echo "usage: scripts/release-images.sh <tag> [--push] [--require-signed] [image …]" >&2; exit 2; }
+[ -n "$tag" ] || { echo "usage: scripts/release-images.sh <tag> [--push [--digests=FILE]] [--require-signed] [image …]" >&2; exit 2; }
+[ -z "$digests_file" ] || $push || { echo "--digests needs --push: a digest is what the registry serves" >&2; exit 2; }
+
+# Only a release proper moves `:latest`; anything with a suffix is a pre-release or a trial.
+latest=false
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && latest=true
 
 if [ -n "${PLUGIN_SIGNING_KEY:-}" ]; then
     signing=signed
@@ -122,7 +134,8 @@ for name in "${images[@]}"; do
         --label "org.opencontainers.image.source=$source_url"
         --label "org.opencontainers.image.revision=$revision"
         --label "org.opencontainers.image.version=$tag"
-        --tag "$ref" --tag "$prefix/$name:latest")
+        --tag "$ref")
+    $latest && args+=(--tag "$prefix/$name:latest")
     case "$name" in
         plugin-*)
             target=plugin-static
@@ -141,9 +154,19 @@ done
 if $push; then
     for name in "${images[@]}"; do
         docker push "$prefix/$name:$tag"
-        docker push "$prefix/$name:latest"
+        if $latest; then docker push "$prefix/$name:latest"; fi
     done
-    echo "published ${#images[@]} images under $prefix, tag $tag, plugins $signing"
+    if [ -n "$digests_file" ]; then
+        : > "$digests_file"
+        for name in "${images[@]}"; do
+            # What the registry serves for the tag just pushed, not what the local store calls it.
+            digest=$(docker buildx imagetools inspect "$prefix/$name:$tag" --format '{{.Manifest.Digest}}')
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $prefix/$name:$tag: '$digest'" >&2; exit 1; }
+            echo "$name $digest" >> "$digests_file"
+        done
+        echo "wrote ${#images[@]} digests to $digests_file"
+    fi
+    echo "published ${#images[@]} images under $prefix, tag $tag$($latest && echo ' and latest'), plugins $signing"
 else
     echo "built and checked ${#images[@]} images under $prefix, tag $tag, plugins $signing (not pushed)"
 fi

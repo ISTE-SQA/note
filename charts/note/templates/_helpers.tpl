@@ -56,7 +56,10 @@ app.kubernetes.io/component: bootstrap
      Images
      ------------------------------------------------------------------------------------------ */}}
 
-{{/* A Note image reference. (list $ "server") */}}
+{{/* A Note image reference. (list $ "server")
+     The digest is the image's own `digest` if set; otherwise the release's, from image.digests, but
+     only while the image is deployed at the chart's appVersion: a digest is of one build, and kept
+     beside another tag it would deploy the old build under the new name. */}}
 {{- define "note.image" -}}
 {{- $root := index . 0 -}}
 {{- $name := index . 1 -}}
@@ -64,9 +67,13 @@ app.kubernetes.io/component: bootstrap
 {{- $registry := $o.registry | default $root.Values.image.registry -}}
 {{- $repository := $o.repository | default (printf "%s/%s" $root.Values.image.repository $name) -}}
 {{- $tag := $o.tag | default (include "note.revision" $root) -}}
+{{- $digest := $o.digest | default "" -}}
+{{- if and (not $digest) (eq $tag $root.Chart.AppVersion) -}}
+{{- $digest = index ($root.Values.image.digests | default dict) $name | default "" -}}
+{{- end -}}
 {{- $ref := printf "%s:%s" $repository $tag -}}
 {{- if $registry -}}{{- $ref = printf "%s/%s" $registry $ref -}}{{- end -}}
-{{- with $o.digest -}}{{- $ref = printf "%s@%s" $ref . -}}{{- end -}}
+{{- with $digest -}}{{- $ref = printf "%s@%s" $ref . -}}{{- end -}}
 {{- $ref -}}
 {{- end -}}
 

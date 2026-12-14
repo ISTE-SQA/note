@@ -16,7 +16,16 @@ ci/*-values.yaml         CI-only values: everything on, and the alternative bran
 
 The chart is released with Note: a release tag `v1.2.3` publishes the images and this chart, as
 `oci://ghcr.io/iste-sqa/note/charts/note` version `1.2.3` with `appVersion` `v1.2.3`, so the published
-chart deploys exactly the images published beside it (`.github/workflows/release.yml`).
+chart deploys exactly the images published beside it (`.github/workflows/release.yml`). The published
+chart pins them by digest: the release writes the sixteen digests it pushed into the packaged
+`values.yaml` (`image.digests`), so a tag moved in the registry later changes nothing a cluster runs.
+The images and the chart carry a build provenance attestation:
+
+```sh
+gh attestation verify oci://ghcr.io/iste-sqa/note/server:v1.2.3 -R iste-sqa/note
+```
+
+A checkout of this repository has `image.digests` empty and deploys by tag.
 
 | Workload             | Image                   | Notes                                    |
 | -------------------- | ----------------------- | ---------------------------------------- |
@@ -271,12 +280,17 @@ helm upgrade note oci://ghcr.io/iste-sqa/note/charts/note --version 1.0.55 -n no
   --set image.tag=v1.0.56
 ```
 
-or take the chart of the new release (`--version 1.0.56`), which carries the new `appVersion`. Tags are exactly the git tag,
-leading `v` included. Rolling back is `helm rollback note`, or naming the previous tag. One image can
-be pinned on its own, by tag or digest: `--set images.server.digest=sha256:…`.
+or take the chart of the new release (`--version 1.0.56`), which carries the new `appVersion` and
+that release's digests. Prefer the second: `image.tag` naming another release deploys by tag, since
+the digests in `image.digests` belong to the chart's own release and are dropped for an image that
+runs any other. Tags are exactly the git tag, leading `v` included. Rolling back is
+`helm rollback note`, or naming the previous tag. One image can be pinned on its own, by tag or
+digest: `--set images.server.digest=sha256:…`; `--set image.digests=null` deploys every image by tag.
 
 A tag must never be re-pushed: with `IfNotPresent` a node that already pulled it keeps serving the old
-copy. If one is, pin the digest.
+copy. The published chart's digests make a re-pushed tag harmless; anything deployed by tag, pin.
+`:latest` moves only with a release proper (`v1.2.3`), never with a pre-release or a trial
+(`v1.2.3-rc.1`, `v0.0.0-try`); nothing here deploys it.
 
 ### From a release with `note-plugin-origin`
 
@@ -470,7 +484,9 @@ namespace. Take a backup and know where it is before starting.
 ## What changed from the OpenTofu configuration
 
 - **Images** come from GHCR (`ghcr.io/iste-sqa/note/<image>`); no digest resolution at deploy time
-  (Helm cannot query a registry). Pin a digest per image when you need it.
+  (Helm cannot query a registry). Instead the release resolves them: a published chart carries the
+  digests it was published with (`image.digests`), which is what tofu's `pin_digests` did at plan
+  time.
 - **Ordering** is init containers instead of `depends_on`; the server additionally gates itself on
   the migrations. `DATABASE_URL` is now a `secretKeyRef` to `note-pg-app` everywhere instead of a
   literal in the pod templates (the gap tofu's comments admitted).
@@ -487,7 +503,7 @@ namespace. Take a backup and know where it is before starting.
   `secrets.existingSecret`, `backup.existingSecret`, per-workload resources, `extraEnv`,
   `nodeSelector`/`tolerations`, `commonLabels`.
 - **Dropped**: `kubeconfig_path`, `kube_context`, `namespace` (use `-n`), the GitLab registry
-  variables and `pin_digests`, `image_path_prefix`, `fcm_service_account_file` (use `--set-file`).
+  variables, `pin_digests` (the published chart pins instead), `image_path_prefix`, `fcm_service_account_file` (use `--set-file`).
   The constrained-CA script stays in Note (`scripts/constrained-ca.sh`).
 
 ## Development

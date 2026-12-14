@@ -6,7 +6,8 @@
 #
 # The contract, read from where it is decided rather than from a second list:
 #   - every image `scripts/release-images.sh` publishes is deployed as `ghcr.io/iste-sqa/note/<image>:<appVersion>`
-#     by default, and `image.tag` moves all of them;
+#     by default, and `image.tag` moves all of them; the release digests in `image.digests` (which
+#     release.yml writes into the chart it publishes) pin them at appVersion and never beside another tag;
 #   - every first-party plugin (a directory under packages/plugins, the two fixtures aside) is installed
 #     by the plugins-sync Job, from a URL that is a Service of that name on that port, pinned to the key
 #     in `pluginPublisherKey` (ADR 0233).
@@ -47,6 +48,18 @@ for image in "${images[@]}"; do
         { echo "image.tag does not reach $image" >&2; exit 1; }
 done
 if grep -q ":$app\"" "$out/tag-override.yaml"; then echo "image.tag left $app behind" >&2; exit 1; fi
+
+# A published chart carries the release's digests in image.digests (release.yml writes them). They
+# pin the images at appVersion, and must not follow image.tag to another release.
+pin=sha256:$(printf '%064d' 0 | tr 0 a)
+$helm template note $chart --namespace note --set "image.digests.server=$pin" > "$out/digests.yaml"
+grep -q "image: \"ghcr.io/iste-sqa/note/server:$app@$pin\"" "$out/digests.yaml" ||
+    { echo "image.digests does not pin server" >&2; exit 1; }
+$helm template note $chart --namespace note --set "image.digests.server=$pin" --set image.tag=v9.9.9 \
+    > "$out/digests-tag-override.yaml"
+if grep -q "@$pin" "$out/digests-tag-override.yaml"; then
+    echo "image.digests followed image.tag to another release" >&2; exit 1
+fi
 
 urls=$(grep -A1 'name: PLUGIN_URLS' "$out/default.yaml" | sed -n 's/^ *value: //p' | tr -d "'\\\\")
 for plugin in "${plugins[@]}"; do

@@ -15,8 +15,14 @@ image:
   # The release to deploy, exactly as the git tag reads (`v1.2.3`). Empty means the chart's
   # appVersion. Upgrading Note is `--set image.tag=v1.2.3`.
   tag: ""
+  # The release's own builds, by image name (`server: sha256:…`). Empty here; the chart a release
+  # publishes carries all sixteen, written by the release workflow from what it pushed, so a
+  # published chart deploys exactly those builds even if a tag is moved later. They apply only while
+  # an image runs at the chart's appVersion: `image.tag` naming another release, or a per-image `tag`
+  # or `digest` below, takes images off them. `--set image.digests=null` drops them all.
+  digests: {}
   # A tag is never re-pushed, so IfNotPresent is safe. If one ever is, a node that already pulled it
-  # keeps serving the old copy: pin a digest below, or use Always.
+  # keeps serving the old copy: a published chart pins digests (above), or pin one below, or use Always.
   pullPolicy: IfNotPresent
 
 # Per-image overrides, keyed by image name: `server`, `client`, `render`, `plugin-mail`,

@@ -217,7 +217,13 @@ export class ImapMailProvider implements MailProvider {
             // A test server has a self-signed certificate and a real one does not. Refusing the first
             // would mean no local development; accepting the second silently would be a hole, so the
             // decision is the deployment's to make and its default is strict.
-            tls: { rejectUnauthorized: !tlsInsecure() }
+            tls: { rejectUnauthorized: !tlsInsecure() },
+            // Without TLS from the first byte, `STARTTLS` is required, not opportunistic: imapflow
+            // otherwise logs in over plaintext when the capability list — itself read in the clear,
+            // so anybody on the path can strip it — does not offer the upgrade (security review
+            // 2026-12-14, L22; the SMTP side's `requireTLS` is the same rule). Left to imapflow's
+            // default only under `MAIL_TLS_INSECURE`, for a local test server with no TLS at all.
+            doSTARTTLS: this.settings.secure || tlsInsecure() ? undefined : true
         });
         await client.connect();
         this.client = client;

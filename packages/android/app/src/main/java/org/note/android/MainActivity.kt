@@ -96,6 +96,18 @@ class MainActivity : ComponentActivity() {
          */
         private val OPENABLE = setOf("http", "https", "mailto", "tel")
 
+        /** The most files one share copies ([receiveShare], audit 2026-12-14 L40). */
+        private const val SHARE_MOST_FILES = 32
+
+        /**
+         * The largest file one share copies: the server's default upload limit (`MAX_UPLOAD_BYTES`),
+         * past which the upload the share is for is refused anyway.
+         */
+        private const val SHARE_MOST_FILE_BYTES = 256L * 1024 * 1024
+
+        /** The most one share copies in all, into the cache, before anybody has chosen where it goes. */
+        private const val SHARE_MOST_BYTES = 1024L * 1024 * 1024
+
         /** Whether [uri] names this phone itself, where only the app's own origin is ever reached. */
         private fun isLoopback(uri: Uri): Boolean {
             val host = uri.host?.lowercase() ?: return false
@@ -272,6 +284,9 @@ class MainActivity : ComponentActivity() {
      * page, and deletes the directory after (`packages/desktop/src/android/share.ts`). The copying is
      * off the main thread; a share of a few large videos is the case that would otherwise freeze the
      * window it is arriving in.
+     *
+     * Only another app's `content:` streams are read ([shareable]), at most [SHARE_MOST_FILES] of
+     * them, none over [SHARE_MOST_FILE_BYTES] and [SHARE_MOST_BYTES] in all; the rest is left out.
      */
     private fun receiveShare(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) {
@@ -296,20 +311,34 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val folder = java.io.File(cacheDir, "shared/$id").apply { mkdirs() }
             val files = org.json.JSONArray()
-            uris.distinct().forEachIndexed { index, uri ->
+            val taken = uris.distinct().filter { shareable(it) }
+            if (taken.size < uris.distinct().size) {
+                android.util.Log.w("Note", "a share named ${uris.distinct().size - taken.size} streams this app does not read")
+            }
+            var budget = SHARE_MOST_BYTES
+            taken.take(SHARE_MOST_FILES).forEachIndexed { index, uri ->
                 runCatching {
                     val (name, size) = describe(uri)
+                    val limit = minOf(SHARE_MOST_FILE_BYTES, budget)
+                    if (size > limit) {
+                        android.util.Log.w("Note", "a shared file of $size bytes is over the share's limit")
+                        return@runCatching
+                    }
                     val type = contentResolver.getType(uri) ?: "application/octet-stream"
                     val target = java.io.File(folder, "$index-${name.replace(Regex("[/\\\u0000]"), "_")}")
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    } ?: return@runCatching
+                    val written = contentResolver.openInputStream(uri)?.use { input -> copyAtMost(input, target, limit) }
+                        ?: return@runCatching
+                    if (written < 0) {
+                        android.util.Log.w("Note", "a shared file went over the share's limit while it was copied")
+                        return@runCatching
+                    }
+                    budget -= written
                     files.put(
                         JSONObject()
                             .put("path", target.absolutePath)
                             .put("name", name)
                             .put("type", type)
-                            .put("size", if (size >= 0) size else target.length())
+                            .put("size", written)
                     )
                 }
             }
@@ -320,6 +349,50 @@ class MainActivity : ComponentActivity() {
             NodeHost.awaitReady(120_000) ?: return@launch
             NodeHost.send(JSONObject().put("type", "share").put("share", share))
         }
+    }
+
+    /**
+     * Whether a shared stream is one this app reads: a `content:` URI of another app's provider
+     * (audit 2026-12-14, L40). A `file:` URI is read with this app's own rights, which reach its
+     * local copy, its keys and the Node's payload; so is a provider of this app's own. Another app
+     * may put either in a share, and one tap then uploads it.
+     */
+    private fun shareable(uri: Uri): Boolean {
+        if (uri.scheme?.lowercase() != android.content.ContentResolver.SCHEME_CONTENT) {
+            return false
+        }
+        val authority = uri.authority ?: return false
+        if (authority == packageName || authority.startsWith("$packageName.")) {
+            return false
+        }
+        @Suppress("DEPRECATION")
+        val owner = runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+        return owner != packageName
+    }
+
+    /**
+     * Copies [input] into [target], at most [limit] bytes. The bytes written, or -1 — with [target]
+     * deleted — for a stream longer than that: a provider's stated size is only what it says.
+     */
+    private fun copyAtMost(input: java.io.InputStream, target: java.io.File, limit: Long): Long {
+        var written = 0L
+        target.outputStream().use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var read = input.read(buffer)
+            while (read >= 0 && written + read <= limit) {
+                output.write(buffer, 0, read)
+                written += read
+                read = input.read(buffer)
+            }
+            // Stopped with bytes still coming: over the limit.
+            if (read >= 0) {
+                written = -1
+            }
+        }
+        if (written < 0) {
+            target.delete()
+        }
+        return written
     }
 
     /** The name and size a content provider gives a stream, where it gives them. */

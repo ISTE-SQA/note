@@ -171,9 +171,12 @@ interface Walk {
      * This walk is producing an **index row**, not something a person or the agent will read.
      *
      * Separate from {@link Walk.fresh}, which is about caching. What this decides is whether a type
-     * that has said its text summarises its subtree is asked for that text at all — see `derive`.
+     * that has said its text summarises its subtree is asked for that text at all — see `derive` —
+     * and that the walk stays inside {@link Walk.origin}'s subtree (`projectForService`).
      */
     forIndex: boolean;
+    /** The container this walk began at. */
+    origin: string;
 }
 
 interface Budget {
@@ -323,6 +326,11 @@ export class TextProjectionService {
      * produces is filtered by the ACL at query time in any case, so what matters here is that
      * the text is complete rather than that it is somebody's in particular. Reading it as the person
      * who happened to trigger the settle would make the index a function of who typed last.
+     *
+     * **The owner's authority stops at the container's own subtree** (14 December review, M2). A
+     * row is read by everybody who may read the container, so what a service composes into it — and
+     * what a link in it resolves to — comes only from the container and what is beneath it, which
+     * those readers may read too (`withinOrigin`); nothing this walk derives is cached.
      */
     async projectForIndex(containerId: string): Promise<Projection> {
         const row = await this.deps.containers.row(containerId);
@@ -355,6 +363,7 @@ export class TextProjectionService {
             expiresAt: Date.now() + ticketLifetimeMs,
             fresh: options.fresh ?? false,
             forIndex: options.forIndex ?? false,
+            origin: containerId,
             ...(options.prefetched && { prefetched: options.prefetched })
         });
     }
@@ -389,12 +398,28 @@ export class TextProjectionService {
         // The user's own permission, not the service's: a projection is something the *person* is
         // reading, and a service composing one may not reach past what they can see.
         await this.deps.acl.require(walk.userId, containerId, "view");
+        if (walk.forIndex && !(await this.withinOrigin(walk, containerId))) {
+            throw badRequest("An index projection reads only inside the container being indexed");
+        }
         this.deps.log.debug({ pluginId, containerId }, "a plugin service composed a projection");
         walk.seen.add(containerId);
         return this.walk(containerId, { ...walk, depth: walk.depth - 1, expiresAt: walk.expiresAt });
     }
 
     // --- internals -----------------------------------------------------------------------------------
+
+    /**
+     * Whether a container is the one an index walk began at or beneath it (14 December review, M2).
+     *
+     * The indexer reads at the owner's authority, and the row it writes is read by everybody who may
+     * read the indexed container. A composed read outside that container's subtree — an id an `edit`
+     * grantee wrote into an event's `notesId` — put the owner's private text under a row the grantee
+     * reads in snippets. Inside it, inheritance does not break (ADR 0112): whoever reads the row may
+     * read what it composed, so an event's own notes still make it findable.
+     */
+    private async withinOrigin(walk: Walk, containerId: string): Promise<boolean> {
+        return (await this.deps.acl.subtreeMembers(walk.origin, [containerId])).has(containerId);
+    }
 
     /**
      * One container's projection within a walk: a link followed, a cached answer reused where its key
@@ -443,7 +468,10 @@ export class TextProjectionService {
             ? (walk.prefetched?.versions.get(row.id) ?? (await this.deps.crdt.logPosition(row.id)))
             : undefined;
         const key = `${containerId}:${row.updatedAt.toISOString()}:${version ?? ""}`;
-        const cached = walk.fresh ? undefined : this.cache.get(key);
+        // A service's answer may be composed of other containers, read at this walk's reader's
+        // authority, so it is remembered for that reader alone (14 December review, M2).
+        const readerKey = `${key}:${walk.userId}`;
+        const cached = walk.fresh ? undefined : (this.cache.get(key) ?? this.cache.get(readerKey));
         if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now())) {
             return this.spend(cached.projection, walk);
         }
@@ -462,11 +490,15 @@ export class TextProjectionService {
             // sidebar hits constantly. Caching it bought a query and sold correctness.
             return this.spend(projection, walk);
         }
-        this.cache.set(key, {
-            key: containerId,
-            projection,
-            ...(version === undefined && { expiresAt: Date.now() + derivedTtlMs })
-        });
+        if (!walk.fresh) {
+            // Never from a `fresh` walk: that is the indexer, reading at the owner's authority, and
+            // its answer served from here was the owner's view handed to whoever asked next.
+            this.cache.set(projection.source === "plugin" ? readerKey : key, {
+                key: containerId,
+                projection,
+                ...(version === undefined && { expiresAt: Date.now() + derivedTtlMs })
+            });
+        }
         return this.spend(projection, walk);
     }
 
@@ -476,7 +508,10 @@ export class TextProjectionService {
             row.linkTargetId &&
             walk.depth > 0 &&
             !walk.seen.has(row.linkTargetId) &&
-            (await this.deps.acl.resolve(walk.userId, row.linkTargetId)) !== undefined
+            (await this.deps.acl.resolve(walk.userId, row.linkTargetId)) !== undefined &&
+            // An index walk does not leave the indexed container's subtree, a link no more than a
+            // service's read (see `withinOrigin`).
+            (!walk.forIndex || (await this.withinOrigin(walk, row.linkTargetId)))
         ) {
             walk.seen.add(row.linkTargetId);
             return this.walk(row.linkTargetId, { ...walk, depth: walk.depth - 1 });

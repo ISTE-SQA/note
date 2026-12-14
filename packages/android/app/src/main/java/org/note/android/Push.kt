@@ -55,6 +55,30 @@ object Push {
     }
 
     /**
+     * The session ended — signed out here, or the server refused the refresh (security review
+     * 2026-12-14, M8): the push key goes, what was drawn from it comes down, and the FCM token is
+     * deleted at Google, so a registration that survived anywhere reaches nobody. A fresh token is
+     * fetched straight after for whoever signs in next; the Node registers it once somebody has.
+     */
+    fun forget(context: Context) {
+        Keys.forgetPushKey(context)
+        Notifier.cancelAll(context)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("token").apply()
+        if (!configured || FirebaseApp.getApps(context).isEmpty()) {
+            return
+        }
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.deleteToken().addOnCompleteListener { deleted ->
+            if (!deleted.isSuccessful) {
+                Log.w("NotePush", "could not delete the FCM token", deleted.exception)
+            }
+            messaging.token
+                .addOnSuccessListener { remember(context, it) }
+                .addOnFailureListener { Log.w("NotePush", "no FCM token after the sign-out", it) }
+        }
+    }
+
+    /**
      * A push, opened and acted on. Nothing here needs the Node, the network or the window: the key
      * is in the keystore and the whole notification is in the envelope, which is the point of
      * sealing it rather than sending an id to fetch (ADR 0211).
@@ -63,6 +87,12 @@ object Push {
         // What a push that did not show needs looking into: that it came, whether it opened, and
         // what was done with it. Never its contents.
         Log.i("NotePush", "a push arrived (key ${data["k"] ?: "none"})")
+        if (Keys.pushKey(context) == null) {
+            // Signed out, or never signed in: nobody here may be told anything, not even that
+            // something arrived (M8). The server stops sending once it hears; this is the phone's half.
+            Log.i("NotePush", "no push key on this phone; drawing nothing")
+            return
+        }
         val opened = Keys.openPush(context, data)
         if (opened == null) {
             Log.w("NotePush", "the push did not open with the key this phone has")

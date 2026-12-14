@@ -75,6 +75,20 @@ object Keys {
             .apply()
     }
 
+    /**
+     * Forgets the account's push key: the session it came with has ended (security review 2026-12-14,
+     * M8). Committed at once, not applied later — a push may arrive in the next breath, and must find
+     * nothing to open it with.
+     */
+    fun forgetPushKey(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove("push.user")
+            .remove("push.id")
+            .remove("push.secret")
+            .commit()
+    }
+
     fun pushKey(context: Context): PushKey? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val user = prefs.getString("push.user", null) ?: return null

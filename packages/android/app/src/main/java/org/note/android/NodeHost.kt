@@ -268,6 +268,8 @@ object NodeHost {
                     )
                 )
             }
+            // The session ended (M8): no key, nothing drawn from it, and a new FCM token.
+            "push-forget" -> Push.forget(app)
             "settings" -> Sync.schedule(app, message.optBoolean("meteredSync", false))
             "pass-done" -> synchronized(passes) { passes[message.optString("id")]?.complete(message) }
         }

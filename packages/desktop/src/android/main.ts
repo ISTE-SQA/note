@@ -3,7 +3,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import { url as routeUrl, type User } from "@note/protocol";
 import { Agent, setGlobalDispatcher } from "undici";
 import {
     backgroundPass,
@@ -24,6 +23,7 @@ import type { SecretBox } from "../session.js";
 import { nativeContract } from "../shell-source.js";
 import { verifiedConnector } from "../tls/verify.js";
 import { HeadlessWindow } from "./headless.js";
+import { PushRegistration } from "./push.js";
 import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
 
 /**
@@ -39,8 +39,8 @@ import { finishShare, listShares, receiveShare, serveShare } from "./share.js";
  *   commands: the network changed, a push token arrived, run a background pass, the window came to
  *   the front or went away, answer a question, stop.
  * - **stdout**, the same shape the other way: the origin is serving, load this URL, draw this
- *   notification, here is the account's push key, ask the person this. Nothing else may write to it,
- *   which is why the logger writes to a file only.
+ *   notification, here is the account's push key (and, signed out, forget it), ask the person this.
+ *   Nothing else may write to it, which is why the logger writes to a file only.
  *
  * And the window reaches it over HTTP, on its own origin: `/__native/invoke` is the bridge
  * (`window.note` in the page is a shim Kotlin injects at document start), and `/__native/events` is
@@ -137,7 +137,7 @@ async function main(): Promise<void> {
     // --- the questions the core puts to the person, answered by the app -------------------------
     const { asked, ask } = questionsForTheApp();
 
-    const push = new PushRegistration(log, launch.device, send);
+    const push = pushRegistration(log, launch.device);
     // What the app schedules its background job by: Android should not even start it on mobile data
     // unless somebody said it may (ADR 0211).
     const tellSettings = (): void => send({ type: "settings", meteredSync: core.session?.meteredSync() === true });
@@ -176,6 +176,8 @@ async function main(): Promise<void> {
         native
     });
 
+    // Signed out, or the server refused the refresh: the push registration ends with the session (M8).
+    core.session?.onSignedOut(() => void push.signedOut());
     sendReady(running);
     tellSettings();
     refreshShellBehindTheWindow();
@@ -188,6 +190,16 @@ async function main(): Promise<void> {
     const context: CommandContext = { state, log, push, asked, broadcast, considerHeadless };
     await readCommands(lines, context);
     await shutdown(log);
+}
+
+/** The push registration, reading who is signed in where from the core at the moment it registers. */
+function pushRegistration(log: ReturnType<typeof createLogger>, device: string): PushRegistration {
+    return new PushRegistration(log, device, send, {
+        server: () => core.session?.serverUrl(),
+        user: () => core.session?.user(),
+        bearer: () => core.token,
+        networkAllowed
+    });
 }
 
 /** The core's questions to the person: `ask` sends one to the app; its `answer` command resolves it from `asked`. */
@@ -535,111 +547,6 @@ async function shutdown(log: ReturnType<typeof createLogger>): Promise<void> {
     log.info("the copy is closed; exiting");
     send({ type: "stopped" });
     process.exit(0);
-}
-
-/**
- * This installation's registration for pushed notifications (ADR 0211).
- *
- * Asked again on every welcome from the server: it is cheap, it is what moves a token to whoever is
- * signed in now, and it is how a key the server had to make again reaches the phone. The answer's key
- * goes straight to the app, which keeps it in the keystore and opens pushes with it while this
- * process is not even running.
- */
-class PushRegistration {
-    token: string | undefined;
-    private registered: { token: string; userId: string } | undefined;
-    private last: { delivering: boolean; error?: string } | undefined;
-    private busy = false;
-    private saidNoToken = false;
-
-    constructor(
-        private readonly log: ReturnType<typeof createLogger>,
-        private readonly device: string,
-        private readonly tell: (message: Record<string, unknown>) => void
-    ) {}
-
-    status(): { available: boolean; registered: boolean; delivering: boolean | null; error?: string } {
-        return {
-            available: this.token !== undefined,
-            registered: this.registered !== undefined,
-            delivering: this.last?.delivering ?? null,
-            ...(this.last?.error && { error: this.last.error })
-        };
-    }
-
-    /**
-     * Where and as whom to register now, or undefined when not now: no token, no network allowed,
-     * not signed in yet, a registration already running, or this token already registered for this user.
-     */
-    private target(): { server: string; user: User; bearer: string } | undefined {
-        const server = core.session?.serverUrl();
-        const user = core.session?.user();
-        const bearer = core.token;
-        if (!this.token) {
-            // No FCM token is not a failure of this call: a build without google-services.json has
-            // no Firebase, so there is nothing to register (ADR 0211). Said once, not per welcome.
-            if (!this.saidNoToken) {
-                this.saidNoToken = true;
-                this.log.info("not registering for pushed notifications: this build has no Firebase token");
-            }
-            return undefined;
-        }
-        if (!networkAllowed()) {
-            // Off the screen on a metered connection: tried again at the next welcome (ADR 0211).
-            return undefined;
-        }
-        if (!server || !user || !bearer || this.busy) {
-            this.log.debug(
-                { server: Boolean(server), user: Boolean(user), bearer: Boolean(bearer) },
-                "not registering for pushed notifications yet"
-            );
-            return undefined;
-        }
-        if (this.registered?.token === this.token && this.registered.userId === user.id) {
-            return undefined;
-        }
-        return { server, user, bearer };
-    }
-
-    async register(): Promise<void> {
-        const target = this.target();
-        if (!target || !this.token) {
-            return;
-        }
-        const { server, user, bearer } = target;
-        this.busy = true;
-        try {
-            const response = await fetch(new URL(routeUrl("pushDevicesCreate"), server), {
-                method: "POST",
-                headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-                body: JSON.stringify({ platform: "android", token: this.token, label: this.device }),
-                signal: AbortSignal.timeout(15_000)
-            });
-            if (!response.ok) {
-                // A server older than push answers 404, which is its way of saying it has none.
-                this.last = {
-                    delivering: false,
-                    error:
-                        response.status === 404 ? "This server cannot push notifications." : `HTTP ${response.status}`
-                };
-                this.log.warn({ status: response.status }, "the push registration was refused");
-                return;
-            }
-            const answer = (await response.json()) as {
-                key: { id: string; secret: string };
-                delivering: boolean;
-            };
-            this.registered = { token: this.token, userId: user.id };
-            this.last = { delivering: answer.delivering };
-            this.tell({ type: "push-key", userId: user.id, key: answer.key, delivering: answer.delivering });
-            this.log.info({ delivering: answer.delivering }, "registered for pushed notifications");
-        } catch (error) {
-            this.last = { delivering: false, error: "Could not reach the server." };
-            this.log.warn({ err: error }, "could not register for pushed notifications");
-        } finally {
-            this.busy = false;
-        }
-    }
 }
 
 main().catch((error: unknown) => {

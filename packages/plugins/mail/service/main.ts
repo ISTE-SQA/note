@@ -217,13 +217,8 @@ const rpc = serveRpc({
          * the sort of unasked-for line that decision is about.
          */
         importHistory: async (envelope: PluginRpcEnvelope) => {
-            const container = await service.client.getContainer(envelope.containerId);
-            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
-            if (!accountId) {
-                throw new Error("That container is not inside a mail account");
-            }
-            const account = await service.client.getContainer(accountId);
-            if (imports.isRunning(accountId)) {
+            const account = await accountAbove(envelope.containerId);
+            if (imports.isRunning(account.id)) {
                 return { message: `${account.title} is already being imported` };
             }
             startImport(account);
@@ -238,22 +233,17 @@ const rpc = serveRpc({
          * beginning.
          */
         stopImport: async (envelope: PluginRpcEnvelope) => {
-            const container = await service.client.getContainer(envelope.containerId);
-            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
-            const stopped = accountId ? imports.cancel(accountId) : false;
+            const stopped = imports.cancel((await accountAbove(envelope.containerId)).id);
             return { stopped, message: stopped ? "Stopping after the page in flight" : "Nothing is being imported" };
         },
 
         /** "Check for new mail now", from the folder view's refresh button. */
         refresh: async (envelope: PluginRpcEnvelope) => {
-            const container = await service.client.getContainer(envelope.containerId);
             // A folder's account is what actually gets read: IMAP connections are per account, and
             // one folder's worth of work is not worth a second connection.
-            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
-            if (accountId) {
-                mirror ??= new MailMirror({ client: service.client, logger });
-                await mirror.syncAccount(accountId);
-            }
+            const account = await accountAbove(envelope.containerId);
+            mirror ??= new MailMirror({ client: service.client, logger });
+            await mirror.syncAccount(account.id);
             return { refreshed: true };
         },
 
@@ -307,6 +297,16 @@ const rpc = serveRpc({
 
 await rpc.listening;
 logger.info(`listening for platform calls on ${port}`);
+
+/**
+ * The account an action on `containerId` is about: the account itself, or the one above a folder or
+ * conversation — walked to a `mail-account`, never the parent taken on trust. A folder's config is
+ * written by anybody with `edit` on it, so a parent read as an account connected to whatever server a
+ * grantee wrote there (security review 2026-12-14, M5). Throws when there is no account above it.
+ */
+async function accountAbove(containerId: string): Promise<Container> {
+    return ancestorOfType(context, await service.client.getContainer(containerId), "mail-account");
+}
 
 /**
  * Starts the whole-history import for one account, unless one is already running (ADR 0027).

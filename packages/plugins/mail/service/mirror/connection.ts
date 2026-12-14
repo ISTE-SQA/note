@@ -11,12 +11,23 @@ import { readSettings, type MailAccountSettings, type MailProvider } from "../pr
  * A module of its own because the pass, the import, a move and a draft save all start here.
  */
 
-/** The account's container and its settings, read with its secrets; not yet checked for being configured. */
+/**
+ * The account's container and its settings, read with its secrets; not yet checked for being configured.
+ *
+ * **Throws for a container that is not a `mail-account`.** Every connection this plugin makes starts
+ * here, and only an account's config is the owner's alone (it declares a secret); a folder's is
+ * written by anybody with `edit` on it. Read as an account, a folder given `host`, `port` and
+ * `username` had the service mirror a server the grantee chose into the owner's tree, firing
+ * `mail.received` as the owner (security review 2026-12-14, M5).
+ */
 export async function accountSettings(
     client: PluginServiceClient,
     accountId: string
 ): Promise<{ account: Container; settings: MailAccountSettings }> {
     const account = await client.getContainer(accountId);
+    if (account.type !== "mail-account") {
+        throw new Error(`${accountId} is not a mail account`);
+    }
     const secrets = await client.getSecrets(accountId);
     return { account, settings: readSettings(configOf(account), secrets) };
 }

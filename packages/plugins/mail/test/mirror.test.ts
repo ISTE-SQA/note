@@ -258,6 +258,34 @@ function fakeJob(stopAfter = Number.POSITIVE_INFINITY) {
 }
 
 describe("mirroring a mailbox", () => {
+    it("never reads a folder as an account, whatever its config says", async () => {
+        // Security review 2026-12-14, M5: `refresh` took a thread's parent as its account, and a
+        // folder's config is written at `edit` — so a grantee's IMAP server was mirrored as the owner.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const folder = platform.make({
+            type: "mail-folder",
+            parentId: account.id,
+            title: "Shared",
+            config: { host: "imap.grantee.test", port: 143, username: "grantee", path: "INBOX" }
+        });
+        const { provider } = fakeProvider([message(1, "Written by the grantee")]);
+        const connected: string[] = [];
+        const mirror = new MailMirror({
+            client: platform.client,
+            logger: silent,
+            connect: (settings) => {
+                connected.push(settings.host);
+                return provider;
+            }
+        });
+
+        await expect(mirror.syncAccount(folder.id)).rejects.toThrow(/not a mail account/);
+        await expect(mirror.importHistory(folder.id, fakeJob())).rejects.toThrow(/not a mail account/);
+        expect(connected).toEqual([]);
+        expect(ofType(platform, "mail-message")).toHaveLength(0);
+    });
+
     it("puts a mail nobody has answered into a conversation of its own, and writes the body", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

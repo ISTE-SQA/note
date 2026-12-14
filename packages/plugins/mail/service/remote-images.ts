@@ -227,10 +227,14 @@ export async function loadImages(
     // pictures were worth loading. The stored files are what the reader draws from, and this is
     // what says the question was asked and answered — including for the images that failed,
     // which must not turn into a bar that reappears for ever.
+    //
+    // Read again before it is written: the images took seconds, and the message read at the top may
+    // since have been marked read — writing that copy back would make the mail unread again, and no
+    // flag pass would ever notice, because the server's flags have not moved.
     if (images.length > 0) {
-        const config = (container.config as Record<string, unknown> | null) ?? {};
-        await context.client.updateContainer(container.id, {
-            config: { ...config, imagesLoaded: true }
+        const current = await context.client.getContainer(container.id);
+        await context.client.updateContainer(current.id, {
+            config: { ...configOf(current), imagesLoaded: true }
         });
     }
     return { images };

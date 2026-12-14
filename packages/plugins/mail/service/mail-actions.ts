@@ -1,8 +1,5 @@
-import { configOf, type Container, type PluginRpcEnvelope } from "@note/protocol";
-import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
+import { configOf, type PluginRpcEnvelope } from "@note/protocol";
 import type { MailContext } from "./context.js";
-import { ImapMailProvider } from "./imap.js";
-import { readSettings } from "./provider.js";
 import { ancestorOfType, mailsOf } from "./tree.js";
 
 /**
@@ -10,46 +7,6 @@ import { ancestorOfType, mailsOf } from "./tree.js";
  * read, or moves it — Delete, Junk, Not junk (ADR 0164). A module of its own because both act on the
  * server first and on our copy after, and both have to find each mail's own upstream mailbox.
  */
-
-/**
- * The flagged mail grouped by the mailbox each was read from, `fallback` for one mirrored before that
- * was recorded; `upstream` is the mail that has a mailbox, in order, and a mail with none is left out.
- */
-function uidsByUpstreamPath(
-    flagged: Container[],
-    fallback: unknown
-): { byPath: Map<string, number[]>; upstream: Container[] } {
-    const byPath = new Map<string, number[]>();
-    const upstream: Container[] = [];
-    for (const message of flagged) {
-        const path = configOf(message).path ?? fallback;
-        if (typeof path !== "string" || !path) {
-            continue;
-        }
-        byPath.set(path, [...(byPath.get(path) ?? []), configOf(message).uid as number]);
-        upstream.push(message);
-    }
-    return { byPath, upstream };
-}
-
-/** Each conversation's row counted again from what is in it (ADR 0027); an id no longer a thread is skipped. */
-async function recountThreads(context: MailContext, threadIds: Iterable<string>): Promise<void> {
-    for (const threadId of threadIds) {
-        const thread = await context.client.findContainer(threadId);
-        if (thread?.type !== "mail-thread") {
-            continue;
-        }
-        const children: Container[] = [];
-        for await (const child of context.client.iterateChildren(threadId)) {
-            children.push(child);
-        }
-        const summary = summarise(children);
-        await context.client.updateContainer(threadId, {
-            config: withSummary(thread, summary),
-            ...threadDates(summary)
-        });
-    }
-}
 
 /**
  * Delete, Junk and Not junk, on one mail or a whole conversation (ADR 0164).
@@ -131,7 +88,7 @@ export async function markRead(context: MailContext, envelope: PluginRpcEnvelope
     }
 
     /**
-     * Grouped by the folder each message came *from*, which is not the folder it sits in.
+     * Grouped, upstream, by the folder each message came *from*, which is not the folder it sits in.
      *
      * A conversation is account-wide (ADR 0027): the reply you sent is filed by the server in
      * `Sent` and lives here inside the thread in `INBOX`, so its uid belongs to a mailbox its
@@ -140,41 +97,15 @@ export async function markRead(context: MailContext, envelope: PluginRpcEnvelope
      *
      * The path each message was mirrored from is on the message. The folder above is the
      * fallback for anything mirrored before it was.
+     *
+     * The local write is the mirror's, under the account's lock (`mirror/reading.ts`): a flag pass
+     * that read the mail unread just before the store would otherwise write that back over it.
      */
     const folder = await ancestorOfType(context, target, "mail-folder");
-    const { byPath, upstream } = uidsByUpstreamPath(flagged, configOf(folder).path);
-    if (byPath.size === 0) {
-        throw new Error("That folder has no upstream path");
-    }
-
     const account = await ancestorOfType(context, folder, "mail-account");
-    const secrets = await context.client.getSecrets(account.id);
-    const settings = readSettings(configOf(account), secrets);
-    const provider = new ImapMailProvider(settings);
-    try {
-        for (const [path, uids] of byPath) {
-            await provider.markSeen(path, uids);
-        }
-    } finally {
-        await provider.close();
-    }
-
-    // Only the ones the server was actually told about: a mail we call read and the server
-    // still calls new is the one state nothing will ever correct, because nothing will ever
-    // tell us about it again.
-    const touched = new Set<string>();
-    for (const message of upstream) {
-        await context.client.updateContainer(message.id, {
-            config: { ...configOf(message), seen: true }
-        });
-        if (message.parentId) {
-            touched.add(message.parentId);
-        }
-    }
-    // The row each conversation draws goes with it (ADR 0027): a folder listing reads
-    // `summary.unread` rather than counting, so a thread whose last unread mail has just been
-    // read here would otherwise stay bold in the list beside it.
-    await recountThreads(context, touched);
-    context.logger.info(`marked ${upstream.length} message(s) read in ${[...byPath.keys()].join(", ")}`);
-    return { read: upstream.length };
+    const fallback = configOf(folder).path;
+    const read = await context
+        .mirror()
+        .markRead(account.id, flagged, typeof fallback === "string" ? fallback : undefined);
+    return { read };
 }

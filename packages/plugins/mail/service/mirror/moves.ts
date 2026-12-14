@@ -21,7 +21,7 @@ const onlyTheOwnerExpunges = "Only the account's owner can delete mail for good"
  * Mail by the mailbox it was read from — `fallbackPath` for one with none recorded — leaving out mail
  * with no mailbox or no uid on the server; each group in the order given.
  */
-function groupByUpstreamPath(messages: Container[], fallbackPath: string | undefined): Map<string, Container[]> {
+export function groupByUpstreamPath(messages: Container[], fallbackPath: string | undefined): Map<string, Container[]> {
     const byPath = new Map<string, Container[]>();
     for (const message of messages) {
         const path = textAt(message, "path") ?? fallbackPath;

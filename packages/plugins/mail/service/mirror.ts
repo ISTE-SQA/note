@@ -22,6 +22,7 @@ import { syncFolder } from "./mirror/folder-pass.js";
 import { importAccountHistory } from "./mirror/history.js";
 import { mendAccount } from "./mirror/mending.js";
 import { emptyMailboxUpstream, moveMailUpstream } from "./mirror/moves.js";
+import { markReadUpstream } from "./mirror/reading.js";
 
 /**
  * Mirroring a mailbox into the tree: account → folder → conversation → message, all of them
@@ -141,7 +142,13 @@ export class MailMirror {
         if (running) {
             return running;
         }
-        const pass = this.readAccount(accountId).finally(() => this.running.delete(accountId));
+        // Only its own entry is cleared: work chained on behind it (`exclusive`) has replaced it in the
+        // map, and deleting that would let the next poll start while the work still runs.
+        const pass: Promise<void> = this.readAccount(accountId).finally(() => {
+            if (this.running.get(accountId) === pass) {
+                this.running.delete(accountId);
+            }
+        });
         this.running.set(accountId, pass);
         return pass;
     }
@@ -323,7 +330,8 @@ export class MailMirror {
 
     /**
      * `work`, once whatever is running on this account has finished — and holding the account until it
-     * has. What a search click, a draft save and a Delete all go through, for the reason two passes do.
+     * has. What a search click, a draft save, a Delete and a read all go through, for the reason two
+     * passes do.
      *
      * **Chained onto whatever is running, and published synchronously.** Awaiting the previous pass and
      * then registering would leave a gap of one microtask in which a poll sees an idle account, starts,
@@ -373,6 +381,14 @@ export class MailMirror {
         actingUserId?: string
     ): Promise<number> {
         return moveMailUpstream(this.context, accountId, messages, to, fallbackPath, actingUserId);
+    }
+
+    /**
+     * Mail marked read on the server, then here under the account's lock, so a flag pass that read it
+     * unread a moment before cannot write that back over it: see {@link markReadUpstream}.
+     */
+    markRead(accountId: string, messages: Container[], fallbackPath?: string): Promise<number> {
+        return markReadUpstream(this.context, accountId, messages, fallbackPath);
     }
 
     /** Empty Trash, or Junk (ADR 0164), the account owner's alone: see {@link emptyMailboxUpstream}. */

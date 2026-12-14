@@ -114,7 +114,8 @@ export async function syncFlags(
          * this. A server without it answers with the whole window every pass, and comparing that
          * against the containers would mean listing them — which is exactly the cost the lazy
          * index removed. So the window is hashed, and a pass whose hash matches the stored one
-         * knows that nothing has moved without looking at a single container.
+         * knows that nothing has moved without looking at a single container — which holds because
+         * the one other writer of `seen`, a read here, drops the stored hash (`reading.ts`).
          */
         const digest = digestOf(read.seen);
         const changed = digest !== textAt(current, "flagDigest");
@@ -156,16 +157,33 @@ async function applySeen(
         if (!message) {
             continue;
         }
-        const config = configOf(message);
-        if (config.seen === seen) {
+        if (configOf(message).seen === seen) {
             continue;
         }
         // Both directions. A mail marked unread again in another client is unread here,
         // which is the half a "mark it read here too" implementation quietly leaves out.
-        await ctx.deps.client.updateContainer(message.id, { config: { ...config, seen } });
-        if (message.parentId) {
-            touched.add(message.parentId);
+        const written = await writeSeen(ctx, message, seen);
+        if (written?.parentId) {
+            touched.add(written.parentId);
         }
     }
     await ctx.filer.resummarise(touched);
+}
+
+/**
+ * `seen` written onto one mail as it stands **now**, not as the index listed it; answers the mail, or
+ * nothing when it is gone or already says `seen`.
+ *
+ * The index was listed earlier in the pass, and writing its whole config back would undo whatever
+ * reached the mail since — remote images loaded, a field another writer set. Read again first, so
+ * only `seen` changes. A read here, which is the other writer of `seen`, cannot land in between: it
+ * writes under the account's lock (`reading.ts`), which this pass holds.
+ */
+async function writeSeen(ctx: MirrorContext, message: Container, seen: boolean): Promise<Container | undefined> {
+    const current = await ctx.deps.client.findContainer(message.id);
+    if (!current || current.deletedAt || configOf(current).seen === seen) {
+        return undefined;
+    }
+    await ctx.deps.client.updateContainer(current.id, { config: { ...configOf(current), seen } });
+    return current;
 }

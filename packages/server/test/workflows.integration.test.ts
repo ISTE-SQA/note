@@ -1639,24 +1639,30 @@ describe("a notification is sent as its workflow (ADR 0053)", () => {
         await app.server.notifications.setMutes(owner.id, []);
     });
 
-    it("names the workflow as the source, and a mute on it silences that workflow only", async () => {
-        const noisyTitle = `${prefix}-noisy`;
-        const quietTitle = `${prefix}-quiet`;
-        const noisy = await tell(noisyTitle);
-        const quiet = await tell(quietTitle);
+    // Two runs that notify, and `jobs.idle()` waits out each one's held push (`PUSH_GRACE_MS`, 3 s),
+    // so this is about seven seconds on a quiet machine: past vitest's default of five.
+    it(
+        "names the workflow as the source, and a mute on it silences that workflow only",
+        { timeout: 30_000 },
+        async () => {
+            const noisyTitle = `${prefix}-noisy`;
+            const quietTitle = `${prefix}-quiet`;
+            const noisy = await tell(noisyTitle);
+            const quiet = await tell(quietTitle);
 
-        await run(noisy);
-        const [first] = await received(noisyTitle);
-        expect(first?.source).toBe(`workflow:${noisy}`);
+            await run(noisy);
+            const [first] = await received(noisyTitle);
+            expect(first?.source).toBe(`workflow:${noisy}`);
 
-        await app.server.notifications.setMutes(owner.id, [{ source: `workflow:${noisy}`, kind: "*" }]);
-        const muted = await run(noisy);
-        // The run is not the thing that was muted: it finishes, and the step says it did its part.
-        expect(muted.state).toBe("done");
-        expect(muted.nodes.find((entry) => entry.nodeId === "n")?.state).toBe("done");
-        expect(await received(noisyTitle)).toHaveLength(1);
+            await app.server.notifications.setMutes(owner.id, [{ source: `workflow:${noisy}`, kind: "*" }]);
+            const muted = await run(noisy);
+            // The run is not the thing that was muted: it finishes, and the step says it did its part.
+            expect(muted.state).toBe("done");
+            expect(muted.nodes.find((entry) => entry.nodeId === "n")?.state).toBe("done");
+            expect(await received(noisyTitle)).toHaveLength(1);
 
-        await run(quiet);
-        expect((await received(quietTitle)).map((row) => row.source)).toEqual([`workflow:${quiet}`]);
-    });
+            await run(quiet);
+            expect((await received(quietTitle)).map((row) => row.source)).toEqual([`workflow:${quiet}`]);
+        }
+    );
 });

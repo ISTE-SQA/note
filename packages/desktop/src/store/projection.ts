@@ -293,7 +293,15 @@ export class Projection {
          * an *older* queued write over a newer one: a folder made and named offline, then renamed,
          * came back under its first name.
          */
-        const containers = options.asserted ? described : batchWithPendingEdits(described, this.pendingEdits());
+        /*
+         * And a row this machine asserts goes in **without its `rev`**: it was built from whatever
+         * answer was to hand, which may be older than the row held, and the edit it carries is newer
+         * than both. Without one it is never refused as older (`projection/writes.ts`), and the
+         * held `rev` stays for the server's own rows to be compared against.
+         */
+        const containers = options.asserted
+            ? described.map(({ rev: _rev, ...row }) => row)
+            : batchWithPendingEdits(described, this.pendingEdits());
         /*
          * **In batches, and one at a time only when a batch would not go in.**
          *

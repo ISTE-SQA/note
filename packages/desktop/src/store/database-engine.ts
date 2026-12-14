@@ -98,6 +98,9 @@ create table if not exists container_blob_listed (container_id uuid primary key)
 -- meaning "not known yet", which is exactly what a container that has never been re-sent should say.
 alter table container add column if not exists source_created_at timestamptz;
 alter table container add column if not exists source_updated_at timestamptz;
+-- The row's place on the instance's clock (2026-12-14), so an older row arriving after a newer one is
+-- refused (projection/writes.ts). Empty until a row is sent again, which reads as "take the next one".
+alter table container add column if not exists rev bigint;
 -- A level's page in its own order, without sorting the level (2026-11-21): what the server's
 -- container_parent_sort_idx is for. A chat room's newest fifty, its drafts and a mail folder by date
 -- read the whole room or folder without them, which is 0.5 s a listing on a phone after waking.

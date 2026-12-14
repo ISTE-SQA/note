@@ -73,7 +73,9 @@ function containerValues(container: Container): unknown[] {
         // columns — which reads as "this is from here", the honest answer in both cases.
         container.sourceCreatedAt ?? null,
         container.sourceUpdatedAt ?? null,
-        container.deletedAt
+        container.deletedAt,
+        // Null from a platform older than the field, and from a row this machine is asserting.
+        container.rev ?? null
     ];
 }
 
@@ -102,13 +104,27 @@ const unchangedContainer = `(container.parent_id, container.type, container.plug
                     container.color, container.owner_id, container.sort_key, container.config, container.link_to,
                     container.has_children, container.permission, container.complete, container.created_at,
                     container.updated_at, container.source_created_at, container.source_updated_at,
-                    container.deleted_at)
+                    container.deleted_at, container.rev)
                    is distinct from
                    (excluded.parent_id, excluded.type, excluded.plugin_id, excluded.title, excluded.icon,
                     excluded.color, excluded.owner_id, excluded.sort_key, excluded.config, excluded.link_to,
                     excluded.has_children, excluded.permission, true, excluded.created_at,
                     excluded.updated_at, excluded.source_created_at, excluded.source_updated_at,
-                    excluded.deleted_at)`;
+                    excluded.deleted_at, coalesce(excluded.rev, container.rev))`;
+
+/**
+ * And the other condition: **never an older row over a newer one** (2026-12-14).
+ *
+ * Rows arrive out of order. A catch-up page read before a change can be delivered after that
+ * change's live frame, and the walk's listings and the permission refresh's batch reads race the
+ * push — so a copy that took rows as they came put the older one back, and kept it until the row
+ * next changed, answering the windows with it all the while. `rev` is the row's place on the
+ * instance's clock (`containerSchema.rev`), so a row whose `rev` is lower than the one held is
+ * refused. An equal one is taken: a grant or a child arriving does not move `rev`, and the later
+ * answer is the one with the reader's current `permission` and `hasChildren`. A row without one — an
+ * older server, a row this machine asserts — is taken as it always was, and keeps the held `rev`.
+ */
+const notOlder = "(excluded.rev is null or container.rev is null or excluded.rev >= container.rev)";
 
 /**
  * A container the server described in full, written as one.
@@ -122,9 +138,9 @@ export async function writeRow(db: LocalDatabase, container: Container): Promise
         `insert into container (
                  id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
                  link_to, has_children, permission, complete, created_at, updated_at,
-                 source_created_at, source_updated_at, deleted_at
+                 source_created_at, source_updated_at, deleted_at, rev
              )
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16, $17, $18)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16, $17, $18, $19)
              on conflict (id) do update set
                 parent_id = excluded.parent_id,
                 type = excluded.type,
@@ -143,8 +159,9 @@ export async function writeRow(db: LocalDatabase, container: Container): Promise
                 updated_at = excluded.updated_at,
                 source_created_at = excluded.source_created_at,
                 source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at
-             where ${unchangedContainer}`,
+                deleted_at = excluded.deleted_at,
+                rev = coalesce(excluded.rev, container.rev)
+             where ${notOlder} and ${unchangedContainer}`,
         containerValues(container)
     );
 }
@@ -170,7 +187,7 @@ export async function writeRows(db: LocalDatabase, containers: readonly Containe
         `insert into container (
                  id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
                  link_to, has_children, permission, complete, created_at, updated_at,
-                 source_created_at, source_updated_at, deleted_at
+                 source_created_at, source_updated_at, deleted_at, rev
              )
              values ${tuples.join(", ")}
              on conflict (id) do update set
@@ -191,8 +208,9 @@ export async function writeRows(db: LocalDatabase, containers: readonly Containe
                 updated_at = excluded.updated_at,
                 source_created_at = excluded.source_created_at,
                 source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at
-             where ${unchangedContainer}`,
+                deleted_at = excluded.deleted_at,
+                rev = coalesce(excluded.rev, container.rev)
+             where ${notOlder} and ${unchangedContainer}`,
         params
     );
 }

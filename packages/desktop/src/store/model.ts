@@ -65,6 +65,8 @@ interface ContainerRow {
     source_created_at: Date | string | null;
     source_updated_at: Date | string | null;
     deleted_at: Date | string | null;
+    /** The row's place on the instance's clock (`bigint`), null where it was never sent one. */
+    rev?: string | number | null;
 }
 
 /** How a listing may be ordered, as `childrenQuerySchema` defines it. */
@@ -714,6 +716,8 @@ function rowToContainer(row: ContainerRow): Container {
         updatedAt: asIso(row.updated_at),
         sourceCreatedAt: row.source_created_at === null ? null : asIso(row.source_created_at),
         sourceUpdatedAt: row.source_updated_at === null ? null : asIso(row.source_updated_at),
-        deletedAt: row.deleted_at === null ? null : asIso(row.deleted_at)
+        deletedAt: row.deleted_at === null ? null : asIso(row.deleted_at),
+        // So a window can tell this answer from an older one too (`containerSchema.rev`).
+        ...(row.rev !== null && row.rev !== undefined && { rev: Number(row.rev) })
     };
 }

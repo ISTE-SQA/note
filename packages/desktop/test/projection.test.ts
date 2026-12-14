@@ -395,6 +395,30 @@ describe("the projection", () => {
     });
 
     /**
+     * **Never an older row over a newer one** (2026-12-14). A catch-up page read before a rename can
+     * arrive after the rename's live frame, and a listing can race the push; the copy put the older
+     * row back and answered the windows with it until the row next changed.
+     */
+    it("refuses a row older than the one it holds, and takes an equal or unnumbered one", async () => {
+        await projection.apply([container({ title: "Renamed", rev: 7 })]);
+        await projection.apply([container({ title: "Before the rename", rev: 6 })]);
+        expect((await rowFor(note))?.title).toBe("Renamed");
+        // Through a listing too, which is the walk's way in.
+        projection.absorb("application/json", json({ items: [container({ title: "Before the rename", rev: 6 })] }));
+        await projection.flush();
+        expect((await rowFor(note))?.title).toBe("Renamed");
+
+        // A grant does not move `rev`, so the same `rev` with a new level is the newer answer.
+        await projection.apply([container({ title: "Renamed", permission: "view", rev: 7 })]);
+        expect((await rowFor(note))?.permission).toBe("view");
+        // An older server's row, or one this machine asserts, is taken — and the held `rev` stays.
+        await projection.apply([container({ title: "Made here", rev: 3 })], { asserted: true });
+        expect(await rowFor(note)).toMatchObject({ title: "Made here", rev: 7 });
+        await projection.apply([container({ title: "Before the rename", rev: 6 })]);
+        expect((await rowFor(note))?.title).toBe("Made here");
+    });
+
+    /**
      * **A long write lets the rest of the process in between its statements** (2026-09-16).
      *
      * PGlite resolves a query without ever giving the event loop a turn, so a copy's worth of

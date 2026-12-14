@@ -21,7 +21,9 @@ import { checkForm, commands, draftForm, formSteps } from "./forms/agent.js";
  *   what it does, and its draft goes — unless the server answered with something to read ("User not
  *   found"), when it stays to be corrected, or more was written after it, which stays as a message.
  * - **`formAction`** presses something inside the form ("Add a choice"), checked against the stored
- *   view as a press in a message is checked against its stored blocks.
+ *   view as a press in a message is checked against its stored blocks. The stored view is only one
+ *   this service sealed when the app sent it (`forms/sealed-form.ts`): a draft's `config` is anybody's
+ *   with `edit` on the room, and the press goes to the app the view names, as the owner.
  * - **`submitForm`** submits it. The values come from the window that showed them, and only fields the
  *   stored view has are sent (`viewState`): what is submitted is what somebody was shown.
  *
@@ -58,6 +60,11 @@ interface FormClient {
 export interface FormDeps {
     client: FormClient;
     logger: Logger;
+    /**
+     * The key a stored form is sealed with (`forms/sealed-form.ts`): this service's own token, which
+     * nothing that writes drafts holds. A press and a submit act only on a form sealed with it.
+     */
+    key: string;
     /** The server container above a room or a draft. */
     serverOf(containerId: string): Promise<Container>;
     connect(server: Container): Promise<FormSource>;

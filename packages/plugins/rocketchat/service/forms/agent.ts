@@ -20,6 +20,7 @@ import { checkAnswers, readKnownForm, stepsNeeded } from "../../src/lib/surface/
 import { record } from "../../src/lib/uikit.js";
 import type { FormContext } from "../forms.js";
 import { draftIn, placeOf, pressOn, runCommand } from "./gestures.js";
+import { formLine, sealedFormOf } from "./sealed-form.js";
 
 /** What `checked` answers when the agent's form can be drafted. */
 interface CheckedForm {
@@ -110,7 +111,7 @@ export async function commands(ctx: FormContext, envelope: PluginRpcEnvelope): P
             "same and, as `presses`, the stepsNeeded checkForm listed — one call, one approval, and " +
             "the form is complete on the server. Name fields as listed (blockId/actionId) or by " +
             "label; a numbered row (poll/option-0, poll/option-1, …) takes one list under its name. " +
-            "rocketchat.formSteps presses more in a draft that exists. The person opens it and " +
+            "rocketchat.formSteps presses more in a draft that exists, given its command line. The person opens it and " +
             "submits. A command with no form is a message whose content is the command line."
     };
 }
@@ -190,18 +191,74 @@ async function writeFormDraft(
     return made.id;
 }
 
-/** `rocketchat.formSteps`: the steps in a form draft, its arguments checked first. */
+/** The arguments `rocketchat.formSteps` takes; anything else is refused rather than ignored. */
+const STEPS_ARGUMENTS = ["draftId", "command", "presses"];
+
+/**
+ * `rocketchat.formSteps`: the steps in a form draft, its arguments checked first — among them
+ * `command`, which must name what the draft's form is (`notTheDraftsCommand`), so the approval
+ * question, which shows the arguments, says what will run (security review 2026-12-14, M15).
+ */
 export async function formSteps(ctx: FormContext, envelope: PluginRpcEnvelope): Promise<Record<string, unknown>> {
     const payload = (envelope.payload ?? {}) as Record<string, unknown>;
-    const unknown = Object.keys(payload).filter((key) => key !== "draftId" && key !== "presses");
+    const unknown = Object.keys(payload).filter((key) => !STEPS_ARGUMENTS.includes(key));
     if (unknown.length > 0) {
         return {
             refused:
                 `Unknown argument${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}. This takes ` +
-                '`draftId` and `presses`: ["Add a choice", { "control": "config/mode", "value": "single" }].'
+                "`draftId`, `command` (the draft's command line) and `presses`: " +
+                '["Add a choice", { "control": "config/mode", "value": "single" }].'
         };
     }
-    return steps(ctx, envelope, payload.draftId, payload.presses);
+    const draft = await draftIn(ctx, envelope, payload.draftId);
+    if (typeof draft === "string") {
+        return { refused: draft };
+    }
+    const why = notTheDraftsCommand(ctx, draft, payload.command);
+    if (why) {
+        return { refused: why };
+    }
+    return steps(ctx, envelope, draft.id, payload.presses);
+}
+
+/**
+ * What a form draft is, in the words `rocketchat.formSteps` is asked to repeat: the command line its
+ * open form was opened with — the title, for a form a button in a message opened — or, before it is
+ * open, the line {@link openStep} will run. Empty for a draft that is no form.
+ */
+function draftsCommand(ctx: FormContext, draft: Container): string {
+    const form = sealedFormOf(ctx.deps.key, draft.id, configOf(draft));
+    if (form) {
+        return formLine(form) ?? form.view.title?.text ?? "";
+    }
+    return lineToOpen(draft) ?? "";
+}
+
+/**
+ * Why `given` may not stand for the draft's command in the approval question, or undefined when it
+ * names it: the same line, with or without its slash. A draft that is no form passes, for `steps` to
+ * say so.
+ */
+function notTheDraftsCommand(ctx: FormContext, draft: Container, given: unknown): string | undefined {
+    const expected = draftsCommand(ctx, draft).trim();
+    const typed = typeof given === "string" ? given.trim() : "";
+    if (!expected || typed === expected || `/${typed}` === expected) {
+        return undefined;
+    }
+    return (
+        `That draft's form is ${JSON.stringify(expected)}, not ${JSON.stringify(typed)}. Pass it as \`command\`, ` +
+        "so the person approving sees what will run."
+    );
+}
+
+/**
+ * The command line that opens a draft's form: the one `rocketchat.draftForm` wrote, or — for a form
+ * that is not sealed (`sealed-form.ts`) — the one its stored form says, run again so the app's own
+ * form, sealed, takes its place. Checked by {@link notAnAppsForm} before it runs.
+ */
+function lineToOpen(draft: Container): string | undefined {
+    const stored = readForm(configOf(draft));
+    return configText(draft, "command") || (stored ? formLine(stored) : undefined);
 }
 
 /** How a step that did not work ends `steps`: the reason, what was done, and the form as it stands. */
@@ -230,13 +287,14 @@ async function steps(
         done,
         ...(await formState(ctx, draft.id))
     });
-    if (readForm(configOf(draft)) && presses.length === 0) {
+    const isOpen = (): boolean => sealedFormOf(ctx.deps.key, draft.id, configOf(draft)) !== undefined;
+    if (isOpen() && presses.length === 0) {
         return {
             refused: "The form is open already and no presses were given, so there is nothing to do.",
             ...(await formState(ctx, draft.id))
         };
     }
-    if (!readForm(configOf(draft))) {
+    if (!isOpen()) {
         const ended = await openStep(ctx, envelope, draft, done, stop);
         if (ended) {
             return ended;
@@ -264,9 +322,12 @@ async function openStep(
     done: string[],
     stop: StopStep
 ): Promise<Record<string, unknown> | undefined> {
-    const line = configText(draft, "command");
+    const line = lineToOpen(draft);
     if (!line) {
-        return { refused: "That draft is not a form. Draft one with rocketchat.draftForm." };
+        return {
+            refused:
+                "That draft is not a form, or not one that can be opened again. Draft one with rocketchat.draftForm."
+        };
     }
     const why = await notAnAppsForm(ctx, envelope, line);
     if (why) {
@@ -317,7 +378,7 @@ async function pressStep(
     const step = typeof raw === "string" ? { control: raw } : record(raw);
     const control = typeof step?.control === "string" ? step.control : "";
     const value = typeof step?.value === "string" ? step.value : undefined;
-    const form = readForm(configOf(draft));
+    const form = sealedFormOf(ctx.deps.key, draft.id, configOf(draft));
     if (!form) {
         return stop("The form is not open any more.");
     }
@@ -352,7 +413,7 @@ async function formState(ctx: FormContext, draftId: string): Promise<Record<stri
         ctx.deps.logger.warn("could not read a form draft back for the agent", error);
         return undefined;
     });
-    const form = draft ? readForm(configOf(draft)) : undefined;
+    const form = draft ? sealedFormOf(ctx.deps.key, draft.id, configOf(draft)) : undefined;
     if (!draft || !form) {
         return {};
     }

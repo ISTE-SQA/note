@@ -110,6 +110,7 @@ function world(options: {
             }
         },
         logger: { debug() {}, info() {}, warn() {}, error() {} },
+        key: "service-token",
         serverOf: async () => store.get("server")!,
         connect: async () => source,
         echo: async (_server, room) => {
@@ -288,6 +289,105 @@ describe("inside the form", () => {
     });
 });
 
+/** Keys sorted backwards at every depth: what `jsonb` may hand back for what was written. */
+function reordered(value: unknown): unknown {
+    if (Array.isArray(value)) {
+        return value.map(reordered);
+    }
+    if (value && typeof value === "object") {
+        return Object.fromEntries(
+            Object.keys(value)
+                .sort()
+                .reverse()
+                .map((key) => [key, reordered((value as Record<string, unknown>)[key])])
+        );
+    }
+    return value;
+}
+
+describe("only a form the app opened here is pressed or submitted (review 2026-12-14, H4)", () => {
+    async function opened() {
+        const made = world({ opens: true });
+        await made.handlers.runCommand(made.envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        return made;
+    }
+
+    /** The draft's config with its `form` changed by `change`, as a grantee with `edit` could write it. */
+    function forge(store: Map<string, Container>, id: string, change: (form: Record<string, unknown>) => void): void {
+        const config = structuredClone(store.get(id)!.config) as Record<string, unknown>;
+        change(config.form as Record<string, unknown>);
+        store.set(id, { ...store.get(id)!, config } as Container);
+    }
+
+    it("refuses a form whose app, view or controls somebody rewrote, and tells no app anything", async () => {
+        const changes: ((form: Record<string, unknown>) => void)[] = [
+            (form) => ((form.view as Record<string, unknown>).appId = "another-app"),
+            (form) => ((form.view as Record<string, unknown>).id = "another-view"),
+            (form) => {
+                const blocks = (form.view as { blocks: Record<string, unknown>[] }).blocks;
+                blocks.push({ type: "actions", appId: "another-app", blockId: "x", elements: [] });
+            },
+            (form) => delete form.seal
+        ];
+        for (const change of changes) {
+            const { store, calls, handlers, envelope } = await opened();
+            forge(store, "draft", change);
+            const pressed = await handlers.formAction(
+                envelope({ draftId: "draft", blockId: "config", actionId: "addChoice", value: "3" })
+            );
+            const submitted = await handlers.submitForm(envelope({ draftId: "draft", values: {} }));
+            expect(pressed).toEqual({ refused: expect.stringContaining("not the one the app opened here") });
+            expect(submitted).toEqual({ refused: expect.stringContaining("not the one the app opened here") });
+            expect(calls.filter((call) => call.kind !== "run")).toEqual([]);
+        }
+    });
+
+    it("refuses a sealed form copied onto another draft", async () => {
+        const { store, calls, handlers, envelope } = await opened();
+        store.set("other", container("other", "rocketchat-draft", "room", { ...store.get("draft")!.config! }));
+        const answer = await handlers.submitForm(envelope({ draftId: "other", values: {} }));
+        expect(answer).toHaveProperty("refused");
+        expect(calls.some((call) => call.kind === "submit")).toBe(false);
+    });
+
+    it("refuses a form written onto a draft by somebody, though it looks like one an app sent", async () => {
+        const { store, calls, handlers, envelope } = world({});
+        store.set(
+            "draft",
+            container("draft", "rocketchat-draft", "room", {
+                threadId: "",
+                draft: true,
+                form: { view: { ...(recorded.open.view as object), appId: "another-app" }, openedAt: "" }
+            })
+        );
+        expect(readForm(store.get("draft")!.config as Record<string, unknown>)).toBeDefined();
+        expect(await handlers.submitForm(envelope({ draftId: "draft", values: {} }))).toHaveProperty("refused");
+        expect(calls).toEqual([]);
+    });
+
+    it("still submits the app's form after the platform has reordered its keys", async () => {
+        const { store, calls, handlers, envelope } = await opened();
+        const draft = store.get("draft")!;
+        store.set("draft", { ...draft, config: reordered(JSON.parse(JSON.stringify(draft.config))) } as Container);
+        expect(await handlers.submitForm(envelope({ draftId: "draft", values: {} }))).toEqual({ done: true });
+        expect(calls.find((call) => call.kind === "submit")?.request).toMatchObject({ appId: recorded.open.appId });
+    });
+
+    it("seals a form a button in a message opened, and a form an app redrew", async () => {
+        const made = world({ press: () => readAnswer(recorded.addChoice) });
+        const { handlers, store, envelope, calls } = made;
+        const opened = await handlers.draftForPress(store.get("room")!, "", {
+            kind: "view",
+            surface: "modal",
+            view: recorded.open.view
+        });
+        const press = { draftId: opened!.draftId, blockId: "config", actionId: "addChoice", value: "3" };
+        expect(await handlers.formAction(envelope(press))).toEqual({ form: true });
+        expect(await handlers.submitForm(envelope({ draftId: opened!.draftId, values: {} }))).toEqual({ done: true });
+        expect(calls.map((call) => call.kind)).toEqual(["press", "submit"]);
+    });
+});
+
 describe("a form opened from a message", () => {
     it("becomes a draft in the room, in the message's thread", async () => {
         const { store, handlers } = world({});
@@ -413,6 +513,7 @@ describe("the agent's steps in a form draft", () => {
         const answer = (await handlers.formSteps(
             envelope({
                 draftId: drafted.draftId,
+                command: "/poll Friday?",
                 presses: [{ control: "config/mode", value: "Single choice" }, { control: "Add a choice" }]
             })
         )) as { done: string[]; fields: { field: string; value: unknown }[]; waiting?: unknown };
@@ -432,7 +533,9 @@ describe("the agent's steps in a form draft", () => {
     it("stops at a control the form does not have, and never offers the submit", async () => {
         const { handlers, envelope } = world({ opens: true });
         await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
-        const answer = (await handlers.formSteps(envelope({ draftId: "draft", presses: [{ control: "Create" }] }))) as {
+        const answer = (await handlers.formSteps(
+            envelope({ draftId: "draft", command: "/poll Lunch?", presses: [{ control: "Create" }] })
+        )) as {
             refused: string;
             done: string[];
         };
@@ -447,12 +550,66 @@ describe("the agent's steps in a form draft", () => {
         // the form draftForm checked, is refused before anything reaches the server.
         for (const command of ["/topic Hijacked", "/poll Lunch?\n/topic Hijacked"]) {
             store.set("draft", container("draft", "rocketchat-draft", "room", { threadId: "", draft: true, command }));
-            const answer = (await handlers.formSteps(envelope({ draftId: "draft", presses: ["Add a choice"] }))) as {
+            const answer = (await handlers.formSteps(
+                envelope({ draftId: "draft", command, presses: ["Add a choice"] })
+            )) as {
                 refused: string;
             };
             expect(answer.refused).toContain("is not one line naming an app's command");
         }
         expect(calls).toEqual([]);
+    });
+});
+
+describe("the agent's steps name the command they run (review 2026-12-14, M15)", () => {
+    it("refuses steps whose command is missing or is not the draft's, before anything is sent", async () => {
+        const { store, calls, handlers, envelope } = world({ opens: true });
+        store.set(
+            "draft",
+            container("draft", "rocketchat-draft", "room", { threadId: "", draft: true, command: "/poll Lunch?" })
+        );
+        for (const command of [undefined, "", "/poll Dinner?"]) {
+            const answer = (await handlers.formSteps(
+                envelope({ draftId: "draft", ...(command === undefined ? {} : { command }), presses: ["Add a choice"] })
+            )) as { refused: string };
+            expect(answer.refused).toContain('That draft\'s form is "/poll Lunch?"');
+        }
+        expect(calls).toEqual([]);
+    });
+
+    it("takes the line with or without its slash, and the line the open form was opened with", async () => {
+        const { calls, handlers, envelope } = world({ opens: true, press: () => readAnswer(recorded.addChoice) });
+        await handlers.runCommand(envelope({ draftId: "draft", text: "/poll Lunch?" }));
+        const answer = (await handlers.formSteps(
+            envelope({ draftId: "draft", command: "poll Lunch?", presses: ["Add a choice"] })
+        )) as { done: string[] };
+        expect(answer.done).toEqual(["pressed Add a choice"]);
+        expect(calls.map((call) => call.kind)).toEqual(["run", "press"]);
+    });
+
+    it("opens again a form somebody wrote onto the draft, rather than pressing it", async () => {
+        const { store, calls, handlers, envelope } = world({
+            opens: true,
+            press: () => readAnswer(recorded.addChoice)
+        });
+        store.set(
+            "draft",
+            container("draft", "rocketchat-draft", "room", {
+                threadId: "",
+                draft: true,
+                form: {
+                    view: { ...(recorded.open.view as object), appId: "another-app" },
+                    command: "poll",
+                    openedAt: ""
+                }
+            })
+        );
+        const answer = (await handlers.formSteps(
+            envelope({ draftId: "draft", command: "/poll", presses: ["Add a choice"] })
+        )) as { done: string[] };
+        expect(answer.done).toEqual(["opened /poll", "pressed Add a choice"]);
+        const press = calls.find((call) => call.kind === "press")!.request as Record<string, unknown>;
+        expect(press.appId).toBe(recorded.open.appId);
     });
 });
 
@@ -480,7 +637,9 @@ describe("the agent's steps, as it actually writes them", () => {
 
     it("refuses an argument it does not take, rather than doing nothing quietly", async () => {
         const { handlers, envelope } = await known();
-        const answer = (await handlers.formSteps(envelope({ draftId: "draft", press: "Add a choice" }))) as {
+        const answer = (await handlers.formSteps(
+            envelope({ draftId: "draft", command: "/poll Lunch?", press: "Add a choice" })
+        )) as {
             refused: string;
         };
         expect(answer.refused).toContain("Unknown argument press");
@@ -489,7 +648,9 @@ describe("the agent's steps, as it actually writes them", () => {
 
     it("says so when there is nothing to do", async () => {
         const { handlers, envelope } = await known();
-        const answer = (await handlers.formSteps(envelope({ draftId: "draft" }))) as { refused: string };
+        const answer = (await handlers.formSteps(envelope({ draftId: "draft", command: "/poll Lunch?" }))) as {
+            refused: string;
+        };
         expect(answer.refused).toContain("nothing to do");
     });
 });

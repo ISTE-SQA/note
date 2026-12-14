@@ -290,7 +290,7 @@ const perRoomHits = 10;
 const searchConcurrency = 4;
 
 /** Slash commands and the forms apps open for them (ADR 0231). */
-const forms = formHandlers({ client: service.client, logger, serverOf, connect, echo });
+const forms = formHandlers({ client: service.client, logger, key: token, serverOf, connect, echo });
 
 const rpc = serveRpc({
     bundle,

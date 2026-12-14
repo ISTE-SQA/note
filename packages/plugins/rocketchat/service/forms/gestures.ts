@@ -23,6 +23,7 @@ import {
 } from "../../src/lib/surface.js";
 import type { UiAnswer } from "../../src/lib/uikit.js";
 import type { FormAnswer, FormContext, FormSource, SurfaceWatch } from "../forms.js";
+import { sealedFormOf, sealForm } from "./sealed-form.js";
 
 /** How many commands' forms the server container remembers for the agent. */
 const MAX_REMEMBERED = 24;
@@ -83,13 +84,18 @@ export async function placeOf(
 }
 
 /**
- * The form written onto the draft — over what the draft says *now*, so a window's `formValues`
- * written a moment ago survives — and remembered on the server for the agent.
+ * The form written onto the draft, sealed (`sealed-form.ts`) — over what the draft says *now*, so a
+ * window's `formValues` written a moment ago survives. Only ever a form this service received from
+ * the app, or one it read back through its seal.
  */
 async function storeForm(ctx: FormContext, draftId: string, form: StoredForm, values?: FormValues): Promise<void> {
     const current = await ctx.deps.client.getContainer(draftId);
     await ctx.deps.client.updateContainer(draftId, {
-        config: { ...configOf(current), form, ...(values ? { formValues: values } : {}) }
+        config: {
+            ...configOf(current),
+            form: sealForm(ctx.deps.key, draftId, form),
+            ...(values ? { formValues: values } : {})
+        }
     });
 }
 
@@ -134,7 +140,11 @@ async function leaveText(ctx: FormContext, draftId: string, ran: string, rest: s
     }
 }
 
-/** A draft holding nothing but a form: one an app opened beside a message, or from a press. */
+/**
+ * A draft holding nothing but a form: one an app opened beside a message, or from a press. The seal
+ * names the draft, so it is written once the draft has an id; until then the form is drawn and
+ * cannot be pressed.
+ */
 async function formDraft(
     ctx: FormContext,
     room: Container,
@@ -142,12 +152,14 @@ async function formDraft(
     form: StoredForm,
     extra: Record<string, unknown> = {}
 ): Promise<Container> {
-    return ctx.deps.client.createContainer({
+    const made = await ctx.deps.client.createContainer({
         type: "rocketchat-draft",
         parentId: room.id,
         title: form.view.title?.text.slice(0, 120) || "Form",
         config: { threadId, draft: true, form, ...extra }
     });
+    await storeForm(ctx, made.id, form);
+    return made;
 }
 
 /** A view the app sent, if it is a modal this can hold. */
@@ -349,7 +361,7 @@ async function formOpened(ctx: FormContext, run: CommandRun, view: UiView, said:
     const told = said.length > 0 ? { said } : {};
     if (!call.rest) {
         // The form takes the draft's place, and the line the agent drafted it as with it.
-        const config: Record<string, unknown> = { ...configOf(draft), form };
+        const config: Record<string, unknown> = { ...configOf(draft), form: sealForm(ctx.deps.key, draft.id, form) };
         delete config.command;
         await ctx.deps.client.updateContainer(draft.id, { config });
         await leaveText(ctx, draft.id, text, "");
@@ -371,7 +383,8 @@ async function formOpened(ctx: FormContext, run: CommandRun, view: UiView, said:
 
 /**
  * The draft a gesture on a form is about ({@link draftIn}) with the form it holds, or the refusal the
- * browser is answered with when the draft is gone or its form has closed.
+ * browser is answered with when the draft is gone, its form has closed, or its form is not one this
+ * service sealed for it (`sealed-form.ts`) — written by somebody, or kept from before forms were sealed.
  */
 async function openFormIn(
     ctx: FormContext,
@@ -382,9 +395,17 @@ async function openFormIn(
     if (typeof draft === "string") {
         return { refused: draft };
     }
-    const form = readForm(configOf(draft));
-    if (!form) {
+    const config = configOf(draft);
+    if (!readForm(config)) {
         return { refused: "That form is not open any more." };
+    }
+    const form = sealedFormOf(ctx.deps.key, draft.id, config);
+    if (!form) {
+        return {
+            refused:
+                "This form is not the one the app opened here, so nothing was sent. Delete the draft and run " +
+                "the command again."
+        };
     }
     return { draft, form };
 }

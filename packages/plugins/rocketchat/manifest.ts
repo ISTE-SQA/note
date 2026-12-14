@@ -419,15 +419,28 @@ export const manifest = {
                         "Steps on the RocketChat server in a form draft of this room: opens its form (runs the " +
                         "command) if it is not open yet, then presses the form's controls in order — a button by " +
                         'its words ("Add a choice"), a menu by its field with a value — so the form is ' +
-                        "complete when the person opens it. Never submits; that is the person's. Answers with " +
-                        "the steps done and the form's fields and values now.",
+                        "complete when the person opens it. Never submits; that is the person's. `command` " +
+                        "must be the draft's command line, as rocketchat.draftForm answered it, so the person " +
+                        "approving sees what runs; a draft whose form is something else is refused with what " +
+                        "it is. Answers with the steps done and the form's fields and values now.",
                     argsSchema: {
                         type: "object",
                         properties: {
                             draftId: { type: "string", description: "The form draft, from rocketchat.draftForm." },
+                            /**
+                             * Required although the service knows it: the approval question shows the
+                             * arguments, and this is the one that says what will run (review 2026-12-14, M15).
+                             */
+                            command: {
+                                type: "string",
+                                description:
+                                    "The draft's command line, e.g. /poll Lunch? — what rocketchat.draftForm " +
+                                    "answered as `command`. For a form an app opened from a button in a message, " +
+                                    "the form's title."
+                            },
                             presses: pressesSchema
                         },
-                        required: ["draftId"]
+                        required: ["draftId", "command"]
                     }
                 }
             ],

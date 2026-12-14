@@ -6,7 +6,7 @@ import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
-import type { Database } from "../db/index.js";
+import type { Database, Transaction } from "../db/index.js";
 import { blobAliases, blobReferences, blobs, type BlobRow } from "../db/schema.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
@@ -112,10 +112,11 @@ export class BlobUploads {
      *
      * The digest is computed **while streaming**, which is what makes this simpler than the presigned
      * arrangement it replaced rather than merely different: the platform is holding the bytes anyway,
-     * so there is no separate read-back pass and no window in which an object exists unverified. If
-     * the digest does not match what the ticket claimed, the object is deleted and the pending row
-     * goes with it — a client cannot decide what another account's file contains, which was the whole
-     * reason verification exists.
+     * so there is no separate read-back pass, and the object under the digest's key is never written
+     * with bytes that have not been verified. If the digest does not match what the ticket claimed,
+     * this attempt's own object is deleted and nothing else is touched — a client can decide neither
+     * what another account's file contains nor whether it survives, which was the whole reason
+     * verification exists.
      */
     async receiveUpload(actor: Actor, named: string, containerId: string, body: Readable): Promise<Blob> {
         await this.acl.requireActor(actor, containerId, "edit");
@@ -244,8 +245,18 @@ export class BlobUploads {
     }
 
     /**
-     * The bytes streamed through to the store under the plain key, hashed and counted as they pass,
-     * and the row made `ready` only once the digest matches what the ticket claimed.
+     * The bytes streamed through to the store under a key of this attempt's own, hashed and counted as
+     * they pass, and promoted to the key their digest names only once the digest matches.
+     *
+     * **Never straight to the digest's key** (security review 2026-12-14, M9). Every attempt for a
+     * digest used to stream to the one canonical key, and a mismatch deleted that key: a second ticket
+     * holder who held a garbage PUT open until somebody else's upload had been verified, then finished
+     * it, overwrote the verified object and then deleted it — a `ready` row over nothing. Now an
+     * attempt only ever writes and deletes its own key, and the canonical one is written by a
+     * server-side copy, under the row's lock, of bytes already known to hash to it.
+     *
+     * The attempt's own object is deleted whatever happens; a process that dies first leaves it to the
+     * collector, which recognises the prefix (`collectAbandonedUploads`, collector.ts).
      */
     private async storeUpload(
         row: BlobRow,
@@ -255,59 +266,115 @@ export class BlobUploads {
         role: string,
         canonical: string
     ): Promise<Blob> {
-        const { stream: digesting, hash, received } = digestingStream(body, row.size);
-
+        const attempt = BlobStorage.uploadKey();
         try {
-            await this.storage.write(canonical, digesting, row.contentType, row.size);
+            const received = await this.writeVerified(row, body, attempt);
+            return await this.promote(blobId, attempt, canonical, received, { containerId, role });
+        } finally {
+            await this.storage.delete(attempt).catch((error: unknown) => {
+                this.log.warn({ err: error, blobId, attempt }, "could not delete an upload's own object");
+            });
+        }
+    }
+
+    /**
+     * Writes the upload to `attempt` and answers how many bytes it was, or throws `badRequest` when the
+     * store refused it or its digest is not the one the row names.
+     *
+     * A mismatch destroys nothing but the attempt (which the caller deletes). The pending row and every
+     * other ticket on it stay: another account's honest upload of the file may be on its way, and the
+     * row is the collector's to take if nobody ever finishes one.
+     */
+    private async writeVerified(row: BlobRow, body: Readable, attempt: string): Promise<number> {
+        const { stream: digesting, hash, received } = digestingStream(body, row.size);
+        try {
+            await this.storage.write(attempt, digesting, row.contentType, row.size);
         } catch (error) {
             // A length that does not match the ticket lands here, as does a store that refused the
             // write. Either way nothing usable exists, and the pending row is left for the collector.
             this.log.warn(
-                { err: error, blobId, received: received(), expected: row.size },
+                { err: error, blobId: row.id, received: received(), expected: row.size },
                 "an upload could not be stored"
             );
             throw badRequest("The upload could not be stored");
         }
-
         const actual = hash.digest("hex");
         if (actual !== row.sha256) {
-            // The bytes are not what was promised, so nothing that referenced this digest may keep
-            // pointing at them: the object goes, and the pending row goes with its references. That a
-            // second uploader of the same file has to start over is the right trade — the alternative
-            // is serving them somebody else's content under their own file's address.
-            await this.storage.delete(canonical).catch((error: unknown) => {
-                this.log.warn({ err: error, blobId }, "could not delete the object of a mismatched upload");
-            });
-            await this.db.delete(blobs).where(and(eq(blobs.id, blobId), eq(blobs.status, "pending")));
-            this.log.warn({ blobId, claimed: row.sha256, actual }, "rejected an upload whose digest did not match");
+            this.log.warn(
+                { blobId: row.id, claimed: row.sha256, actual },
+                "rejected an upload whose digest did not match"
+            );
             throw badRequest("The uploaded bytes do not match the digest that was claimed");
         }
+        return received();
+    }
 
-        const verified = await this.ledger.transaction(async (tx) => {
-            await this.ledger.addReference(tx, blobId, containerId, role, true);
-            await this.ledger.touch(tx, containerId);
-            const [updated] = await tx
-                .update(blobs)
-                .set({
-                    status: "ready",
-                    // The count of what the platform actually received, rather than what it was told
-                    // to expect. They agree — the store enforces the length — but the row should
-                    // record the measurement, not the promise.
-                    size: received(),
-                    refcount: referenceCount(blobId),
-                    // What was just written. For a pending row these are the values it already had;
-                    // for a ready row whose object was lost they are the correction L6 is about.
-                    ...asPlainObject(canonical),
-                    updatedAt: new Date()
-                })
-                .where(eq(blobs.id, blobId))
-                .returning();
-            return updated!;
-        });
-
+    /**
+     * Makes the verified bytes under `attempt` the blob's object, unless somebody else's upload got
+     * there first — then they are compared with that object instead, as any duplicate is.
+     *
+     * Decided under the row's lock, so two verified attempts cannot both write the canonical key: the
+     * first finds the row pending (or `ready` over an object the store has lost, the L6 case of
+     * 17 September) and copies; the second waits, finds it `ready` over an object that is there, and
+     * becomes a duplicate. The copy is inside the lock for that reason, and costs one store round trip.
+     */
+    private async promote(
+        blobId: string,
+        attempt: string,
+        canonical: string,
+        received: number,
+        claim: { containerId: string; role: string }
+    ): Promise<Blob> {
+        const outcome = await this.ledger.transaction(
+            async (tx): Promise<{ duplicate: BlobRow } | { verified: BlobRow }> => {
+                const [row] = await tx.select().from(blobs).where(eq(blobs.id, blobId)).for("update");
+                if (!row) {
+                    // The pending row was collected while the bytes were on their way.
+                    throw notFound("No such blob");
+                }
+                if (row.status === "ready" && (await this.storage.head(row.storageKey))) {
+                    return { duplicate: row };
+                }
+                await this.storage.copy(attempt, canonical);
+                return { verified: await this.markReady(tx, blobId, canonical, received, claim) };
+            }
+        );
+        if ("duplicate" in outcome) {
+            const { body } = await this.storage.read(attempt);
+            return this.acceptDuplicate(outcome.duplicate, body, blobId, claim.containerId, claim.role);
+        }
         await this.jobs.enqueue("extract", { blobId }, { key: blobId });
-        this.log.info({ blobId, size: received(), containerId }, "stored and verified an upload");
-        return toDto(verified);
+        this.log.info({ blobId, size: received, containerId: claim.containerId }, "stored and verified an upload");
+        return toDto(outcome.verified);
+    }
+
+    /** The row made `ready` over the plain object under `canonical`, with the claim's reference counted. */
+    private async markReady(
+        tx: Transaction,
+        blobId: string,
+        canonical: string,
+        received: number,
+        claim: { containerId: string; role: string }
+    ): Promise<BlobRow> {
+        await this.ledger.addReference(tx, blobId, claim.containerId, claim.role, true);
+        await this.ledger.touch(tx, claim.containerId);
+        const [updated] = await tx
+            .update(blobs)
+            .set({
+                status: "ready",
+                // The count of what the platform actually received, rather than what it was told to
+                // expect. They agree — the store enforces the length — but the row should record the
+                // measurement, not the promise.
+                size: received,
+                refcount: referenceCount(blobId),
+                // What was just written. For a pending row these are the values it already had; for
+                // a ready row whose object was lost they are the correction L6 is about.
+                ...asPlainObject(canonical),
+                updatedAt: new Date()
+            })
+            .where(eq(blobs.id, blobId))
+            .returning();
+        return updated!;
     }
 
     /** The ticket `requestUpload` wrote for this container, verified or not. */

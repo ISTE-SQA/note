@@ -2,11 +2,12 @@ import { decode } from "@note/compression";
 import type { Blob, UploadTicket } from "@note/protocol";
 import { eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
+import { PassThrough } from "node:stream";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { BlobService } from "../src/blobs/service.js";
-import { BlobStorage } from "../src/blobs/storage.js";
+import { BlobStorage, uploadPrefix, uploadStartedAt } from "../src/blobs/storage.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import type { ContainerService } from "../src/containers/service.js";
@@ -548,11 +549,78 @@ describe("the two steps of an upload", () => {
         const ticket = ticketResponse.json() as UploadTicket;
         // The ticket fixes the length and the type, not the content: sending different bytes of the
         // same size is exactly the substitution the digest check exists to catch.
+        const before = new Set(await app.server.blobStorage.list(uploadPrefix));
         const stored = await putBytes(ticket, folderA, owner.token, substituted);
         expect(stored.statusCode).toBe(400);
 
-        expect(await blobRow(ticket.blob.id)).toBeUndefined();
+        // Nothing verified, nothing under the digest's key, and the attempt's own object gone. The
+        // pending row stays — another holder of the file may be uploading it — for the collector.
+        expect((await blobRow(ticket.blob.id))?.status).toBe("pending");
         expect(await app.server.blobStorage.head(BlobStorage.key(ticket.blob.sha256))).toBeUndefined();
+        const after = await app.server.blobStorage.list(uploadPrefix);
+        expect(after.filter((key) => !before.has(key))).toEqual([]);
+    });
+});
+
+/**
+ * **An attempt writes only its own key** (security review 2026-12-14, M9).
+ *
+ * Every attempt for a digest used to stream to the one key the digest names, and a digest mismatch
+ * deleted that key. A second ticket holder could hold a garbage PUT open, let somebody else's upload
+ * be verified, then finish it: their bytes went over the verified object and the mismatch deleted it,
+ * leaving a `ready` row over nothing.
+ */
+describe("an upload attempt", () => {
+    it("cannot destroy a verified upload of the same file by finishing late with other bytes", async () => {
+        const honest = new TextEncoder().encode(`honest file ${prefix} ${Date.now()}`);
+        const garbage = Buffer.alloc(honest.byteLength, 0x78);
+
+        // Both hold tickets for the digest before either sends a byte.
+        const late = (await requestTicket(owner.token, folderB, honest, "text/plain")).json() as UploadTicket;
+        const body = new PassThrough();
+        body.write(garbage.subarray(0, garbage.length - 1));
+        const slow = app.server.inject({
+            method: "PUT",
+            url: `${late.upload!.url}?containerId=${folderB}`,
+            headers: { ...auth(owner.token), "content-type": "text/plain", "content-length": String(garbage.length) },
+            payload: body
+        });
+        // Long enough for the slow PUT to be streaming into the store when the honest one starts.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        const verified = await upload(owner.token, folderA, honest, "text/plain");
+        expect(verified.status).toBe("ready");
+
+        body.end(garbage.subarray(garbage.length - 1));
+        expect((await slow).statusCode).toBe(400);
+
+        expect((await blobRow(verified.id))?.status).toBe("ready");
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${verified.id}/content?containerId=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(served.body).toBe(new TextDecoder().decode(honest));
+    });
+
+    it("leaves its object to the collector only when a process died with it, and only after a day", async () => {
+        const storage = app.server.blobStorage;
+        // A key from a process that died two days ago, and one from an upload still arriving.
+        const fresh = BlobStorage.uploadKey();
+        const twoDaysAgo = (Date.now() - 48 * 60 * 60 * 1000).toString(16).padStart(12, "0");
+        const stale = `${uploadPrefix}${twoDaysAgo.slice(0, 8)}-${twoDaysAgo.slice(8)}${fresh.slice(-23)}`;
+        expect(uploadStartedAt(stale)).toBeLessThan(Date.now() - 47 * 60 * 60 * 1000);
+        await storage.put(stale, new TextEncoder().encode("abandoned"), "text/plain");
+        await storage.put(fresh, new TextEncoder().encode("arriving"), "text/plain");
+        try {
+            await app.server.blobService.collectOrphans();
+            expect(await storage.head(stale)).toBeUndefined();
+            expect(await storage.head(fresh)).toBeDefined();
+        } finally {
+            await storage.delete(stale).catch(() => undefined);
+            await storage.delete(fresh).catch(() => undefined);
+        }
     });
 });
 

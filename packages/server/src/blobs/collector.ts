@@ -3,14 +3,18 @@ import type { Config } from "../config.js";
 import type { Database } from "../db/index.js";
 import { blobs } from "../db/schema.js";
 import type { Logger } from "../logger.js";
-import type { BlobStorage } from "./storage.js";
+import { uploadPrefix, uploadStartedAt, type BlobStorage } from "./storage.js";
 
 /** How many orphans one sweep deletes. The next sweep takes the rest; nothing here is urgent. */
 const gcBatchSize = 500;
 
+/** How long an upload attempt's own object may stay: a day, far longer than any upload takes. */
+const uploadLease = 24 * 60 * 60 * 1000;
+
 /**
  * The collector (ADR 0005): deletes the objects nothing points at any more — blobs whose last
- * reference went away, and the objects compaction replaced — once their grace period is up.
+ * reference went away, and the objects compaction replaced — once their grace period is up, and the
+ * objects of upload attempts a process died in the middle of.
  *
  * A module of its own because it is the one place objects are destroyed, and its ordering rule
  * (the object first, the row re-checked in its own delete) is what keeps that safe.
@@ -65,6 +69,42 @@ export class OrphanCollector {
             this.log.info({ collected }, "collected orphaned blobs");
         }
         collected += await this.collectSuperseded(cutoff);
+        collected += await this.collectAbandonedUploads();
+        return collected;
+    }
+
+    /**
+     * Deletes the objects of upload attempts a process never finished with (security review
+     * 2026-12-14, M9).
+     *
+     * Every attempt is written under a key of its own and removed by the request that wrote it,
+     * whatever the outcome — so what is left under {@link uploadPrefix} is a process that died between
+     * the write and that delete. No row names these keys; the key itself says when the attempt began,
+     * and one older than {@link uploadLease} is not still arriving. A fixed lease rather than the
+     * grace period, which a test or an operator may set to seconds while a large upload is in flight.
+     */
+    private async collectAbandonedUploads(): Promise<number> {
+        const cutoff = Date.now() - uploadLease;
+        let keys: string[];
+        try {
+            keys = await this.storage.list(uploadPrefix);
+        } catch (error) {
+            this.log.warn({ err: error }, "could not list abandoned uploads");
+            return 0;
+        }
+        const abandoned = keys.filter((key) => (uploadStartedAt(key) ?? cutoff) < cutoff).slice(0, gcBatchSize);
+        let collected = 0;
+        for (const key of abandoned) {
+            try {
+                await this.storage.delete(key);
+                collected += 1;
+            } catch (error) {
+                this.log.warn({ err: error, key }, "could not delete an abandoned upload");
+            }
+        }
+        if (collected > 0) {
+            this.log.info({ collected }, "collected objects of abandoned uploads");
+        }
         return collected;
     }
 

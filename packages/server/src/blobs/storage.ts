@@ -1,4 +1,5 @@
 import {
+    CopyObjectCommand,
     CreateBucketCommand,
     DeleteObjectCommand,
     GetObjectCommand,
@@ -9,8 +10,24 @@ import {
     S3Client
 } from "@aws-sdk/client-s3";
 import type { Readable } from "node:stream";
+import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
 import type { Logger } from "../logger.js";
+
+/** Where upload attempts are written before they are verified; nothing else in the bucket lives here. */
+export const uploadPrefix = "uploads/";
+
+/**
+ * When the upload attempt under `key` started, in epoch milliseconds — the timestamp a UUIDv7 carries
+ * in its first 48 bits — or undefined for a key {@link BlobStorage.uploadKey} did not make.
+ */
+export function uploadStartedAt(key: string): number | undefined {
+    const id = key.startsWith(uploadPrefix) ? key.slice(uploadPrefix.length) : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+        return undefined;
+    }
+    return Number.parseInt(id.slice(0, 8) + id.slice(9, 13), 16);
+}
 
 /**
  * The only code in the system that talks to object storage (CLAUDE.md §4.1). Everything above it deals
@@ -43,6 +60,16 @@ export class BlobStorage {
     /** The object key for a digest. Pure, so a migration could recompute every key from the table. */
     static key(sha256: string): string {
         return `blobs/${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${sha256}`;
+    }
+
+    /**
+     * A key of its own for one upload attempt, under {@link uploadPrefix}: the bytes are written here,
+     * and reach the key their digest names only once they are known to hash to it (security review
+     * 2026-12-14, M9). A UUIDv7, so the key says when the attempt started and the collector can tell
+     * an abandoned one from one still arriving without a row to ask (see {@link uploadStartedAt}).
+     */
+    static uploadKey(): string {
+        return `${uploadPrefix}${uuidv7()}`;
     }
 
     /**
@@ -183,8 +210,22 @@ export class BlobStorage {
         );
     }
 
+    /** Removes the object under `key`; a key that names nothing is not an error. */
     async delete(key: string): Promise<void> {
         await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+    }
+
+    /**
+     * Copies the object under `from` to `to` inside the bucket, metadata and type included, without
+     * the bytes passing through this process. S3 has no rename: an upload is promoted from its own
+     * key to the one its digest names by this and a delete (security review 2026-12-14, M9).
+     *
+     * The keys this is called with are ours — `blobs/…` and `uploads/<uuid>` — and need no escaping.
+     */
+    async copy(from: string, to: string): Promise<void> {
+        await this.client.send(
+            new CopyObjectCommand({ Bucket: this.bucket, CopySource: `${this.bucket}/${from}`, Key: to })
+        );
     }
 
     /** Every key under a prefix, following continuation tokens to the end. */

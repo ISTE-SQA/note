@@ -36,6 +36,7 @@ const open = computed({
             v-if="key && frontTab?.containerId"
             class="inset-0 top-0 left-0 flex h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] shadow-none data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 sm:max-w-none"
             :show-close-button="false"
+            data-phone-own
             data-testid="mobile-search-dialog"
         >
             <DialogHeader class="sr-only">

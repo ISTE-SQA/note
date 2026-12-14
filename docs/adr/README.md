@@ -118,6 +118,7 @@ Nothing outstanding.
 | [0121](0121-a-stored-config-is-not-text.md)                                         | A stored config is not text, and a mirror that writes on every pass never stops                         |
 | [0221](0221-a-dropped-file-becomes-the-type-that-can-read-it.md)                    | A dropped file becomes the type that can read it, and a folder becomes a directory                      |
 | [0233](0233-a-plugin-serves-its-own-bundle-signed-and-the-platform-keeps-a-copy.md) | A plugin serves its own bundle, signed and pinned to its publisher's key, and the platform keeps a copy |
+| [0234](0234-on-a-phone-a-dialog-is-the-screen.md)                                   | On a phone, a dialog is the screen; an alert dialog stays a box                                         |
 
 ### The assistant and workflows
 

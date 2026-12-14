@@ -214,7 +214,7 @@ function choose(name: string | null): void {
                 <!-- Room for the 3px focus ring, which the top row and the left column would
                      otherwise lose to the scroll box's edge. See `ConfigureContainerDialog`. -->
                 <div class="flex flex-col gap-3 pt-1 pr-3 pb-1 pl-1">
-                    <div class="grid grid-cols-8 gap-1">
+                    <div class="grid grid-cols-[repeat(auto-fill,2.25rem)] justify-between gap-1">
                         <button
                             v-tooltip="'No icon'"
                             type="button"
@@ -258,7 +258,7 @@ function choose(name: string | null): void {
                         <span class="h-px flex-1 bg-border" />
                     </div>
 
-                    <div class="grid grid-cols-8 gap-1">
+                    <div class="grid grid-cols-[repeat(auto-fill,2.25rem)] justify-between gap-1">
                         <button
                             v-for="name in shown"
                             :key="name"

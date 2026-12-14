@@ -1030,3 +1030,95 @@
     outline: 2px solid var(--brand);
     outline-offset: -2px;
 }
+
+/*
+ * **On a phone, a dialog is the screen** (2026-12-14, ADR 0234).
+ *
+ * The dialogs are desktop boxes: centred, `max-w-lg`, `max-h-[80vh]`, with their lists bounded by a
+ * `calc(80vh - Nrem)` worked out against the desktop layout. On a phone every one of those sums is
+ * wrong at once — the header wraps, the footer stacks its buttons into a column, the text is 310px
+ * wide — so the fixed parts outgrow the N, the list's viewport stays taller than the room its own
+ * box was squeezed to, and the box clips nothing. "Forward message" drew its rooms over the comment
+ * box; New channel, Configure and Simulate trigger had the same arithmetic. And the soft keyboard
+ * shrinks the viewport under all of it (`interactive-widget=resizes-content`), which can take a
+ * `vh` sum to zero.
+ *
+ * So a dialog takes the whole screen on a phone, as Settings already did: the edges are `inset: 0`,
+ * which is a **definite** height, so a list that is `flex-1 min-h-0` gets exactly the room that is
+ * left and scrolls in it — and with the keyboard up, the room above the keyboard. The bounds inside
+ * are lifted for the same reason: what they were guessing at is now known.
+ *
+ * - **An alert dialog stays a small box in the middle.** "Discard this draft?" is a sentence and two
+ *   buttons, which is what a centred dialog is for on every phone; a screen of its own would be a
+ *   page for a yes or no.
+ * - **`data-phone-own`** on a dialog's content says it lays itself out on a phone (Settings, the
+ *   phone's search) and this leaves it alone.
+ * - **The box scrolls as a last resort** — native rather than a `ScrollArea` (CLAUDE.md §3), because
+ *   it is a rule over content it does not render. A dialog built around its own `ScrollArea` never
+ *   overflows here and never shows it; one that is a plain stack of rows (Share's people) at least
+ *   reaches its last row instead of running off the screen.
+ *
+ * `data-phone` rather than a media query, and two selectors per rule — see the menus above.
+ */
+
+[data-phone] [data-slot="dialog-content"]:not([data-phone-own]),
+:host([data-phone]) [data-slot="dialog-content"]:not([data-phone-own]) {
+    inset: 0;
+    translate: none;
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: calc(1rem + env(safe-area-inset-top, 0px)) calc(1rem + env(safe-area-inset-right, 0px))
+        calc(1rem + env(safe-area-inset-bottom, 0px)) calc(1rem + env(safe-area-inset-left, 0px));
+    /* A grid dialog's rows stay at the top rather than spreading down a screen they do not fill. */
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* Fading in is enough: a whole screen zooming from 95% reads as the page jumping. */
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+}
+
+/* What the desktop bounds guessed at is the room that is left, which a definite box now gives. */
+
+[data-phone] [data-slot="dialog-content"]:not([data-phone-own]) [data-slot="scroll-area-viewport"],
+:host([data-phone]) [data-slot="dialog-content"]:not([data-phone-own]) [data-slot="scroll-area-viewport"] {
+    max-height: none;
+}
+
+/* The title reads from the left, beside the close button rather than under it, as a screen's does. */
+
+[data-phone] [data-slot="dialog-content"]:not([data-phone-own]) [data-slot="dialog-header"],
+:host([data-phone]) [data-slot="dialog-content"]:not([data-phone-own]) [data-slot="dialog-header"] {
+    text-align: start;
+    padding-inline-end: 2.5rem;
+}
+
+/* The close button, below the status bar and the size of a thumb. */
+
+[data-phone] [data-slot="dialog-content"]:not([data-phone-own]) > [data-slot="dialog-close"],
+:host([data-phone]) [data-slot="dialog-content"]:not([data-phone-own]) > [data-slot="dialog-close"] {
+    top: calc(0.5rem + env(safe-area-inset-top, 0px));
+    right: calc(0.5rem + env(safe-area-inset-right, 0px));
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+}
+
+/*
+ * A button in a dialog's footer may wrap on a phone. Buttons are `whitespace-nowrap`, and a footer on a
+ * phone is a column of full-width ones — so a long label ("Yes, and stop asking about this in this
+ * conversation") ran out past both edges of a 310px alert instead of taking a second line.
+ */
+
+[data-phone] :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) button,
+:host([data-phone]) :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) button {
+    white-space: normal;
+    height: auto;
+    min-height: 2.25rem;
+}

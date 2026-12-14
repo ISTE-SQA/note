@@ -89,6 +89,13 @@ class MainActivity : ComponentActivity() {
                 uri.port == ready.port &&
                 uri.userInfo == null
 
+        /**
+         * The schemes a link may leave the app by, as on the desktop (`openable` in
+         * `packages/desktop/src/window.ts`). Every installed app registers schemes of its own, and a
+         * link in a mail is HTML somebody else wrote (audit 2026-12-14, L42).
+         */
+        private val OPENABLE = setOf("http", "https", "mailto", "tel")
+
         /** Whether [uri] names this phone itself, where only the app's own origin is ever reached. */
         private fun isLoopback(uri: Uri): Boolean {
             val host = uri.host?.lowercase() ?: return false
@@ -461,6 +468,10 @@ class MainActivity : ComponentActivity() {
          * Only the app's own origin loads in the window ([isOwnOrigin]); before the Node is ready
          * there is none, and nothing loads. Another port on loopback is refused outright — it is
          * another app's server, and handing it to a browser would serve no one.
+         *
+         * Anywhere else is somewhere else's business, as on the desktop — but only a link somebody
+         * tapped, in the top frame, by a scheme on [OPENABLE] leaves the app (L42). A frame that
+         * navigates itself, or a page that navigates on a timer, opens nothing.
          */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
@@ -470,8 +481,10 @@ class MainActivity : ComponentActivity() {
             if (isLoopback(uri)) {
                 return true
             }
-            // Anywhere else is somewhere else's business, as on the desktop.
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            val scheme = uri.scheme?.lowercase() ?: return true
+            if (request.isForMainFrame && request.hasGesture() && scheme in OPENABLE) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            }
             return true
         }
 

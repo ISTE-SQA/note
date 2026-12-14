@@ -33,13 +33,36 @@ const assetPath = z
 /** Same as {@link assetPath} but allows a single trailing `*` so a manifest can allowlist a folder. */
 const assetGlob = assetPath;
 
+/**
+ * The namespace of the actions only the **platform** sends a service: `container.toText`,
+ * `container.export`, `container.search`, `container.mirror`, and whatever joins them.
+ *
+ * The platform sends them after a check of its own — a ticket for a composed read, the instance's
+ * upstream-search switch, an ACL walk on the container it names — and a service answers them as
+ * though that check was made. So no person may send one through the plugin RPC route, and no manifest
+ * may declare an action or a capability in the namespace, which would put it in a menu or in the
+ * assistant's reach (security review 2026-12-14, M1).
+ */
+export const platformActionPrefix = "container.";
+
+/** Whether `action` is one only the platform may send a service; see {@link platformActionPrefix}. */
+export function isPlatformAction(action: string): boolean {
+    return action.startsWith(platformActionPrefix);
+}
+
+/** The refusal a manifest gets for declaring a name in the platform's namespace. */
+const notPlatformAction = {
+    message: `Names starting "${platformActionPrefix}" are the platform's own`
+};
+
 export const capabilityDeclarationSchema = z.object({
     /** Dotted, globally unique: `calendar.createEvent`. Requested by name through the platform. */
     name: z
         .string()
         .min(1)
         .max(200)
-        .regex(/^[a-z][a-z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/, "Capability names look like `calendar.createEvent`"),
+        .regex(/^[a-z][a-z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/, "Capability names look like `calendar.createEvent`")
+        .refine((name) => !isPlatformAction(name), notPlatformAction),
     description: z.string().max(2000).optional(),
     /** JSON Schema for `invoke`'s argument. Advisory: the provider validates, the platform routes. */
     argsSchema: jsonSchemaSchema.optional(),
@@ -96,7 +119,8 @@ export const containerActionSchema = z.object({
         .string()
         .min(1)
         .max(120)
-        .regex(/^[a-z][a-zA-Z0-9.]*$/, "Actions look like `send` or `folder.refresh`"),
+        .regex(/^[a-z][a-zA-Z0-9.]*$/, "Actions look like `send` or `folder.refresh`")
+        .refine((id) => !isPlatformAction(id), notPlatformAction),
     /** The menu label, in the imperative: "Fetch the whole history". */
     name: z.string().min(1).max(120),
     /** Lucide icon name, as everywhere else in a manifest. */

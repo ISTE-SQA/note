@@ -1195,6 +1195,28 @@ describe("calling a plugin service", () => {
         expect(lastCall).toBeDefined();
     });
 
+    /**
+     * Security review 2026-12-14, M1: the platform sends these after a check of its own (a ticket,
+     * the upstream-search switch), and a service answers them as though it was made. Not even the
+     * owner may send one through the RPC route.
+     */
+    it("refuses the platform's own container.* actions, even from the owner", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        for (const action of ["container.toText", "container.search", "container.mirror", "container.export"]) {
+            lastCall = undefined;
+            callsByAction.clear();
+            const refused = await app.server.inject({
+                method: "POST",
+                url: `/api/plugins/${pluginId}/rpc`,
+                headers: auth(owner.token),
+                payload: { containerId: accountId, action, payload: { query: "x" } }
+            });
+            expect(refused.statusCode).toBe(403);
+            neverForwarded(action);
+        }
+    });
+
     it("refuses somebody who cannot see the container, without calling the service", async () => {
         const { accountId } = await makeAccount();
         await serviceToken();

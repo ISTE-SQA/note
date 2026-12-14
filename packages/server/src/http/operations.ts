@@ -44,6 +44,7 @@ import {
     createExportRequestSchema,
     embedCheckQuerySchema,
     idSchema,
+    isPlatformAction,
     moveContainerRequestSchema,
     permissionAtLeast,
     pluginRpcRequestSchema,
@@ -843,6 +844,12 @@ export const operations: Record<SocketOp, Operation> = {
         params: pluginParams,
         body: pluginRpcRequestSchema,
         run: async (app, actor, { params, body, idempotencyKey }) => {
+            // `container.toText`, `.search`, `.mirror`, `.export` are sent by the platform after a check
+            // of its own (a ticket, the upstream-search switch), and a service answers them as though it
+            // was made. From here they would cost `edit` on a container the caller chose (M1).
+            if (isPlatformAction(body.action)) {
+                throw forbidden("That action is the platform's own and cannot be called directly");
+            }
             const userId = personOf(actor);
             let idempotency = idempotencyStores.get(app);
             if (!idempotency) {

@@ -14,6 +14,11 @@
 # The plugin bundles are signed with the `PLUGIN_SIGNING_KEY` secret of the `release` environment
 # (ADR 0233), which only a `v*` tag may use; the job refuses to build without it.
 #
+# Every action is pinned by the commit its tag pointed at when it was pinned (the tag in a comment):
+# this job holds the signing key and a token that publishes, and a tag can be moved by whoever owns
+# the action's repository. To raise one, resolve the new tag's commit (`git ls-remote --tags
+# https://github.com/<owner>/<action>` lists it; take the `^{}` line for an annotated tag).
+#
 # The packages (images and chart) are created private the first time. A cluster pulls them with a
 # token that has `read:packages`, or an owner makes them public under the organisation's Packages
 # settings.
@@ -47,8 +52,10 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v7
-      - uses: docker/login-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -59,7 +66,7 @@ jobs:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
       # Only after every image is published: a chart whose default images do not exist is worse than
       # no chart.
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.22.1
       - name: Publish the Helm chart

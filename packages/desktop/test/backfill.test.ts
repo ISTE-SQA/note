@@ -99,6 +99,8 @@ interface Harness {
         sleep?: (ms: number) => Promise<void>;
         /** Each page of the change feed, once it is in the copy. What the windows are told from. */
         copied?: BackfillOptions["copied"];
+        /** What a share reconcile that found something tells the windows through. */
+        sharesMoved?: BackfillOptions["sharesMoved"];
     }): Backfill;
 }
 
@@ -285,7 +287,8 @@ function harness(): Harness {
                 sleep: overrides.sleep ?? (async () => {}),
                 burstPerSecond: 1000,
                 ...(overrides.onProgress && { onProgress: overrides.onProgress }),
-                ...(overrides.copied && { copied: overrides.copied })
+                ...(overrides.copied && { copied: overrides.copied }),
+                ...(overrides.sharesMoved && { sharesMoved: overrides.sharesMoved })
             });
         }
     };
@@ -1329,10 +1332,20 @@ describe("the local copy's clock", () => {
             users: []
         });
 
-        const backfill = it_.make({ rows });
+        const pages: unknown[] = [];
+        const moved: (readonly string[])[] = [];
+        const backfill = it_.make({
+            rows,
+            copied: (page) => pages.push(page),
+            sharesMoved: (forgotten) => moved.push(forgotten)
+        });
         await backfill.reconcileSharesNow();
 
         expect(it_.forgotten).toEqual(["theirs", "theirs/inside"]);
+        // The windows are told what was forgotten, and that the Shared section moved — but are handed
+        // no row of the new share, which this copy did not take (2026-12-14).
+        expect(moved).toEqual([["theirs", "theirs/inside"]]);
+        expect(pages).toEqual([]);
         // Nothing was walked: no listing of the share that appeared, and no progress claimed for it.
         expect(it_.asked).toEqual(["/api/containers/shares"]);
         // And it is not recorded, so the next "Everything" pass still sees it as newly shared.
@@ -1389,10 +1402,22 @@ describe("the local copy's clock", () => {
         rows.set("/api/containers/inside/blobs", []);
         rows.set("/api/containers/inside/crdt?kind=content", { snapshot: "", schema: null });
 
-        const backfill = it_.make({ rows });
+        const pages: { rows: unknown[]; held: boolean }[] = [];
+        const moved: (readonly string[])[] = [];
+        const backfill = it_.make({
+            rows,
+            // The feed's own page is empty here; the relay drops those (`WindowFeed.walked`).
+            copied: (page) =>
+                page.rows.length > 0 && pages.push({ rows: page.rows, held: it_.kept.has("/api/containers/inside") }),
+            sharesMoved: (forgotten) => moved.push(forgotten)
+        });
         backfill.start();
         await settle(backfill);
 
+        // The windows are told (2026-12-14): the shared row, as a page of the walk is, once what is
+        // under it is in the copy — and that the Shared section moved.
+        expect(pages).toEqual([{ rows: [{ id: "theirs", type: "directory", hasChildren: true }], held: true }]);
+        expect(moved).toEqual([[]]);
         // Down into it, not just the row it was named by — and still no walk of this account's tree.
         expect(it_.kept.has("/api/containers/inside")).toBe(true);
         expect(it_.asked.some((path) => path.startsWith("/api/containers/children?") && path.includes("theirs"))).toBe(

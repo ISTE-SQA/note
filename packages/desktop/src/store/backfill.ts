@@ -264,6 +264,14 @@ export interface BackfillOptions {
      * walk: no view was drawn before it, so there is nothing to bring up to date.
      */
     copied?: (page: Pick<SyncContainers, "rows" | "removed" | "watermark">) => void;
+    /**
+     * Told when the share reconcile found the shares moved: what it forgot of the withdrawn ones,
+     * subtrees and all. `SyncGateway.relaySharesMoved`, which tells the windows that the Shared
+     * section and those rows moved — the frames the server would have pushed had the socket been up
+     * when the grant changed (2026-12-14). The rows of a gained share go out through {@link copied},
+     * and only where the walk copied them.
+     */
+    sharesMoved?: (forgotten: readonly string[]) => void;
     log: Logger;
     /**
      * Told whenever the numbers move, which is on every request. Optional, and deliberately not an
@@ -854,6 +862,7 @@ export class Backfill {
         const current = new Set(now);
 
         const lost = [...before].filter((id) => !current.has(id));
+        const forgotten: string[] = [];
         for (const id of lost) {
             // `cancelled` is a pass's to read; a sweep outside one is not something `stop` ends.
             if (walkGained && this.cancelled) {
@@ -865,6 +874,7 @@ export class Backfill {
             for (const child of subtree) {
                 this.options.forget?.(child);
             }
+            forgotten.push(...subtree);
         }
 
         const gained = withMe.filter((container) => !before.has(container.id));
@@ -879,6 +889,7 @@ export class Backfill {
              * be claiming a subtree nothing copied.
              */
             this.options.store.setMeta(sharesKey, JSON.stringify([...before].filter((id) => current.has(id))));
+            this.sharesMoved(gained, [], forgotten);
             return { gained: gained.length, lost: lost.length };
         }
         if (gained.length > 0) {
@@ -887,7 +898,37 @@ export class Backfill {
         }
 
         this.options.store.setMeta(sharesKey, JSON.stringify(now));
+        this.sharesMoved(gained, gained, forgotten);
         return { gained: gained.length, lost: lost.length };
+    }
+
+    /**
+     * What the windows are told of a share reconcile that found something (2026-12-14): the rows of
+     * the shares this copy now holds, as a page of the walk is, and that the Shared section moved,
+     * with what it forgot. Nothing when nothing moved.
+     *
+     * A share gained or withdrawn while the socket is down is a grant change no frame carried, and
+     * the walk copying a newly shared folder told nobody — so an open sidebar went on without it, and
+     * a parent's listing went on showing what was no longer readable, until a reload.
+     */
+    private sharesMoved(
+        gained: readonly WalkedContainer[],
+        copied: readonly WalkedContainer[],
+        forgotten: string[]
+    ): void {
+        if (gained.length === 0 && forgotten.length === 0) {
+            return;
+        }
+        if (copied.length > 0) {
+            // The share listing's `withMe` items are whole containers (`ShareOverview`); this walk
+            // reads three fields of them, which is all `WalkedContainer` names.
+            this.options.copied?.({
+                rows: copied as unknown as SyncContainers["rows"],
+                removed: [],
+                watermark: Number(this.options.store.meta(watermarkKey) ?? 0)
+            });
+        }
+        this.options.sharesMoved?.(forgotten);
     }
 
     private parseShares(value: string | undefined): string[] {

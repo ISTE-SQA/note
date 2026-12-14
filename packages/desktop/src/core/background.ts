@@ -150,6 +150,8 @@ function newBackfill(
         // What the windows hear of a page the walk copied: nothing while the socket is up, because the
         // push has told them already; a catch-up frame while it is not. See `SyncGateway.relayWalked`.
         copied: (page) => void copy.gateway?.relayWalked(page),
+        // And of a share gained or withdrawn, which no frame carried. See `SyncGateway.relaySharesMoved`.
+        sharesMoved: (forgotten) => void copy.gateway?.relaySharesMoved(forgotten),
         // Only the ends of a pass: `report` fires on every request, and a line per request in
         // the log would be the copy's own noise drowning out everything it was copying past.
         onProgress: (progress) => {

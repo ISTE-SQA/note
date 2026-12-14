@@ -986,6 +986,52 @@ describe("telling the windows what the socket did not", () => {
         expect(await frame).toMatchObject({ rows: [], removed: [], unreadable: [containerId], live: true });
         socket.close();
     });
+
+    /*
+     * A share gained or withdrawn while the socket was down (2026-12-14). The server's `aclChanged`
+     * is what had the Shared section refreshed, and no socket means no `aclChanged`: the walk or the
+     * sweep found it over HTTP, and an open sidebar went on reading the copy's old answer.
+     */
+    it("refreshes the shares and tells the windows when a share moved with no socket", async () => {
+        const refreshed: string[] = [];
+        await rebuildWith(
+            {},
+            {
+                launchReads: {
+                    refresh: async (read) => {
+                        refreshed.push(read);
+                        return true;
+                    }
+                }
+            }
+        );
+        const socket = await openWindow();
+        const unreadable = nextJson(socket, (message) => message.type === "containers");
+        const told = nextJson(socket, (message) => message.type === "readChanged");
+        expect(gateway.relaySharesMoved([containerId])).toBe(true);
+        expect(await unreadable).toMatchObject({ unreadable: [containerId], live: true });
+        expect(await told).toEqual({ channel: "notify", type: "readChanged", read: "shares" });
+        // Refreshed before the window was told, so the window's re-read is answered with the new list.
+        expect(refreshed).toEqual(["shares"]);
+        socket.close();
+    });
+
+    it("leaves the Shared section to the server while the socket is up, but still says what was forgotten", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the socket to be welcomed");
+            const unreadable = nextJson(socket, (message) => message.type === "containers" && "unreadable" in message);
+            expect(gateway.relaySharesMoved([containerId])).toBe(false);
+            expect(await unreadable).toMatchObject({ unreadable: [containerId] });
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
 });
 
 /**

@@ -8,6 +8,7 @@ import {
     launchReadSchema,
     type DocKind,
     type LaunchRead,
+    type ReadChanged,
     type SyncBlobs,
     type SyncContainers,
     wsCloseCodes
@@ -771,6 +772,29 @@ export class SyncGateway {
      */
     relayUnreadable(ids: readonly string[]): void {
         this.feed.unreadable(ids);
+    }
+
+    /**
+     * Tells the windows the share reconcile found the shares moved (2026-12-14): what it forgot of a
+     * withdrawn share as `unreadable`, always, and — **only while there is no socket** — that the
+     * Shared section moved, once the copy's answer for it is refreshed. Answers whether it said that.
+     *
+     * The server says a grant moved with `aclChanged`, which has the shares refreshed before a window
+     * hears it (`takenOrRelayed`), and every welcome checks them again (`catchUpOnLaunchReads`). With
+     * the socket down neither happens, so a share gained while it was — found by the walk or the sweep
+     * over HTTP — never reached an open sidebar, which read the copy's old answer. A withdrawn share's
+     * rows are a revoke the server never pushed to this machine either way, as {@link relayUnreadable}.
+     */
+    relaySharesMoved(forgotten: readonly string[]): boolean {
+        if (forgotten.length > 0) {
+            this.feed.unreadable(forgotten);
+        }
+        if (this.upstreamReady) {
+            return false;
+        }
+        const frame: ReadChanged = { channel: "notify", type: "readChanged", read: "shares" };
+        this.feed.onceRefreshed(["shares"], JSON.stringify(frame));
+        return true;
     }
 
     /**

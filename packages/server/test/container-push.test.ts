@@ -106,14 +106,17 @@ describe("a catch-up that stopped short of the settle window", () => {
         vi.useRealTimers();
     });
 
-    function settling(asked: string[], latest: number): ChangeFeed {
+    /** A feed level at each of `levels` in turn (the last one for ever), with `latest` drawn. */
+    function settling(asked: string[], latest: number, levels: number[] = [5]): ChangeFeed {
+        let answered = 0;
         return {
             settleMs: 1000,
             latest: async () => latest,
             since: async (_userId: string, watermark: number) => {
                 asked.push(`since:${watermark}`);
-                // Level at 5 whatever it was asked from: the rest is younger than the window.
-                return { rows: [], removed: [], documents: [], watermark: 5, now: 5, complete: true };
+                // Level short of `latest` whatever it was asked from: the rest is younger than the window.
+                const level = levels[Math.min(answered++, levels.length - 1)]!;
+                return { rows: [], removed: [], documents: [], watermark: level, now: level, complete: true };
             }
         } as unknown as ChangeFeed;
     }
@@ -121,7 +124,7 @@ describe("a catch-up that stopped short of the settle window", () => {
     it("is caught up once more from where it stopped, after the window", async () => {
         vi.useFakeTimers();
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, settling(asked, 9), rooted, log);
+        const push = new ContainerPush({} as never, settling(asked, 9, [5, 9]), rooted, log);
         const peer = connection();
 
         await push.catchUp(peer, 3);
@@ -130,9 +133,23 @@ describe("a catch-up that stopped short of the settle window", () => {
         await vi.advanceTimersByTimeAsync(2500);
         expect(asked).toEqual(["since:3", "since:5"]);
 
-        // Once: everything newer than the connection is pushed live, so one look is enough.
+        // Level with where the feed stood when it asked: everything newer is pushed live.
         await vi.advanceTimersByTimeAsync(10_000);
         expect(asked).toEqual(["since:3", "since:5"]);
+    });
+
+    it("looks again while a writer still in flight holds the feed short, up to a bound", async () => {
+        vi.useFakeTimers();
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, settling(asked, 9, [5, 5, 7, 7]), rooted, log);
+
+        await push.catchUp(connection(), 3);
+        await vi.advanceTimersByTimeAsync(5 * 2000);
+        expect(asked).toEqual(["since:3", "since:5", "since:5", "since:7", "since:7", "since:7"]);
+
+        // Never reaching 9, it stops after ten looks rather than following the socket for ever.
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(asked.length).toBe(11);
     });
 
     it("is left alone when nothing was held back", async () => {

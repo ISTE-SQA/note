@@ -24,7 +24,14 @@ export function createDatabase(config: Config) {
         onnotice: () => {},
         // Statement-level safety net. Long analytical work (search, compaction) runs on its own
         // connection with an explicit override rather than raising this.
-        connect_timeout: 10
+        connect_timeout: 10,
+        connection: {
+            // A transaction left open by a leak holds the change feed's ceiling back for as long as it
+            // lasts (`ChangeFeed.horizon`, ADR 0135), and every reader's catch-up with it. Nothing the
+            // server does waits this long inside a transaction, so past ten minutes idle it is a leak,
+            // and Postgres ends the session; postgres.js opens a new one.
+            idle_in_transaction_session_timeout: 600_000
+        }
     });
 
     const db = drizzle(client, { schema });

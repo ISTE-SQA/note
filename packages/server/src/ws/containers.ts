@@ -93,6 +93,13 @@ const topChildren = 500;
 const catchUpsPerMinute = 30;
 /** How long {@link ContainerPush.position} answers from memory. */
 const positionCacheMs = 5_000;
+
+/**
+ * How many times a connection's catch-up is looked at again after the settle window, while a writer
+ * still in flight holds the feed below where it stood when the client asked. Ten windows is about ten
+ * minutes by default, long past any transaction the server itself holds open.
+ */
+const tailFollowUps = 10;
 const catchUpBurst = 20;
 const catchUpBudgets = new Map<string, { tokens: number; at: number }>();
 let budgetsSweptAt = 0;
@@ -231,8 +238,8 @@ export class ContainerPush {
             return;
         }
         this.log.info({ userId, since, rows: sent, ms: Date.now() - started }, "pushed containers to a client");
-        if (since !== 0 && !followUp) {
-            await this.followUpOnTheTail(connection, blobs);
+        if (since !== 0) {
+            await this.followUpOnTheTail(connection, blobs, followUp);
         }
     }
 
@@ -269,33 +276,44 @@ export class ContainerPush {
     /** Where each connection's last catch-up said it was level, for {@link followUpOnTheTail}. */
     private readonly reached = new WeakMap<Connection, number>();
 
+    /** What a connection's follow-ups are still owed: the feed's newest number when it asked, and tries left. */
+    private readonly tails = new WeakMap<Connection, { target: number; left: number }>();
+
     /**
      * **What the catch-up held back, sent once it has settled** (ADR 0135).
      *
-     * The feed stops short of anything younger than the settle window, because a revision that young
-     * may still have a lower one committing behind it. So a catch-up says `complete` at a watermark
-     * behind the newest changes, and those arrive with the **next** catch-up — which is the next
-     * connection. What changed while this socket was up is pushed live and is not the problem; what
-     * changed in the window *before* it connected was, and a desktop app that stayed connected went
-     * on without it: a folder made a moment before the laptop woke was a folder its copy never held.
-     * That was invisible while every read was asked of the server a second time; the copy answers
-     * whole levels now, so it has to hold them.
+     * The feed stops short of anything a writer still in flight may land below, and of the settle
+     * window. So a catch-up says `complete` at a watermark behind the newest changes, and those arrive
+     * with the **next** catch-up — which is the next connection. What changed while this socket was up
+     * is pushed live and is not the problem; what changed *before* it connected was, and a desktop app
+     * that stayed connected went on without it: a folder made a moment before the laptop woke was a
+     * folder its copy never held. That was invisible while every read was asked of the server a
+     * second time; the copy answers whole levels now, so it has to hold them.
      *
-     * Once per catch-up the client asked for, never from a follow-up: everything newer than the
-     * connection is live, so one look after the window closes is enough.
+     * The target is the newest number drawn when the client asked: anything above it was drawn after
+     * the socket subscribed, and is pushed live. One look after the window is usually enough, but a
+     * writer held open longer than that holds the ceiling below the target, so the follow-up repeats,
+     * at most {@link tailFollowUps} times, until the connection's watermark reaches it.
      */
-    private async followUpOnTheTail(connection: Connection, blobs: boolean): Promise<void> {
+    private async followUpOnTheTail(connection: Connection, blobs: boolean, again: boolean): Promise<void> {
         const reached = this.reached.get(connection);
         if (reached === undefined || this.feed.settleMs === 0) {
             return;
         }
-        try {
-            if (reached >= (await this.feed.latest())) {
+        let tail = this.tails.get(connection);
+        if (!again) {
+            try {
+                tail = { target: await this.feed.latest(), left: tailFollowUps };
+            } catch {
                 return;
             }
-        } catch {
+            this.tails.set(connection, tail);
+        }
+        if (!tail || reached >= tail.target || tail.left === 0) {
+            this.tails.delete(connection);
             return;
         }
+        tail.left -= 1;
         const timer = setTimeout(() => {
             if (connection.socket.readyState === connection.socket.OPEN) {
                 void this.catchUp(connection, reached, blobs, true);

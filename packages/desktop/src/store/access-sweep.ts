@@ -53,6 +53,13 @@ import type { Logger } from "../logger.js";
 /** The least time between two sweeps, whatever the socket does. */
 const defaultIntervalMs = 5 * 60_000;
 
+/**
+ * How long the socket has to have been down, while the server answers HTTP, before an answer starts a
+ * sweep. Longer than the socket's own backoff ceiling (30 s), so a launch or a reconnect — where HTTP
+ * answers a moment before the welcome — leaves the sweep to the welcome, as it always did.
+ */
+const defaultGraceMs = 60_000;
+
 /** The least time between two checks of this account's own rows. Kept across launches. */
 const defaultOwnIntervalMs = 7 * 24 * 60 * 60_000;
 
@@ -78,6 +85,8 @@ export interface AccessSweepOptions {
     ownCheckedAt?: { read(): number | undefined; write(at: number): void };
     log: Logger;
     intervalMs?: number;
+    /** See {@link defaultGraceMs}. */
+    graceMs?: number;
     ownIntervalMs?: number;
     now?: () => number;
 }
@@ -90,6 +99,10 @@ export class AccessSweep {
     private running = false;
     /** When a sweep last got an answer. A sweep that could not reach the server does not count. */
     private sweptAt: number | undefined;
+    /** When {@link answered} first found the socket down, since it last found it up. */
+    private downSince: number | undefined;
+    /** When {@link answered} last started a sweep, whether or not it got an answer. */
+    private triedAt: number | undefined;
 
     constructor(private readonly options: AccessSweepOptions) {}
 
@@ -114,6 +127,35 @@ export class AccessSweep {
         if (this.options.online?.()) {
             return Promise.resolve();
         }
+        return this.run();
+    }
+
+    /**
+     * The server answered this app over HTTP (`Reachability.reached`). Sweeps when the socket has been
+     * down for {@link defaultGraceMs} while it does, at most once per interval **whether or not the
+     * sweep got its answer** (2026-12-14).
+     *
+     * Outside "Everything" there is no walk, so behind a proxy that refuses WebSockets — HTTP up, the
+     * socket never welcomed — neither {@link connected} nor {@link walked} ever ran, and a container
+     * this account lost access to stayed readable in the copy. An answer over HTTP is the proof the
+     * server is there; the window's health probe makes one every few seconds, and the plugin copier
+     * one every five minutes with no window open. The attempt gate is what keeps a sweep the server
+     * keeps refusing (a 429, a 503 from a proxy) from being retried on every one of those answers.
+     */
+    answered(): Promise<void> {
+        const now = (this.options.now ?? Date.now)();
+        if (this.options.online?.()) {
+            this.downSince = undefined;
+            return Promise.resolve();
+        }
+        this.downSince ??= now;
+        if (now - this.downSince < (this.options.graceMs ?? defaultGraceMs) || this.running) {
+            return Promise.resolve();
+        }
+        if (this.triedAt !== undefined && now - this.triedAt < (this.options.intervalMs ?? defaultIntervalMs)) {
+            return Promise.resolve();
+        }
+        this.triedAt = now;
         return this.run();
     }
 

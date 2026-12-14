@@ -58,3 +58,20 @@ describe("the origin deciding the server is gone", () => {
         expect(reach.seemsOffline()).toBe(false);
     });
 });
+
+/**
+ * An answer is also what starts the access sweep on a machine whose socket never connects
+ * (2026-12-14): without a walk, nothing else there reaches the server on a schedule.
+ */
+describe("the origin hearing from the server", () => {
+    it("says so to whoever asked to be told, beside the gateway", () => {
+        const told: string[] = [];
+        const reach = new Reachability({
+            log,
+            gateway: { serverAnswered: () => told.push("gateway") },
+            serverReached: () => told.push("sweep")
+        } as unknown as OriginOptions);
+        reach.reached();
+        expect(told).toEqual(["gateway", "sweep"]);
+    });
+});

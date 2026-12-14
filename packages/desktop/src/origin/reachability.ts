@@ -182,6 +182,8 @@ export class Reachability {
         // it may be sitting on a thirty-second backoff, or holding one that has silently died. This
         // is the app's own proof, and it is free to pass on.
         this.options.gateway?.serverAnswered?.();
+        // And what only a server that answers can do, which with no socket nothing else would start.
+        this.options.serverReached?.();
     }
 
     /**

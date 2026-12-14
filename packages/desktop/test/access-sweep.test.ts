@@ -104,6 +104,57 @@ describe("a walk pass ending", () => {
 });
 
 /**
+ * The server answering over HTTP while the socket is down (2026-12-14). Outside "Everything" there is
+ * no walk, so behind a proxy that refuses WebSockets nothing ever swept, and a container this account
+ * lost access to stayed in the copy.
+ */
+describe("an answer over HTTP with no socket", () => {
+    it("sweeps once the socket has been down a while, not on the first answer of a reconnect", async () => {
+        let clock = 1_000;
+        const { sweep, calls } = sweeper({ now: () => clock, online: () => false });
+        await sweep.answered();
+        clock += 30_000;
+        await sweep.answered();
+        // Within the grace: the welcome is likely a moment away and sweeps itself.
+        expect(calls.shares).toBe(0);
+        clock += 30_000;
+        await sweep.answered();
+        expect(calls.shares).toBe(1);
+        expect(calls.verified).toEqual([["a", "b"]]);
+    });
+
+    it("does nothing while the socket is up, and counts the grace again from when it goes down", async () => {
+        let clock = 1_000;
+        let online = false;
+        const { sweep, calls } = sweeper({ now: () => clock, online: () => online });
+        await sweep.answered();
+        clock += 50_000;
+        online = true;
+        await sweep.answered();
+        online = false;
+        clock += 50_000;
+        await sweep.answered();
+        expect(calls).toEqual({ shares: 0, verified: [] });
+    });
+
+    it("tries at most once per interval, even when the server refuses the sweep", async () => {
+        let clock = 1_000;
+        const { sweep, calls } = sweeper({ now: () => clock, online: () => false, answered: false });
+        await sweep.answered();
+        clock += 60_000;
+        // The window's probe answers every few seconds; a refused sweep must not follow each one.
+        for (let tick = 0; tick < 10; tick += 1) {
+            await sweep.answered();
+            clock += 4_000;
+        }
+        expect(calls.verified).toHaveLength(1);
+        clock += 60_000;
+        await sweep.answered();
+        expect(calls.verified).toHaveLength(2);
+    });
+});
+
+/**
  * This account's own rows (2026-11-10). A hard delete before the server wrote tombstones was never
  * announced to a machine that was closed, so a sent chat draft stayed in one app's copy as "Sending…"
  * for seven weeks. Own rows are asked about too — rarely, with the time kept across launches, and

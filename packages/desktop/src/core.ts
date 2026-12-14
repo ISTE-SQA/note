@@ -109,6 +109,13 @@ export async function startCore(given: Host): Promise<RunningOrigin> {
         log: app.log,
         // The app's socket, once there is one (ADR 0138): the gateway is made at sign-in, after this.
         upstream: socketCaller(() => copy.gateway),
+        // Proof the server answers HTTP, which behind a proxy that refuses WebSockets is the only
+        // proof there is — and with no walk, the only thing that starts the access sweep there.
+        serverReached: () => {
+            void copy.accessSweep?.answered().catch((error: unknown) => {
+                app.log.warn({ err: error }, "could not check what this account may still read");
+            });
+        },
         setup: setupDefaults(session),
         ...(app.host.native && { native: app.host.native })
     });

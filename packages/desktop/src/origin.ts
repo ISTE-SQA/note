@@ -96,6 +96,11 @@ export interface OriginOptions {
      */
     upstream?: UpstreamCaller;
     /**
+     * Told whenever the server itself answered a request (`Reachability.reached`), as the gateway is.
+     * The access sweep's door for a machine whose socket never connects (`AccessSweep.answered`).
+     */
+    serverReached?(): void;
+    /**
      * The bridge, where the host has no preload to carry one (ADR 0211). The Android app's WebView
      * reaches its host over `/__native/*` on this origin, behind the same launch secret as
      * everything else; answers `true` when it handled the request.

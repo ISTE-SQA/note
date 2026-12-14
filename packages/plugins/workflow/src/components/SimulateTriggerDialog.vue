@@ -145,10 +145,18 @@ function go(): void {
                 The form is the flex child that gives up its height; the `ScrollArea` inside it is
                 what actually scrolls. A `<form>` cannot be the component — it has to stay a form for
                 the submit — and the fields want the gap between them, so the gap moves in with them.
+
+                The viewport gives up its height the same way, as a flex child of the `ScrollArea`.
+                Its own `h-full` resolves against nothing here: the dialog is only *max*-height, so
+                no box above it has a definite one, and the viewport grew to its fields and ran out
+                over the footer and the bottom of the dialog.
             -->
             <form class="flex min-h-0 flex-col" @submit.prevent="go">
-                <ScrollArea class="min-h-0 flex-1">
-                    <div class="flex flex-col gap-4">
+                <ScrollArea
+                    class="flex min-h-0 flex-1 flex-col [&>[data-slot=scroll-area-viewport]]:min-h-0 [&>[data-slot=scroll-area-viewport]]:flex-1"
+                >
+                    <!-- `pr-3` keeps the fields clear of the scrollbar, `pl-[3px]` is their focus ring. -->
+                    <div class="flex flex-col gap-4 pr-3 pl-[3px]">
                         <div v-if="triggers.length > 1" class="flex flex-col gap-1.5">
                             <Label for="workflow-simulate-trigger">Start at</Label>
                             <Select

@@ -5,7 +5,14 @@ import type { Database } from "../db/index.js";
 /** What both a `Database` and a transaction handed to `db.transaction` can do. */
 type Executor = Pick<Database, "execute">;
 
-import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
+import {
+    aclGrants,
+    containerRemovals,
+    containers,
+    crdtSnapshots,
+    crdtUpdates,
+    type ContainerRow
+} from "../db/schema.js";
 import { maxTreeDepth, type AclService } from "./acl.js";
 import { childCounts, toDto } from "./service/dto.js";
 
@@ -380,7 +387,7 @@ export class ChangeFeed {
             select
                 id, parent_id, deleted_at, rev,
                 type, plugin_id, sort_key, title, icon, color, owner_id, config, link_target_id,
-                created_at, updated_at,
+                created_at, updated_at, source_created_at, source_updated_at,
                 updated_at < now() - ${this.settleInterval} as settled
             from ${containers}
             where rev > ${watermark}
@@ -388,12 +395,33 @@ export class ChangeFeed {
             limit ${limit + 1}
         `);
 
+        /*
+         * Each document's first change past the watermark, **in clock order** (2026-12-14).
+         *
+         * Two things this used to get wrong. It read `crdt_update` alone, and compaction deletes the
+         * updates it folds into a snapshot — thirty seconds after an edit, or after two hundred — so a
+         * reader away for longer than that was never told a document had changed: a mail body, a
+         * chat message, a page beside its category stayed as they were. The snapshot keeps the
+         * highest number it folded (`through_seq`), which is the change the updates would have
+         * reported. And it was ordered by container id under the limit, which `framePage` reads as
+         * clock order: past a thousand documents, ones outside the first slice by id were skipped.
+         */
         const docCandidates = await this.db.execute<DocCandidate>(sql`
-            select distinct on (container_id, doc_kind)
-                container_id, doc_kind, seq, created_at < now() - ${this.settleInterval} as settled
-            from ${crdtUpdates}
-            where seq > ${watermark}
-            order by container_id, doc_kind, seq asc
+            select container_id, doc_kind, seq, settled from (
+                select distinct on (container_id, doc_kind)
+                    container_id, doc_kind, seq, at < now() - ${this.settleInterval} as settled
+                from (
+                    select container_id, doc_kind, seq, created_at as at
+                    from ${crdtUpdates}
+                    where seq > ${watermark}
+                    union all
+                    select container_id, doc_kind, through_seq as seq, created_at as at
+                    from ${crdtSnapshots}
+                    where through_seq > ${watermark}
+                ) changes
+                order by container_id, doc_kind, seq asc
+            ) firsts
+            order by seq asc
             limit ${limit + 1}
         `);
 
@@ -688,21 +716,41 @@ export class ChangeFeed {
      * The highest number on one side that is old enough to be sure of.
      *
      * Read down from the top of that side's `rev` index — the newest rows are the only ones that can
-     * be unsettled — and answer with the number below the oldest young one, or the maximum when the
-     * whole tail is settled. Empty table answers `Infinity`: a side with nothing in it constrains
-     * nothing, and answering `0` would peg the clock at zero for every reader on a new instance.
+     * be unsettled — and answer with the **highest settled number below the oldest young one**, or
+     * `Infinity` when the whole tail is settled. Empty table answers `Infinity`: a side with nothing in
+     * it constrains nothing, and answering `0` would peg the clock at zero for every reader on a new
+     * instance.
+     *
+     * Not "the oldest young one, less one", which it was until 2026-12-14. The numbers between the
+     * highest settled row and the oldest young one are exactly the ones nobody can see yet — a
+     * transaction still in flight holds them — and a watermark that named the top of that gap promised
+     * a revision that had not committed. `since` asks for `> watermark`, so a reader resuming there
+     * (a desktop first copy, a browser tab's `position`) skipped that revision for good. A gap left by
+     * a rolled-back transaction costs a reader a few rows sent twice instead.
      */
     private async settledCeiling(source: SQL): Promise<number> {
-        const rows = await this.db.execute<{ value: string | null }>(sql`
-            with tail as (select clock, at from (${source}) s order by clock desc limit ${settleScan})
-            select (select min(clock) - 1 from tail where at >= now() - ${this.settleInterval}) as value
+        const rows = await this.db.execute<{ young: string | null; settled: string | null; lowest: string | null }>(sql`
+            with tail as (select clock, at from (${source}) s order by clock desc limit ${settleScan}),
+            young as (select min(clock) as clock from tail where at >= now() - ${this.settleInterval})
+            select
+                (select clock from young) as young,
+                (select max(t.clock) from tail t, young y
+                    where t.at < now() - ${this.settleInterval} and t.clock < y.clock) as settled,
+                (select min(clock) from tail) as lowest
         `);
-        const value = rows[0]?.value;
+        const { young, settled, lowest } = rows[0] ?? { young: null, settled: null, lowest: null };
         // No young row in the tail — or no rows at all — means this side has nothing in flight, so
         // it puts no ceiling on the watermark. It used to answer its own maximum here, which reads as
         // a ceiling and is not one: a side that has been quiet for a month would hold every reader a
         // month back. See {@link now}.
-        return value === null || value === undefined ? Number.POSITIVE_INFINITY : Number(value);
+        if (young === null || young === undefined) {
+            return Number.POSITIVE_INFINITY;
+        }
+        if (settled !== null && settled !== undefined) {
+            return Number(settled);
+        }
+        // The whole tail is young: nothing settled is in sight, so below everything that was read.
+        return Number(lowest ?? young) - 1;
     }
 
     /**
@@ -760,6 +808,13 @@ interface ContainerColumns extends Record<string, unknown> {
     link_target_id: string | null;
     created_at: string | Date;
     updated_at: string | Date;
+    /**
+     * The source's own dates (a mail's, a chat message's). Read with the rest since 2026-12-14: they
+     * were left out, so every row a catch-up or a first copy sent said `null` here and overwrote the
+     * true dates a live row had carried — mail and chat drawn in the mirror's order after a reconnect.
+     */
+    source_created_at: string | Date | null;
+    source_updated_at: string | Date | null;
 }
 
 interface ChangedRow extends ContainerColumns {
@@ -786,6 +841,8 @@ function rowToContainer(row: ContainerColumns): ContainerRow {
         linkTargetId: row.link_target_id,
         createdAt: asDate(row.created_at),
         updatedAt: asDate(row.updated_at),
+        sourceCreatedAt: row.source_created_at ? asDate(row.source_created_at) : null,
+        sourceUpdatedAt: row.source_updated_at ? asDate(row.source_updated_at) : null,
         deletedAt: row.deleted_at === null ? null : asDate(row.deleted_at)
     } as ContainerRow;
 }

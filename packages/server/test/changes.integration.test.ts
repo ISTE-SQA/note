@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
@@ -143,6 +143,28 @@ describe("the clock", () => {
 
         // The clock has to cover a row that is committed, whatever the other two sides last did.
         expect(await feed.now()).toBeGreaterThanOrEqual(await revOf(made.id));
+    });
+
+    /**
+     * A number handed out and not yet visible is a transaction still in flight. The ceiling used to be
+     * "the oldest young row, less one", which named that number — and a reader resuming there with
+     * `> watermark` skipped it for good once it committed (2026-12-14).
+     */
+    it("never names a revision that is handed out and not yet committed", async () => {
+        const short = new ChangeFeed(db, app.server.aclService, 2);
+        const root = await service.ensureUserRoot(owner.id);
+        const before = await folder(root.id, "settled before the gap");
+        await new Promise((resolve) => setTimeout(resolve, 2_300));
+        const [held] = await db.execute<{ value: string }>(sql`select nextval('note_change_seq') as value`);
+        await folder(root.id, "young above the gap");
+
+        // The container side on its own: the other two, and whatever else writes to this database,
+        // may hold `now()` lower still, which is the conservative direction and proves nothing.
+        const side = short as unknown as { settledCeiling(source: SQL): Promise<number> };
+        const ceiling = await side.settledCeiling(sql`select rev as clock, updated_at as at from ${containers}`);
+        expect(ceiling).toBeLessThan(Number(held!.value));
+        expect(await short.now()).toBeLessThan(Number(held!.value));
+        expect(await revOf(before.id)).toBeLessThan(Number(held!.value));
     });
 });
 
@@ -292,6 +314,37 @@ describe("the feed", () => {
         expect(changes.documents.some((doc) => doc.containerId === page.id && doc.kind === "content")).toBe(true);
     });
 
+    /**
+     * Compaction folds a document's updates into a snapshot and deletes them, thirty seconds after an
+     * edit. The feed read the updates alone, so a reader away longer than that was never told the
+     * document had changed (2026-12-14). The snapshot's `through_seq` stands in for what it folded.
+     */
+    it("still reports a document whose updates were folded into a snapshot", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const page = await service.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "compacted while away",
+            icon: null,
+            config: null
+        });
+        const before = await feed.now();
+        await app.server.contentWriter.write(owner.id, page.id, "document", "Written, then folded.", "replace");
+
+        // What `compactIntoSnapshot` leaves behind: one snapshot naming the highest update it folded,
+        // and none of the updates.
+        await db.execute(sql`
+            insert into crdt_snapshot (id, container_id, doc_kind, payload, version, through_seq)
+            select ${uuidv7()}::uuid, container_id, doc_kind, decode('', 'hex'), decode('', 'hex'), max(seq)
+            from crdt_update where container_id = ${page.id}::uuid and doc_kind = 'content'
+            group by container_id, doc_kind
+        `);
+        await db.execute(sql`delete from crdt_update where container_id = ${page.id}::uuid`);
+
+        const changes = await feed.since(owner.id, before, 500);
+        expect(changes.documents.some((doc) => doc.containerId === page.id && doc.kind === "content")).toBe(true);
+    });
+
     /** A feed is not a way round the ACL: it says what changed, of what this account may see. */
     it("does not report somebody else's containers", async () => {
         const root = await service.ensureUserRoot(owner.id);
@@ -325,6 +378,28 @@ describe("the feed", () => {
         expect(entry).toBeDefined();
         // Field for field against `containers.get`, which is what `GET /api/containers/:id` answers.
         // A drift here is a copy that disagrees with the server it was filled from.
+        expect(entry!.container).toEqual(await service.get(owner.id, made.id));
+    });
+
+    /**
+     * And the source's own dates with it. They were not read, so every catch-up row said `null` and
+     * overwrote the dates a live row had carried: mail and chat drawn in the mirror's order, not the
+     * sender's, after every reconnect (2026-12-14).
+     */
+    it("carries the source's own dates, as its own route would", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const made = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "sent in March",
+            icon: null,
+            config: null,
+            sourceCreatedAt: "2026-03-02T09:14:00.000Z",
+            sourceUpdatedAt: "2026-03-03T10:00:00.000Z"
+        });
+        const changes = await feed.since(owner.id, (await revOf(made.id)) - 1, 500);
+        const entry = changes.rows.find((row) => row.container.id === made.id);
+        expect(entry!.container.sourceCreatedAt).toBe("2026-03-02T09:14:00.000Z");
         expect(entry!.container).toEqual(await service.get(owner.id, made.id));
     });
 

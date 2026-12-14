@@ -1,8 +1,8 @@
 import { bundleBeside, consoleLogger, serveTextProjection, type TextProjectionService } from "@note/plugin-sdk-server";
 import { TEXT_CALENDAR, containerExportRequestSchema, exportAction } from "@note/protocol";
-import type { Container } from "@note/protocol";
 import { eventAsIcs, notesUnder, type ExportReader } from "../src/lib/export.js";
-import { eventToText, formatWhen, readEvent } from "../src/lib/model.js";
+import { formatWhen, readEvent } from "../src/lib/model.js";
+import { childrenOf, eventProjection } from "./project.js";
 import { startReminders } from "./reminders.js";
 
 /**
@@ -67,13 +67,7 @@ const service: TextProjectionService = await serveTextProjection({
                 throw new Error(`the calendar writes events as ${TEXT_CALENDAR}, not ${request.mimeType}`);
             }
             const client = service.client;
-            const children: ExportReader["children"] = async (containerId) => {
-                const all: Container[] = [];
-                for await (const child of client.iterateChildren(containerId)) {
-                    all.push(child);
-                }
-                return all;
-            };
+            const children = childrenOf(client);
             // Only notes filed under the event: this client reads as the service, not as whoever
             // asked for the file, so an id taken from the config as given would read any document.
             const read: ExportReader = {
@@ -99,18 +93,7 @@ const service: TextProjectionService = await serveTextProjection({
     },
     async project({ containerId, containerType, ticket, client }) {
         if (containerType === "calendar-event") {
-            const container = await client.getContainer(containerId);
-            const fields = readEvent(container.config);
-            const text = eventToText(container.title, fields, locale);
-            if (!fields.notesId) {
-                return text;
-            }
-            // The notes are a `document` container of their own since ADR 0021, owned by a plugin
-            // this one may not import. Asking the platform is how the two meet: whoever owns
-            // `document` answers, this service never learns who that is, and the ticket keeps the
-            // whole thing inside one bounded walk.
-            const notes = await client.getContainerText(fields.notesId, ticket).catch(() => undefined);
-            return notes?.text.trim() ? `${text}\n\n${notes.text.trim()}` : text;
+            return eventProjection(client, containerId, ticket, locale);
         }
 
         // A calendar, or a year or month inside one. What it *is* is what is in it, and an entry with

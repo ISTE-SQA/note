@@ -1099,6 +1099,10 @@ export const pushKeys = pgTable("push_key", {
  * The token is unique across accounts. A phone that signs in as somebody else registers the same
  * token again, and the row moves — a token belongs to an installation, and an installation shows the
  * notifications of whoever is signed in on it, never of whoever was.
+ *
+ * And it lives as long as the session it was registered on (security review 2026-12-14, M8): the row
+ * carries that session's family, the row goes wherever the family is revoked, and a family no longer
+ * live is never pushed to.
  */
 export const pushDevices = pgTable(
     "push_device",
@@ -1110,10 +1114,20 @@ export const pushDevices = pgTable(
         platform: text("platform").notNull(),
         token: text("token").notNull(),
         label: text("label").notNull().default(""),
+        /**
+         * The session family the device registered on, from its access token. Null only on a row
+         * registered before migration 0017, which every launch's registration binds; until then it is
+         * deleted whenever any family of its account is revoked, since nothing says which one it was.
+         */
+        familyId: uuid("family_id"),
         createdAt,
         lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow()
     },
-    (table) => [uniqueIndex("push_device_token_unique").on(table.token), index("push_device_user").on(table.userId)]
+    (table) => [
+        uniqueIndex("push_device_token_unique").on(table.token),
+        index("push_device_user").on(table.userId),
+        index("push_device_family").on(table.familyId)
+    ]
 );
 
 export type PushDeviceRow = typeof pushDevices.$inferSelect;

@@ -17,6 +17,7 @@ import type { Database } from "../db/index.js";
 import { apiTokens, identities, invites, sessions, users, type SessionRow, type UserRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import { forgetFamilyDevices, forgetOtherFamilyDevices, forgetUserDevices } from "../push/families.js";
 import { fakeVerify, hashPassword, needsRehash, verifyPassword } from "./passwords.js";
 import { generateOpaqueToken, hashOpaqueToken, signAccessToken } from "./tokens.js";
 import { generateTotpSecret, totpEnrolmentUri, verifyTotp } from "./totp.js";
@@ -176,7 +177,7 @@ export class AuthService {
         const tokenHash = hashOpaqueToken(refreshToken);
         const [session] = await this.db.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).limit(1);
         if (session) {
-            await this.revokeFamily(session.familyId);
+            await this.revokeFamily(session.userId, session.familyId);
         }
     }
 
@@ -185,6 +186,8 @@ export class AuthService {
             .update(sessions)
             .set({ revokedAt: new Date() })
             .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+        // And the phones: a push registration lives as long as the session it was made on (M8).
+        await forgetUserDevices(this.db, userId);
         // The sockets too. A refresh family is what the *next* request presents; a socket presented
         // its credential once, when it opened, and would otherwise keep reading until the access
         // token behind it lapsed — which for a disabled account is the whole of what disabling was
@@ -419,7 +422,7 @@ export class AuthService {
         if (!row) {
             throw notFound("No such session");
         }
-        await this.revokeFamily(familyId);
+        await this.revokeFamily(userId, familyId);
         this.log.info({ userId, familyId }, "a session was revoked by its owner");
     }
 
@@ -655,13 +658,14 @@ export class AuthService {
 
     // --- internals --------------------------------------------------------------------------------
 
-    /** Every family of this account except one. Returns how many were still live. */
+    /** Every family of this account except one, with their push registrations. Returns how many were still live. */
     private async revokeOtherFamilies(userId: string, keepFamilyId: string): Promise<number> {
         const revoked = await this.db
             .update(sessions)
             .set({ revokedAt: new Date() })
             .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), ne(sessions.familyId, keepFamilyId)))
             .returning({ familyId: sessions.familyId });
+        await forgetOtherFamilyDevices(this.db, userId, keepFamilyId);
         return new Set(revoked.map((row) => row.familyId)).size;
     }
 
@@ -754,7 +758,7 @@ export class AuthService {
             throw unauthorized("Invalid session");
         }
         if (user.disabledAt) {
-            await this.revokeFamily(session.familyId);
+            await this.revokeFamily(session.userId, session.familyId);
             throw forbidden("This account is disabled");
         }
         return user;
@@ -796,7 +800,7 @@ export class AuthService {
                 { userId: session.userId, familyId: session.familyId },
                 "refresh token reuse detected; revoking session family"
             );
-            await this.revokeFamily(session.familyId);
+            await this.revokeFamily(session.userId, session.familyId);
             throw unauthorized("Session revoked");
         }
         const user = await this.sessionUser(session);
@@ -809,11 +813,13 @@ export class AuthService {
         return issued.result;
     }
 
-    private async revokeFamily(familyId: string): Promise<void> {
+    /** Ends one family, and the push registrations made on it (M8). */
+    private async revokeFamily(userId: string, familyId: string): Promise<void> {
         await this.db
             .update(sessions)
             .set({ revokedAt: new Date() })
             .where(and(eq(sessions.familyId, familyId), isNull(sessions.revokedAt)));
+        await forgetFamilyDevices(this.db, userId, familyId);
     }
 
     private async issue(

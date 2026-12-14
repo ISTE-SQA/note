@@ -1,5 +1,5 @@
 import { pushMessageSchema } from "@note/protocol";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,7 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { identities, pushKeys, users } from "../src/db/schema.js";
+import { refreshCookieName } from "../src/auth/plugin.js";
+import { identities, pushDevices, pushKeys, sessions, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import { open, type Envelope } from "../src/push/envelope.js";
 import { PUSH_GRACE_MS } from "../src/push/service.js";
@@ -342,5 +343,161 @@ describe("a notification, pushed", () => {
 
     it("exchanges the service account for a token once, not once per push", () => {
         expect(tokenExchanges).toBe(1);
+    });
+});
+
+/**
+ * Security review 2026-12-14, M8 and L8's push half: a registration used to outlive the session it was
+ * made on, so a phone signed out, revoked or handed on went on being sent every notification sealed
+ * with a key it still held. It now lives exactly as long as its session family.
+ */
+describe("a registration ends with its session", () => {
+    interface Signed {
+        token: string;
+        cookie: string;
+        familyId: string;
+    }
+
+    async function signIn(user: { email: string }): Promise<Signed> {
+        const response = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: user.email, password }
+        });
+        expect(response.statusCode).toBe(200);
+        const token = response.json().accessToken as string;
+        const cookie = response.cookies.find((c) => c.name === refreshCookieName)!.value;
+        const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { fam: string };
+        return { token, cookie, familyId: claims.fam };
+    }
+
+    /** A fresh account per case, so no case leans on what another did to a session. */
+    async function person(name: string): Promise<{ id: string; email: string }> {
+        const user = { id: uuidv7(), email: `${prefix}-${name}-${uuidv7()}@example.test` };
+        await createUser(user);
+        return user;
+    }
+
+    /** Which of these FCM tokens a push to the account reaches. Awaited: no waiting on the fake. */
+    async function reached(userId: string, tokens: string[]): Promise<string[]> {
+        sent = [];
+        await app.server.push.send(userId, { type: "cleared" });
+        return sent.map((push) => push.token).filter((token) => tokens.includes(token));
+    }
+
+    async function deviceIds(userId: string): Promise<string[]> {
+        const rows = await db.select().from(pushDevices).where(eq(pushDevices.userId, userId));
+        return rows.map((row) => row.id);
+    }
+
+    it("is deleted by a sign-out, and the account's other devices stay", async () => {
+        const carol = await person("carol");
+        const phone = await signIn(carol);
+        const laptop = await signIn(carol);
+        const onPhone = await register(phone.token, `${prefix}-carol-phone`);
+        const onTablet = await register(laptop.token, `${prefix}-carol-tablet`);
+        expect(await reached(carol.id, [`${prefix}-carol-phone`, `${prefix}-carol-tablet`])).toHaveLength(2);
+
+        const out = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/logout",
+            cookies: { [refreshCookieName]: phone.cookie }
+        });
+        expect(out.statusCode).toBe(204);
+
+        expect(await deviceIds(carol.id)).toEqual([onTablet.device.id]);
+        expect(await deviceIds(carol.id)).not.toContain(onPhone.device.id);
+        expect(await reached(carol.id, [`${prefix}-carol-phone`, `${prefix}-carol-tablet`])).toEqual([
+            `${prefix}-carol-tablet`
+        ]);
+    });
+
+    it("is deleted when its session is revoked from another device", async () => {
+        const dave = await person("dave");
+        const lost = await signIn(dave);
+        const laptop = await signIn(dave);
+        await register(lost.token, `${prefix}-dave-lost`);
+        const revoked = await app.server.inject({
+            method: "DELETE",
+            url: `/api/auth/sessions/${lost.familyId}`,
+            headers: auth(laptop.token)
+        });
+        expect(revoked.statusCode).toBe(204);
+        expect(await deviceIds(dave.id)).toEqual([]);
+        expect(await reached(dave.id, [`${prefix}-dave-lost`])).toEqual([]);
+    });
+
+    it("is deleted when the others are signed out or the password changes, except this device's", async () => {
+        const erin = await person("erin");
+        const here = await signIn(erin);
+        const other = await signIn(erin);
+        const mine = await register(here.token, `${prefix}-erin-here`);
+        await register(other.token, `${prefix}-erin-other`);
+        const out = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/sessions/revoke-others",
+            headers: auth(here.token)
+        });
+        expect(out.statusCode).toBe(200);
+        expect(await deviceIds(erin.id)).toEqual([mine.device.id]);
+
+        const again = await signIn(erin);
+        await register(again.token, `${prefix}-erin-other`);
+        await app.server.authService.changePassword(erin.id, here.familyId, password, `${password}-new`);
+        expect(await deviceIds(erin.id)).toEqual([mine.device.id]);
+    });
+
+    it("is never pushed to once its family is no longer live, however that happened", async () => {
+        const frank = await person("frank");
+        const phone = await signIn(frank);
+        await register(phone.token, `${prefix}-frank-phone`);
+        // Expired, or revoked by something that is not `AuthService` (the command-line reset).
+        await db
+            .update(sessions)
+            .set({ expiresAt: new Date(Date.now() - 1000) })
+            .where(eq(sessions.familyId, phone.familyId));
+        expect(await reached(frank.id, [`${prefix}-frank-phone`])).toEqual([]);
+    });
+
+    it("pushes nothing to a disabled account, and disabling deletes its devices", async () => {
+        const grace = await person("grace");
+        const phone = await signIn(grace);
+        await register(phone.token, `${prefix}-grace-phone`);
+        // Disabled without the sessions going (a write that is not `updateAccount`): nothing is sent.
+        await db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, grace.id));
+        expect(await reached(grace.id, [`${prefix}-grace-phone`])).toEqual([]);
+
+        await db.update(users).set({ disabledAt: null }).where(eq(users.id, grace.id));
+        expect(await reached(grace.id, [`${prefix}-grace-phone`])).toEqual([`${prefix}-grace-phone`]);
+        await app.server.authService.updateAccount(alice.id, grace.id, { disabled: true });
+        expect(await deviceIds(grace.id)).toEqual([]);
+    });
+
+    it("binds a registration from before the family existed at its next registration, or deletes it", async () => {
+        const heidi = await person("heidi");
+        const phone = await signIn(heidi);
+        const laptop = await signIn(heidi);
+        // A row from before migration 0017: delivered, as it was.
+        const legacy = uuidv7();
+        await db
+            .insert(pushDevices)
+            .values({ id: legacy, userId: heidi.id, platform: "android", token: `${prefix}-heidi-old` });
+        expect(await reached(heidi.id, [`${prefix}-heidi-old`])).toEqual([`${prefix}-heidi-old`]);
+
+        // The phone's next start registers it again, which binds it to that session.
+        await register(phone.token, `${prefix}-heidi-old`);
+        const [bound] = await db.select().from(pushDevices).where(eq(pushDevices.id, legacy));
+        expect(bound!.familyId).toBe(phone.familyId);
+
+        // One that is never registered again goes with the first family of its account to be revoked.
+        await db
+            .insert(pushDevices)
+            .values({ id: uuidv7(), userId: heidi.id, platform: "android", token: `${prefix}-heidi-lost` });
+        await app.server.inject({
+            method: "DELETE",
+            url: `/api/auth/sessions/${laptop.familyId}`,
+            headers: auth(phone.token)
+        });
+        expect(await deviceIds(heidi.id)).toEqual([legacy]);
     });
 });

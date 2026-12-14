@@ -5,17 +5,18 @@ import type {
     PushMessage,
     PushRegistration
 } from "@note/protocol";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { uuidv7 } from "uuidv7";
 import type { SecretBox } from "../crypto/secretbox.js";
 import type { Database } from "../db/index.js";
-import { pushDevices, pushKeys, type PushDeviceRow } from "../db/schema.js";
+import { pushDevices, pushKeys, users, type PushDeviceRow } from "../db/schema.js";
 import { notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { NotificationDelivery, NotificationService } from "../shell/notifications.js";
 import { bodyLimit, seal } from "./envelope.js";
+import { liveFamily } from "./families.js";
 import type { PushTransport } from "./fcm.js";
 
 /**
@@ -74,16 +75,23 @@ export class PushService {
         return this.transport !== undefined;
     }
 
-    async register(userId: string, request: PushDeviceRegisterRequest): Promise<PushRegistration> {
+    /**
+     * Registers this installation for the account, on the session family of the access token that
+     * asked: the row is deleted when that family is revoked, and not pushed to once it is no longer
+     * live (`families.ts`, M8). Answers with the account's key.
+     */
+    async register(userId: string, familyId: string, request: PushDeviceRegisterRequest): Promise<PushRegistration> {
         const key = await this.keyFor(userId);
         const now = new Date();
         // By token: the same installation registering again — every launch does — is the same row,
-        // and one that has signed in as somebody else is moved to them rather than duplicated.
+        // and one that has signed in as somebody else, or again as the same person, is moved to that
+        // session rather than duplicated.
         const [row] = await this.db
             .insert(pushDevices)
             .values({
                 id: uuidv7(),
                 userId,
+                familyId,
                 platform: request.platform,
                 token: request.token,
                 label: request.label ?? ""
@@ -92,6 +100,7 @@ export class PushService {
                 target: pushDevices.token,
                 set: {
                     userId,
+                    familyId,
                     platform: request.platform,
                     ...(request.label !== undefined && { label: request.label }),
                     lastSeenAt: now
@@ -182,7 +191,7 @@ export class PushService {
         if (!this.transport) {
             return;
         }
-        const devices = await this.db.select().from(pushDevices).where(eq(pushDevices.userId, userId));
+        const devices = await this.deliverableDevices(userId);
         if (devices.length === 0) {
             return;
         }
@@ -206,6 +215,22 @@ export class PushService {
             this.log.info({ userId, devices: gone.length }, "forgot devices Google says are gone");
             await this.db.delete(pushDevices).where(inArray(pushDevices.id, gone));
         }
+    }
+
+    /**
+     * The devices a push for this account may go to: none for a disabled account (L8), and only those
+     * whose session family is still live (M8). Revoking a family deletes its rows already; this also
+     * covers a family that simply expired, or was revoked by something that does not go through
+     * `AuthService` (the command-line password reset). Skipped rather than deleted here, because a
+     * lost-answer refresh leaves its family without a live link for a moment (`refreshAgain`).
+     */
+    private async deliverableDevices(userId: string): Promise<PushDeviceRow[]> {
+        const rows = await this.db
+            .select({ device: pushDevices })
+            .from(pushDevices)
+            .innerJoin(users, eq(users.id, pushDevices.userId))
+            .where(and(eq(pushDevices.userId, userId), isNull(users.disabledAt), liveFamily()));
+        return rows.map((row) => row.device);
     }
 
     // --- the key ----------------------------------------------------------------------------------

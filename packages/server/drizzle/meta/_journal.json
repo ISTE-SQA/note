@@ -120,6 +120,13 @@
       "when": 1797284878799,
       "tag": "0016_workflow_enabler",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797287065773,
+      "tag": "0017_push_device_family",
+      "breakpoints": true
     }
   ]
 }

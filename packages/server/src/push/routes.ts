@@ -39,7 +39,7 @@ export async function registerPushRoutes(app: FastifyInstance): Promise<void> {
                 response: { 200: pushRegistrationSchema, 400: apiErrorSchema, 401: apiErrorSchema }
             }
         },
-        async (request) => app.push.register(request.principal!.userId, request.body)
+        async (request) => app.push.register(request.principal!.userId, request.principal!.familyId, request.body)
     );
 
     routes.delete(

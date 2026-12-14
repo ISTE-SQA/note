@@ -2,6 +2,57 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, later — does "a change made elsewhere never reaches an open view" hit anything besides
+mail? Yes, broadly; the main classes are fixed.** Three audits: every server write path against the
+push, every plugin view against a dropped socket, and the desktop core's writers against its windows.
+
+- **Fixed: a browser tab missed everything that changed while its socket was down.** The reconnect
+  relisted only the sidebar's open levels, so plugin views (mail lists and threads, RocketChat rooms and
+  rail, calendar, directory, literature) stayed as they were. `welcome`/`pong` carry the feed's
+  settled `position`, and the tab sends `containersSince` from it (`811ff2d12`, ADR 0135 §6). The
+  same catch-up as the desktop's, so the same `onChanged` nudges reach the plugins.
+- **Fixed: destroyed containers were never announced live** (links, sections typed away, purges,
+  RocketChat re-imports): the ACL walk found no row. Readers of the parent get the nudge and a
+  `removed` frame.
+- **Fixed in the feed (`231fcb445`):** catch-up rows had `null` source dates, which overwrote mail and
+  chat dates on every desktop reconnect. The settled ceiling could name an in-flight revision, which a
+  resuming reader then skipped. Document changes vanished from the feed once compacted (30 s), and
+  past 1,000 documents ordering by id skipped some.
+- **Fixed: the account was never re-read**, so favourites added on one device never showed on another,
+  and that device's next favourite **overwrote** them. `notify/userChanged` and a re-read on reconnect.
+- **Fixed: calendar events filed elsewhere** (another browser, the agent, a mail invitation) never
+  appeared live: they sit under month folders the listener ignored (`abd270878`).
+- **Open, from the server audit** (an agent's reading, not each one reproduced):
+  - Order-only rewrites (section moves, `arrangeSections`, `rebuild`) are deliberately not
+    announced, so open sidebars keep the old order.
+  - Trashing a subtree announces only its root, so links into it and a grantee's shared descendant
+    are not told; restore likewise, and a re-homing restore emits only `moved`.
+  - The blob ledger's change queue is one array per instance, so one transaction's `settle()` can
+    announce another's uncommitted change.
+  - A transaction longer than the 60 s settle window looks settled the moment it commits (`updated_at`
+    is its start time).
+  - A grant change pushes only the granted container; descendants' `permission` stays stale in a
+    browser.
+  - The catch-up never reports `unreadable`: a container moved out of a share while a grantee's
+    desktop was offline stays in that copy. That is a privacy issue.
+  - Notifications deleted by foreign-key cascade send no frame.
+  - A Redis gap resyncs only CRDT documents (multi-instance only).
+  - Live frames carry no `rev`, so a late catch-up page can overwrite a newer live row; this heals
+    via `followUpOnTheTail` except on a first copy.
+  - `crdt_snapshot` has no index on `through_seq`; the feed now scans it, and the index needs a `0001_`
+    migration.
+  - The mail mirror writes whole `config` objects from snapshots (`mirror/flags.ts`). A flag pass that
+    read upstream before a `STORE` could write `seen: false` back after it, bold again for one poll.
+    This is unverified, and is a candidate for "mark as read does not stick".
+- **Open, from the plugin audit:**
+  - Workflow runs started elsewhere never appear unless one is already running (no push, and polling
+    only while active).
+  - Directory, MediaWiki category and the shell's listing cache link targets for the life of the view
+    and match changes by the link's id, so a renamed target never redraws.
+  - `blob.safetyChanged` is window-local, and notification mutes are not pushed.
+- **Open on the desktop:** with the socket down and HTTP up for a long time, rows the walk copies reach
+  open views only when the socket returns.
+
 **2026-12-14 — mail read state, the mail header's recipients, and dialogs on a phone.** Four
 reports, three commits in the client and one in the desktop app.
 

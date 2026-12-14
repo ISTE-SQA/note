@@ -1,11 +1,11 @@
 import { graphToText, readChatTranscript, readGraph } from "@note/container-model";
 import { toPlainText } from "@note/editor-model";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import type { BlobService } from "../blobs/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { blobReferences, type ContainerRow } from "../db/schema.js";
+import { blobAliases, blobReferences, blobs, type ContainerRow } from "../db/schema.js";
 import type { WorkflowNodeTemplate } from "@note/protocol";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -632,14 +632,7 @@ export class TextProjectionService {
         }
 
         if (type === fileType) {
-            const [reference] = await this.deps.db
-                .select({ blobId: blobReferences.blobId })
-                .from(blobReferences)
-                .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
-                .orderBy(blobReferences.createdAt)
-                .limit(1);
-            const text = reference ? await this.deps.blobs.text(reference.blobId) : "";
-            return { text, source: "file", truncated: false };
+            return { text: await this.fileText(containerId), source: "file", truncated: false };
         }
 
         if (type === chatType) {
@@ -653,6 +646,33 @@ export class TextProjectionService {
             return { text: nodes.map((node) => node.content).join("\n\n"), source: "chat", truncated: false };
         }
         return undefined;
+    }
+
+    /**
+     * A file container's extracted text — through a **verified** reference to a **ready** blob only
+     * (14 December review, L18), the same claim `BlobService` asks before it serves the bytes.
+     *
+     * An upload ticket writes its reference before any bytes arrive, so an unverified one is only a
+     * claim: naming a private file's SHA-256 on a ticket was enough to read its text here. The blob
+     * is reached through its alias when the reference names one (ADR 0227).
+     */
+    private async fileText(containerId: string): Promise<string> {
+        const [reference] = await this.deps.db
+            .select({ blobId: blobReferences.blobId })
+            .from(blobReferences)
+            .leftJoin(blobAliases, eq(blobAliases.id, blobReferences.blobId))
+            .innerJoin(blobs, eq(blobs.id, sql`coalesce(${blobAliases.blobId}, ${blobReferences.blobId})`))
+            .where(
+                and(
+                    eq(blobReferences.containerId, containerId),
+                    eq(blobReferences.role, contentRole),
+                    eq(blobReferences.verified, true),
+                    eq(blobs.status, "ready")
+                )
+            )
+            .orderBy(blobReferences.createdAt)
+            .limit(1);
+        return reference ? await this.deps.blobs.text(reference.blobId) : "";
     }
 
     /** A structural type's content is what is inside it: titles and types, one per line. */

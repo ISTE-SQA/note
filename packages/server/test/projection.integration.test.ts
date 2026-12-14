@@ -8,7 +8,15 @@ import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { containerReferences, containerRemovals, containers, identities, users } from "../src/db/schema.js";
+import {
+    blobReferences,
+    blobs,
+    containerReferences,
+    containerRemovals,
+    containers,
+    identities,
+    users
+} from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
@@ -281,6 +289,49 @@ describe("GET /api/containers/:id/text", () => {
         const containerId = await newContainer("document", "Untitled");
         const response = await app.server.inject({ method: "GET", url: `/api/containers/${containerId}/text` });
         expect(response.statusCode).toBe(401);
+    });
+
+    /**
+     * 14 December review, L18: an upload ticket writes its reference before any bytes arrive, so a
+     * reference that is not verified is only a claim — naming a private file's digest was enough to
+     * read its extracted text here. Only a verified reference to a ready blob is a file's text.
+     */
+    it("reads a file's text only through a verified reference to a ready blob", async () => {
+        const made: string[] = [];
+        const fileWith = async (verified: boolean, status: "pending" | "ready"): Promise<string> => {
+            const containerId = await newContainer("file", "Private.pdf");
+            const blobId = uuidv7();
+            made.push(blobId);
+            await db.insert(blobs).values({
+                id: blobId,
+                sha256: `${blobId.replaceAll("-", "")}${blobId.replaceAll("-", "")}`.slice(0, 64),
+                size: 1,
+                contentType: "application/pdf",
+                storageKey: `test/${blobId}`,
+                status,
+                extractionStatus: "ready",
+                extractedText: "the private page",
+                refcount: 1
+            });
+            await db.insert(blobReferences).values({ id: uuidv7(), blobId, containerId, role: "content", verified });
+            return containerId;
+        };
+        const textOf = async (containerId: string): Promise<string> =>
+            (
+                await app.server.inject({
+                    method: "GET",
+                    url: `/api/containers/${containerId}/text`,
+                    headers: auth(owner.token)
+                })
+            ).json().text as string;
+        try {
+            expect(await textOf(await fileWith(false, "ready"))).toBe("");
+            expect(await textOf(await fileWith(true, "pending"))).toBe("");
+            expect(await textOf(await fileWith(true, "ready"))).toBe("the private page");
+        } finally {
+            await db.delete(blobReferences).where(inArray(blobReferences.blobId, made));
+            await db.delete(blobs).where(inArray(blobs.id, made));
+        }
     });
 });
 

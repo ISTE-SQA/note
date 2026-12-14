@@ -99,6 +99,13 @@
       "when": 1796295630563,
       "tag": "0013_plugin_signature",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797257037552,
+      "tag": "0014_settle_clock",
+      "breakpoints": true
     }
   ]
 }

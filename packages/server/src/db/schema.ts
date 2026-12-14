@@ -53,6 +53,18 @@ export const identityProvider = pgEnum("identity_provider", ["local", "oidc"]);
 
 const createdAt = timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+/**
+ * `created_at` for a row the change feed reads a settle window off (ADR 0103): `crdt_update`,
+ * `crdt_snapshot` and `container_removal`. **The time the row was written, not the time its
+ * transaction began** — `clock_timestamp()` rather than `now()`. The window assumes a row's time is
+ * when its number was drawn; under `now()` a transaction that ran for longer than the window wrote rows
+ * that looked settled the instant they committed, and a lower number still in flight elsewhere was
+ * stepped over. `container.updated_at` is the same time, set by the `container_rev` trigger
+ * (`drizzle/0014_settle_clock.sql`).
+ */
+const writtenAt = timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .default(sql`clock_timestamp()`);
 
 export const users = pgTable(
     "user",
@@ -497,7 +509,7 @@ export const containerRemovals = pgTable(
          * (ADR 0103). `container.updated_at` and `crdt_update.created_at` do the same job for the
          * other two sides; this table needed one of its own because the row it speaks for is gone.
          */
-        createdAt
+        createdAt: writtenAt
     },
     (table) => [
         // Not for the feed — that reads by `rev`, which is the primary key — but for the writer, which
@@ -542,7 +554,7 @@ export const crdtUpdates = pgTable(
         /** Loro peer id of whoever produced the update, for debugging and for echo suppression. */
         peer: text("peer"),
         payload: bytea("payload").notNull(),
-        createdAt
+        createdAt: writtenAt
     },
     (table) => [index("crdt_update_doc_seq_idx").on(table.containerId, table.docKind, table.seq)]
 );
@@ -560,9 +572,14 @@ export const crdtSnapshots = pgTable(
         version: bytea("version").notNull(),
         /** Highest `crdt_update.seq` folded into this snapshot; everything above it still replays. */
         throughSeq: bigint("through_seq", { mode: "bigint" }).notNull(),
-        createdAt
+        createdAt: writtenAt
     },
-    (table) => [index("crdt_snapshot_doc_idx").on(table.containerId, table.docKind, table.createdAt)]
+    (table) => [
+        index("crdt_snapshot_doc_idx").on(table.containerId, table.docKind, table.createdAt),
+        // The change feed unions `through_seq > $watermark` into its document scan on every catch-up
+        // (`containers/changes.ts`); without this that is a sequential scan of every snapshot.
+        index("crdt_snapshot_through_seq_idx").on(table.throughSeq)
+    ]
 );
 
 // --- blobs -------------------------------------------------------------------------------------------

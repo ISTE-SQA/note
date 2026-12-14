@@ -12,7 +12,7 @@ type Containers = Pick<PluginServiceClient, "getContainer">;
  * parent answered that press with the drawer, which is not a site and threw. Bounded, because a
  * parent chain is only ever trusted as far as it is short.
  */
-export async function siteOf(client: Containers, containerId: string): Promise<string> {
+async function siteOf(client: Containers, containerId: string): Promise<string> {
     let container = await client.getContainer(containerId);
     for (let hops = 0; hops < 4 && container.type !== "mediawiki-site" && container.parentId; hops += 1) {
         container = await client.getContainer(container.parentId);

@@ -123,6 +123,7 @@ function openCopy(account: { id: string; email: string }): void {
     const opened = openDatabase(dir, key, held, store, documents);
     const openedStore = store;
     const permissionRefresh = newPermissionRefresh();
+    copy.permissionRefresh = permissionRefresh;
     copy.blobCopy = newBlobCopy(held);
     const gateway = newGateway(held, documents, openedStore, permissionRefresh);
     copy.gateway = gateway;
@@ -319,6 +320,7 @@ export function closeCopy(): Promise<void> | undefined {
     copy.backfill?.stop("The copy was closed.");
     // A sweep put off until its interval passes must not run against the next account's copy.
     copy.accessSweep?.stop();
+    copy.permissionRefresh?.stop();
     copy.courier?.stop();
     copy.outbox?.close();
     // Anything typed in the last few seconds, before the copy goes. The debounce that keeps a
@@ -345,6 +347,7 @@ export function closeCopy(): Promise<void> | undefined {
     // copy's count is not this account's.
     copy.blobCopy = undefined;
     copy.accessSweep = undefined;
+    copy.permissionRefresh = undefined;
     copy.copyAccount = undefined;
     return closing;
 }

@@ -1,5 +1,5 @@
 import { CONTENTS_LIMIT, type Container } from "@note/protocol";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { PermissionRefresh } from "../src/store/permission-refresh.js";
 
@@ -136,7 +136,53 @@ describe("a container the server says is no longer readable", () => {
             // and the reconnect sweep asks again.
             expect(forgotten).toEqual([id(1)]);
             expect(applied).toEqual([]);
+            refresh.stop();
         }
+    });
+
+    /*
+     * L34 (the 14 December review): the withdrawal is pushed once, and a read that failed then was
+     * never tried again while the socket stayed up — so what was beneath the withdrawn container stayed
+     * readable until the next reconnect's sweep, which on a stable connection can be days.
+     */
+    describe("when the read fails", () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("asks again, backing off, until it is answered", async () => {
+            const failing: { status?: number } = { status: 503 };
+            const { refresh, asked, forgotten } = harness(
+                Object.assign(failing, { beneath: [id(200), id(201)], readable: (each: string) => each === id(201) })
+            );
+            await refresh.withdraw([id(1)]);
+            expect(asked).toHaveLength(1);
+
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(asked).toHaveLength(2);
+            // Still failing: the next try waits twice as long.
+            await vi.advanceTimersByTimeAsync(9_000);
+            expect(asked).toHaveLength(2);
+            failing.status = 200;
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(asked).toHaveLength(3);
+            expect(forgotten).toEqual([id(1), id(200)]);
+
+            // Answered: nothing more is owed.
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(asked).toHaveLength(3);
+        });
+
+        it("asks nothing more once the copy has closed", async () => {
+            const { refresh, asked } = harness({ beneath: [id(200)], status: 503 });
+            await refresh.withdraw([id(1)]);
+            refresh.stop();
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(asked).toHaveLength(1);
+        });
     });
 
     it("costs no request for an id this copy never held", async () => {

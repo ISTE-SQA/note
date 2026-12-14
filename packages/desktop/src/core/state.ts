@@ -12,6 +12,7 @@ import type { OfflineContainers } from "../store/containers.js";
 import type { LocalDatabase } from "../store/database.js";
 import type { ContainerModel } from "../store/model.js";
 import type { AccessSweep } from "../store/access-sweep.js";
+import type { PermissionRefresh } from "../store/permission-refresh.js";
 import type { BlobCopy } from "../store/blob-copy.js";
 import type { Projection } from "../store/projection.js";
 import type { LocalSearch } from "../store/search.js";
@@ -79,6 +80,8 @@ interface CopyParts {
     backfill: Backfill | undefined;
     /** The reconnect's access sweep (ADR 0103). Built with the copy, and asked at every welcome. */
     accessSweep: AccessSweep | undefined;
+    /** What a share change or a withdrawal reads again (ADR 0103). Kept to stop its retry when the copy closes. */
+    permissionRefresh: PermissionRefresh | undefined;
     backfilling: ReturnType<typeof setInterval> | undefined;
     pluginAssets: PluginAssets | undefined;
     copyingPlugins: ReturnType<typeof setInterval> | undefined;
@@ -106,6 +109,7 @@ export const copy: CopyParts = {
     offlineContainers: undefined,
     backfill: undefined,
     accessSweep: undefined,
+    permissionRefresh: undefined,
     backfilling: undefined,
     pluginAssets: undefined,
     copyingPlugins: undefined,

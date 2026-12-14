@@ -62,14 +62,36 @@ export interface PermissionRefreshOptions {
      */
     forgotten?(containerIds: readonly string[]): void;
     log: Logger;
+    /** The first wait before a failed {@link PermissionRefresh.withdraw} read is tried again. Doubles, to {@link retryCeilingMs}. */
+    retryMs?: number;
 }
+
+/** The first wait before a withdrawal's failed read is asked again. */
+const defaultRetryMs = 5_000;
+
+/** The longest wait between two tries, however often the read has failed. */
+const retryCeilingMs = 5 * 60_000;
 
 /** Reads a subtree again when a grant above it moved, and drops what is no longer readable (ADR 0103). */
 export class PermissionRefresh {
     /** Refreshes run one after another: two grant changes in a row are one subtree read twice, not at once. */
     private running: Promise<void> = Promise.resolve();
+    /** Held rows beneath a withdrawn container whose read did not get an answer. See {@link owe}. */
+    private readonly owed = new Set<string>();
+    private retrying: ReturnType<typeof setTimeout> | undefined;
+    private retryWait: number;
+    private stopped = false;
 
-    constructor(private readonly options: PermissionRefreshOptions) {}
+    constructor(private readonly options: PermissionRefreshOptions) {
+        this.retryWait = options.retryMs ?? defaultRetryMs;
+    }
+
+    /** The copy is closing: a read still owed is dropped, and none is tried again. */
+    stop(): void {
+        this.stopped = true;
+        clearTimeout(this.retrying);
+        this.retrying = undefined;
+    }
 
     /**
      * Which of these incoming rows carry a level different from the one this copy holds.
@@ -129,7 +151,45 @@ export class PermissionRefresh {
                 { containers: containerIds.length, beneath: ids.length, answered },
                 "a container was taken out of what this account reads; asked again about what was beneath it"
             );
+            if (!answered) {
+                this.owe(ids);
+            }
         });
+    }
+
+    /**
+     * A withdrawal whose read got no answer, asked again with a backoff (L34 of the 2026-12-14 review).
+     *
+     * The server pushes a withdrawal once. A read that failed then — a blip, a 429 — was never tried
+     * again while the socket stayed up, which on a stable connection is days, and what was beneath the
+     * withdrawn container stayed readable in the copy until the next reconnect's sweep. So the ids are
+     * kept and asked about again: one timer, five seconds doubling to five minutes, until a read is
+     * answered or the copy closes.
+     */
+    private owe(ids: readonly string[]): void {
+        for (const id of ids) {
+            this.owed.add(id);
+        }
+        if (this.retrying !== undefined || this.stopped) {
+            return;
+        }
+        this.retrying = setTimeout(() => {
+            this.retrying = undefined;
+            const ids = [...this.owed];
+            this.owed.clear();
+            void this.queue(async () => {
+                const answered = await this.read(ids);
+                this.retryWait = answered
+                    ? (this.options.retryMs ?? defaultRetryMs)
+                    : Math.min(this.retryWait * 2, retryCeilingMs);
+                if (!answered) {
+                    this.owe(ids);
+                }
+            }).catch((error: unknown) =>
+                this.options.log.warn({ err: error }, "could not ask again what was withdrawn")
+            );
+        }, this.retryWait);
+        this.retrying.unref?.();
     }
 
     /**

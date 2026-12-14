@@ -1,4 +1,9 @@
-import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import {
+    maybeContainer,
+    type ContainerContext,
+    type ContainerSearchHit,
+    type ContainerSearchRequest
+} from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { readPage } from "./config";
 
@@ -53,6 +58,18 @@ async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRe
 }
 
 /**
+ * What a wiki search from this view is asked of: the site itself, or a page's site where this reader
+ * can see it. Undefined for a page whose site is not this reader's (ADR 0112).
+ */
+async function searchedFrom(ctx: ContainerContext): Promise<string | undefined> {
+    const container = ctx.container.value;
+    if (container.type !== "mediawiki-page" || !container.parentId) {
+        return ctx.containerId;
+    }
+    return (await maybeContainer(ctx.containers, container.parentId))?.id;
+}
+
+/**
  * Asks the wiki, and turns what it says into rows.
  *
  * The signal is passed on, which is not a nicety: the panel debounces and aborts, and without it a
@@ -62,10 +79,15 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
-    // The scope, which is the container the panel is asking about (ADR 0059). A page names one scope
-    // and it is itself, so this is the same id it has always been — said this way so a type that later
-    // names two does not have to remember to change it here.
-    const searched = request.scope || ctx.containerId;
+    // The scope, which is the container the panel is asking about (ADR 0059) — and from a page, the
+    // site above it, because the wiki's search spans the whole wiki and the service answers it only
+    // for a caller the platform has checked on the site. A page shared on its own has no site to
+    // ask from, and so no upstream half to its search.
+    const scope = request.scope && request.scope !== ctx.containerId ? request.scope : undefined;
+    const searched = scope ?? (await searchedFrom(ctx));
+    if (!searched) {
+        return { hits: [] };
+    }
     const [answer, mirrored] = await Promise.all([
         ctx.containers.searchUpstream(searched, request.query, {
             limit: request.limit,
@@ -116,8 +138,9 @@ export async function searchUpstream(
  */
 export async function revealUpstream(ctx: ContainerContext, locator: UpstreamLocator): Promise<boolean> {
     try {
+        // Asked of the site, as the search was: filing a page is a write to the whole wiki's tree.
         const containerId = await ctx.containers.mirror(
-            ctx.containerId,
+            (await searchedFrom(ctx)) ?? ctx.containerId,
             locator.upstream.locator,
             locator.upstream.upstreamId
         );

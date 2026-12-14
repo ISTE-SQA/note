@@ -15,6 +15,7 @@ import {
     waitForToken
 } from "@note/plugin-sdk-server";
 import { MediaWikiSource } from "./mediawiki.js";
+import { siteActedOn, siteIfMayActOn } from "./site.js";
 import { readSettings } from "./source.js";
 import type { PluginRpcEnvelope } from "@note/protocol";
 
@@ -98,23 +99,16 @@ function mirrorOf(): WikiMirror {
     return (mirror ??= new WikiMirror({ client: service.client, logger }));
 }
 
-/**
- * The site a container belongs to: itself, or whatever is above it.
- *
- * A walk rather than "the parent", because a category is two levels down — site → `Categories` → the
- * category — and it now has a view of its own with a "check for changes" button in it. Taking the
- * parent answered that press with the drawer, which is not a site and threw. Bounded, because a
- * parent chain is only ever trusted as far as it is short.
- */
-async function siteOf(containerId: string): Promise<string> {
-    let container = await service.client.getContainer(containerId);
-    for (let hops = 0; hops < 4 && container.type !== "mediawiki-site" && container.parentId; hops += 1) {
-        container = await service.client.getContainer(container.parentId);
+/** The titles of a container's first `maxCategoryMembers` children, in order, each as `line` writes it. */
+async function memberLines(containerId: string, line: (title: string) => string): Promise<string[]> {
+    const lines: string[] = [];
+    for await (const child of service.client.iterateChildren(containerId, { limit: 200 })) {
+        if (lines.length >= maxCategoryMembers) {
+            break;
+        }
+        lines.push(line(child.title));
     }
-    if (container.type !== "mediawiki-site") {
-        throw new Error("That container is not inside a wiki site");
-    }
-    return container.id;
+    return lines;
 }
 
 /**
@@ -129,18 +123,6 @@ async function siteOf(containerId: string): Promise<string> {
  * the kind of thing that decision is about). The outcome of a job is a log line here and the tree
  * there; a person who wants to be told can wire a workflow that watches the site.
  */
-/** The titles of a container's first `maxCategoryMembers` children, in order, each as `line` writes it. */
-async function memberLines(containerId: string, line: (title: string) => string): Promise<string[]> {
-    const lines: string[] = [];
-    for await (const child of service.client.iterateChildren(containerId, { limit: 200 })) {
-        if (lines.length >= maxCategoryMembers) {
-            break;
-        }
-        lines.push(line(child.title));
-    }
-    return lines;
-}
-
 function startFetch(siteId: string, withFiles: boolean): { message: string } {
     // Asked before starting rather than caught after: a second job for a site already being fetched
     // is not twice the speed, and the useful answer to the person who pressed it is that it is
@@ -187,7 +169,13 @@ const rpc = serveRpc({
          * handler is how that is kept, rather than a check inside one.
          */
         refresh: async (envelope: PluginRpcEnvelope) => {
-            await mirrorOf().syncSite(await siteOf(envelope.containerId));
+            const siteId = await siteIfMayActOn(service.client, envelope);
+            if (!siteId && envelope.containerType === "mediawiki-page") {
+                // A page shared on its own: "check for changes" checks the one page its reader holds.
+                const { fetched } = await mirrorOf().loadPage(envelope.containerId);
+                return { refreshed: true, message: fetched ? "Fetched this page again" : "This page is current" };
+            }
+            await mirrorOf().syncSite(siteId ?? (await siteActedOn(service.client, envelope)));
             return { refreshed: true, message: "Checked the wiki for changes" };
         },
 
@@ -223,7 +211,7 @@ const rpc = serveRpc({
          */
         [searchAction]: async (envelope: PluginRpcEnvelope) => {
             const input = readSearchInput(envelope);
-            const siteId = await siteOf(envelope.containerId);
+            const siteId = await siteActedOn(service.client, envelope);
             const site = await service.client.getContainer(siteId);
             const secrets = await service.client.getSecrets(siteId);
             const source = new MediaWikiSource(readSettings((site.config as Record<string, unknown>) ?? {}, secrets));
@@ -262,7 +250,7 @@ const rpc = serveRpc({
             if (pageId === undefined || !title) {
                 throw new Error("A page can only be mirrored by its id and title");
             }
-            const containerId = await mirrorOf().storeOne(await siteOf(envelope.containerId), pageId, title);
+            const containerId = await mirrorOf().storeOne(await siteActedOn(service.client, envelope), pageId, title);
             // Absent means the wiki no longer has it — deleted, or renamed since the search ran. The
             // platform turns that into "no longer available", which is what the reader needs told.
             return containerId ? { containerId } : {};
@@ -308,10 +296,12 @@ const rpc = serveRpc({
         },
 
         /** Every page's text, and no files. Bounded by the site's `pages` window, paced, stoppable. */
-        fetchAllPages: async (envelope: PluginRpcEnvelope) => startFetch(await siteOf(envelope.containerId), false),
+        fetchAllPages: async (envelope: PluginRpcEnvelope) =>
+            startFetch(await siteActedOn(service.client, envelope), false),
 
         /** The same, plus every picture the fetched pages embed. */
-        fetchEverything: async (envelope: PluginRpcEnvelope) => startFetch(await siteOf(envelope.containerId), true),
+        fetchEverything: async (envelope: PluginRpcEnvelope) =>
+            startFetch(await siteActedOn(service.client, envelope), true),
 
         /**
          * "Stop" — which takes effect at the next pause rather than at once.
@@ -320,7 +310,7 @@ const rpc = serveRpc({
          * batches. What has been written stays written, and starting the job again carries on.
          */
         stopFetching: async (envelope: PluginRpcEnvelope) => {
-            const siteId = await siteOf(envelope.containerId);
+            const siteId = await siteActedOn(service.client, envelope);
             const stopped = jobs.cancel(siteId);
             return { stopped, message: stopped ? "Stopping after the batch in flight" : "Nothing is being fetched" };
         }

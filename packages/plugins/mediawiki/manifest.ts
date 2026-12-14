@@ -279,11 +279,16 @@ mode, and not through any action here.`
             actions: [
                 {
                     id: "refresh",
-                    /** The site's listing pass, asked for from a page in it. Bounded. */
+                    /**
+                     * The site's listing pass, asked for from a page in it — by the site's owner; anybody
+                     * else holding only the page gets this page checked instead (the service decides, H3).
+                     */
                     risk: "write",
                     name: "Check for changes now",
                     icon: "refresh-cw",
-                    description: "Re-read this wiki's page list. The server does this on its own every five minutes.",
+                    description:
+                        "Re-read this wiki's page list, or this page alone where only the page is shared " +
+                        "with you. The server checks the list on its own every five minutes.",
                     permission: "view"
                 },
                 {

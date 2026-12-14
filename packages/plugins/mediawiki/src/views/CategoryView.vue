@@ -150,7 +150,9 @@ async function refresh(): Promise<void> {
     refreshing.value = true;
     failure.value = "";
     try {
-        await props.ctx.rpc({ containerId: props.ctx.containerId, action: "refresh" });
+        // To the site where this reader can see it: the pass acts on the whole wiki, and the service
+        // answers it for a caller the platform has checked on the site (or for the site's owner).
+        await props.ctx.rpc({ containerId: site.value?.id ?? props.ctx.containerId, action: "refresh" });
         await Promise.all([loadSite(), reload()]);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);

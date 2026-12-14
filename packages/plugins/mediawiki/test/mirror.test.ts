@@ -453,6 +453,34 @@ describe("the wiki mirror", () => {
         expect(platform.containers.get(listed.id)!.sourceUpdatedAt).toBe("2026-09-01T08:00:00Z");
     });
 
+    /**
+     * Security review 2026-12-14, H4: `wikiTitle` is in `config`, and a row whose title names another
+     * page than its id would be filled with that page, fetched with the owner's credential.
+     */
+    it("fills a row only with the page its id names", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            { title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" },
+            { title: "Payroll", pageId: 9, revisionId: 9, wikitext: "Salaries" }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+
+        // A title pointed elsewhere, id kept: the wiki's answer is another page, and it is not stored.
+        await platform.client.updateContainer(glossary.id, {
+            config: { ...(glossary.config as Record<string, unknown>), wikiTitle: "Payroll" }
+        });
+        expect(await mirror.loadPage(glossary.id)).toMatchObject({ fetched: false });
+        expect(platform.content.has(glossary.id)).toBe(false);
+
+        // No id at all: nothing to check the title against, so nothing is fetched.
+        await platform.client.updateContainer(glossary.id, { config: { wikiTitle: "Payroll" } });
+        await expect(mirror.loadPage(glossary.id)).rejects.toThrow(/no wiki id/);
+        expect(platform.content.has(glossary.id)).toBe(false);
+    });
+
     it("does not fetch a page twice because it was opened twice", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);

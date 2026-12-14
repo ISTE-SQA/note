@@ -123,7 +123,11 @@ async function refresh(): Promise<void> {
     try {
         // No `permission` here on purpose: what this costs is the manifest's to say (`view`, for both
         // of this type's actions), and the platform reads it from there.
-        await props.ctx.rpc({ containerId: subject.value.id, action: "refresh" });
+        //
+        // Sent to the **site** when this reader can see it: re-reading the page list acts on the whole
+        // wiki, and the service answers that only for a caller the platform has checked on the site.
+        // A page shared on its own is sent as itself, and the service checks just this page.
+        await props.ctx.rpc({ containerId: site.value?.id ?? subject.value.id, action: "refresh" });
         await Promise.all([load(), loadNeighbours()]);
         emit("changed");
     } catch (error) {

@@ -589,6 +589,12 @@ export class WikiMirror {
         return this.serialize(siteId, async () => {
             // Read again inside the queue: a pass that ran while this was waiting may have fetched it.
             const stored = await this.deps.client.getContainer(pageContainerId);
+            // Every row the mirror makes names its page by id. One that does not is not the mirror's
+            // row, and its title alone would fetch whatever page bears it, with the owner's credential,
+            // into a row its reader may see (security review 2026-12-14, H4).
+            if (numberAt(stored, "pageId") === undefined) {
+                throw new Error("That page has no wiki id to fetch it by");
+            }
             const { settings, source } = await this.open(siteId);
             try {
                 const current = await this.checkPage(siteId, source, stored);
@@ -802,6 +808,13 @@ export class WikiMirror {
             if (!container) {
                 // The wiki answered about a page nobody asked for — a title normalised on the way
                 // through, most likely. Ignored rather than guessed at.
+                continue;
+            }
+            if (numberAt(container, "pageId") !== page.pageId) {
+                // The title names another page than the row was made for: renamed upstream and the
+                // name reused, or a `wikiTitle` somebody wrote. The listing pass reconciles the row by
+                // its id; a row is never filled with a different page's text (H4).
+                this.deps.logger.warn(`${page.title} is not the page its row was made for; not storing it`);
                 continue;
             }
             try {

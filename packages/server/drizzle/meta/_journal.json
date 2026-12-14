@@ -127,6 +127,13 @@
       "when": 1797287065773,
       "tag": "0017_push_device_family",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797287682949,
+      "tag": "0018_agent_consent_per_person",
+      "breakpoints": true
     }
   ]
 }

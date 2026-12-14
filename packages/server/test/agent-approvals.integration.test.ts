@@ -223,7 +223,7 @@ describe("a sticky grant taken on a write call", () => {
             args: {}
         });
         await approvals.answer(owner.id, written.id, "approveAlways");
-        expect(await approvals.granted(granted.containerId, "rename_container")).toBe(true);
+        expect(await approvals.granted(granted.containerId, owner.id, "rename_container")).toBe(true);
 
         const second = await runWith(granted.containerId, {
             name: "rename_container",
@@ -263,7 +263,7 @@ describe("what the assistant made with your consent", () => {
             config: null,
             linkTo: null
         });
-        await approvals.recordOwned(chatId, [folder.id]);
+        await approvals.recordOwned(chatId, owner.id, [folder.id]);
         return folder.id;
     }
 
@@ -337,7 +337,7 @@ describe("what the assistant made with your consent", () => {
             config: null,
             linkTo: null
         });
-        await approvals.recordOwned(chatId, [page.id]);
+        await approvals.recordOwned(chatId, owner.id, [page.id]);
         const theirs = await containers.create(owner.id, {
             type: "directory",
             parentId: (await containers.ensureUserRoot(owner.id)).id,
@@ -427,6 +427,6 @@ describe("what the assistant made with your consent", () => {
 
         const folder = (await listing(root.id)).find((child) => child.title === "Made in a turn that is over");
         expect(folder, "the turn created it").toBeDefined();
-        expect(await approvals.ownedIn(chat.containerId)).toContain(folder!.id);
+        expect(await approvals.ownedIn(chat.containerId, owner.id)).toContain(folder!.id);
     });
 });

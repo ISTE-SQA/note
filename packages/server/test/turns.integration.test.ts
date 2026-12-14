@@ -353,7 +353,13 @@ describe("a turn is durable", () => {
         // the tool it asked for has no result yet.
         const turnId = uuidv7();
         const userNodeId = uuidv7();
-        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "make it", context: [] });
+        await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
+            id: userNodeId,
+            parentId: null,
+            content: "make it",
+            context: []
+        });
         await db.insert(chatTurns).values({
             id: turnId,
             chatId: chat.containerId,
@@ -398,7 +404,13 @@ describe("a turn is durable", () => {
         };
         const turnId = uuidv7();
         const userNodeId = uuidv7();
-        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "make it", context: [] });
+        await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
+            id: userNodeId,
+            parentId: null,
+            content: "make it",
+            context: []
+        });
         await db.insert(chatTurns).values({
             id: turnId,
             chatId: chat.containerId,
@@ -427,7 +439,13 @@ describe("a turn is durable", () => {
         const chat = await chats.create(owner.id, {});
         const turnId = uuidv7();
         const userNodeId = uuidv7();
-        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "hello", context: [] });
+        await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
+            id: userNodeId,
+            parentId: null,
+            content: "hello",
+            context: []
+        });
         await db.insert(chatTurns).values({
             id: turnId,
             chatId: chat.containerId,

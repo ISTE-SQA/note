@@ -80,7 +80,32 @@ export class LiteLlmProvider implements LlmProvider {
         }
     }
 
-    async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+    /**
+     * Whether a request may name this model (security review 2026-12-14 L21).
+     *
+     * The model was sent as given: a chat's model and a turn's are both strings a client chose, and
+     * `LLM_MODELS` narrowed only what the selector *offered*. Where an instance names its models, a
+     * request for anything else is refused before it leaves — the list, the default and the title
+     * model. Where it names none, the gateway's own key scope is the list and the gateway enforces it.
+     */
+    accepts(model: string): boolean {
+        const configured = this.config.LLM_MODELS;
+        if (configured.length === 0) {
+            return true;
+        }
+        const title = this.config.LLM_TITLE_MODEL;
+        return configured.includes(model) || model === this.defaultModel() || (title !== "" && model === title);
+    }
+
+    /**
+     * The completion request sent, and its body once the gateway has said yes. Refuses a model the
+     * instance does not offer ({@link accepts}) before anything leaves, and a gateway's refusal with
+     * the first of what it said.
+     */
+    private async open(request: LlmRequest): Promise<ReadableStream<Uint8Array>> {
+        if (!this.accepts(request.model)) {
+            throw new ProviderError(`The model “${request.model.slice(0, 200)}” is not offered on this instance`, 400);
+        }
         const response = await fetch(endpoint(this.config.LLM_BASE_URL, "/chat/completions"), {
             method: "POST",
             headers: { ...this.headers(), "content-type": "application/json" },
@@ -95,10 +120,14 @@ export class LiteLlmProvider implements LlmProvider {
                 response.status
             );
         }
+        return response.body;
+    }
 
+    async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        const body = await this.open(request);
         /** Accumulated tool calls, keyed by the `index` the deltas carry. */
         const calls = new Map<number, LlmToolCall>();
-        for await (const data of sse(response.body)) {
+        for await (const data of sse(body)) {
             if (data === "[DONE]") {
                 break;
             }

@@ -1269,13 +1269,17 @@ export const agentGrants = pgTable(
             .references(() => containers.id, { onDelete: "cascade" }),
         /** The operation's name, as the registry knows it — `move_container`, `run_action`. */
         tool: text("tool").notNull(),
-        /** Who said so. A chat can be shared, and "who stopped the asking" is worth being able to answer. */
+        /**
+         * Who said so, and whose turns it answers for. A chat can be shared, and a grant one person
+         * gave waved the same operation in everybody's turns; it is per person since the security
+         * review of 2026-12-14 (M13), which is why this is in the key.
+         */
         grantedBy: uuid("granted_by")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
         createdAt
     },
-    (table) => [primaryKey({ name: "agent_grant_pk", columns: [table.chatId, table.tool] })]
+    (table) => [primaryKey({ name: "agent_grant_pk", columns: [table.chatId, table.grantedBy, table.tool] })]
 );
 
 /**
@@ -1302,12 +1306,21 @@ export const agentOwned = pgTable(
         chatId: uuid("chat_id")
             .notNull()
             .references(() => containers.id, { onDelete: "cascade" }),
+        /**
+         * Whose yes it was (security review 2026-12-14 M13). A shared chat is prompted by several
+         * people, and what one person's turns made is not something another agreed to fill.
+         */
+        userId: uuid("user_id")
+            .references(() => users.id, { onDelete: "cascade" })
+            .notNull(),
         containerId: uuid("container_id")
             .notNull()
             .references(() => containers.id, { onDelete: "cascade" }),
         createdAt
     },
-    (table) => [primaryKey({ name: "agent_owned_container_pk", columns: [table.chatId, table.containerId] })]
+    (table) => [
+        primaryKey({ name: "agent_owned_container_pk", columns: [table.chatId, table.userId, table.containerId] })
+    ]
 );
 
 export const chatTurnState = pgEnum("chat_turn_state", ["running", "awaiting", "done", "error", "aborted"]);

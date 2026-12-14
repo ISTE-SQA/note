@@ -202,6 +202,19 @@ export interface Operation {
      */
     reachesOut?: boolean;
     /**
+     * A call of this **sends text the caller chose** to the system behind a mirror — a search query
+     * to a wiki or a chat server somebody else may operate. In a chat that text is the model's, and a
+     * model can be talked into putting anything in it, so the chat's gate raises such a call to
+     * `confirm` (security review 2026-12-14 M14, `runtime/reach.ts`).
+     */
+    sendsText?: boolean;
+    /**
+     * The container arguments this call only **reads** — the original of a copy, the target of a
+     * link. The chat's gate asks before a `write` lands somewhere other people read
+     * (`runtime/reach.ts`), and these are not where it lands. Every other container argument is.
+     */
+    readsFrom?: readonly string[];
+    /**
      * The class of *this* call. Returning something lower than {@link risk} has no effect — the
      * registry clamps it — so an operation cannot talk itself into being safer than it declared.
      */

@@ -1,4 +1,6 @@
 import { escalate, type Risk } from "@note/protocol";
+import { sql } from "drizzle-orm";
+import { containers } from "../../db/schema.js";
 import { asNumber, asRecord, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
@@ -112,6 +114,9 @@ function searchUpstreamOperation(deps: OperationDeps): Operation {
         name: "search_upstream",
         label: "Search the system behind a mirror",
         reachesOut: true,
+        // The query is free text the model wrote, sent to somebody else's server: asked about in a
+        // chat, in every mode (security review 2026-12-14 M14, `runtime/reach.ts`).
+        sendsText: true,
         risk: "write",
         description: searchUpstreamDescription,
         args: searchUpstreamArgs,
@@ -201,17 +206,24 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
         },
         async run(ctx, args) {
             ctx.pulls.spend();
+            const since = await clockOf(deps);
             const mirrored = await deps.upstream.mirror(ctx.userId, requireId(args.containerId), {
                 locator: asRecord(args.locator)
             });
             /**
-             * Counted as the assistant's own, so tidying up after itself stays `write`.
+             * Counted as the assistant's own when this call made it, so tidying up after itself stays
+             * `write`.
              *
              * Arguable and decided this way on purpose: the *content* is somebody else's mail, but
              * the container is one this turn caused to exist, and a turn that files three results
-             * and is asked to undo that should not need three confirmations.
+             * and is asked to undo that should not need three confirmations. **Only** when this turn
+             * caused it: the answer may name a container that was already here — mirrored by the
+             * sync, filed by the person, by another conversation — and that one nobody agreed the
+             * assistant may rearrange (security review 2026-12-14 L21).
              */
-            ctx.own.add(mirrored.containerId);
+            if (await createdSince(deps, mirrored.containerId, since)) {
+                ctx.own.add(mirrored.containerId);
+            }
             return {
                 summary: "copied here",
                 detail: `It is now a container: ${mirrored.containerId}. read_container reads it.`,
@@ -219,6 +231,23 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
             };
         }
     };
+}
+
+/**
+ * The database's clock, now. Read from the database rather than from this process because a
+ * container's `created_at` is the database's, and two clocks are a race {@link createdSince} loses.
+ */
+async function clockOf(deps: OperationDeps): Promise<string> {
+    const rows = await deps.db.execute<{ now: string }>(sql`select clock_timestamp()::text as now`);
+    return rows[0]!.now;
+}
+
+/** Whether a container was made at or after `since` (a {@link clockOf} reading): made by the call in between. */
+async function createdSince(deps: OperationDeps, containerId: string, since: string): Promise<boolean> {
+    const rows = await deps.db.execute<{ fresh: boolean }>(
+        sql`select created_at >= ${since}::timestamptz as fresh from ${containers} where id = ${containerId}::uuid`
+    );
+    return rows[0]?.fresh === true;
 }
 
 /** The mirror's own title, for an approval that names what it is about to reach out to. */

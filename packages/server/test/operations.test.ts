@@ -216,7 +216,16 @@ describe("the pull budget", () => {
 describe("searching the system behind a mirror", () => {
     const asked: { q: string; limit: number }[] = [];
     const mirrored: unknown[] = [];
+    /**
+     * What the database answers, in order: `mirror_upstream` reads its clock before the call and then
+     * asks whether the container it got back was made since (security review 2026-12-14 L21).
+     */
+    const replies: unknown[][] = [];
+    const filed = (fresh: boolean): void => {
+        replies.push([{ now: "2026-12-14 10:00:00+00" }], [{ fresh }]);
+    };
     const deps = {
+        db: { execute: async () => replies.shift() ?? [] },
         containers: {
             row: async () => ({ title: "Alice (GreenMail)" }),
             get: async () => ({ title: "Alice (GreenMail)" })
@@ -296,6 +305,7 @@ describe("searching the system behind a mirror", () => {
 
     it("passes the locator back untouched, and counts what it filed as its own", async () => {
         const ctx = turn(0);
+        filed(true);
 
         const result = await copy.run(ctx, {
             containerId: call.containerId,
@@ -308,6 +318,24 @@ describe("searching the system behind a mirror", () => {
         expect(result.value).toEqual({ containerId: "01a035ee-19f9-712e-90ac-6d174ef9dfb3" });
         // Filed by this turn, so undoing it in the same turn is ordinary rather than a confirmation.
         expect(ctx.own.has("01a035ee-19f9-712e-90ac-6d174ef9dfb3")).toBe(true);
+    });
+
+    it("does not count a container that was already here as its own", async () => {
+        // The mirror answers with the container that holds the thing, and that may be one the sync
+        // made last week or the person filed: nobody agreed the assistant may rearrange that
+        // (security review 2026-12-14 L21).
+        const ctx = turn(0);
+        filed(false);
+
+        await copy.run(ctx, { containerId: call.containerId, locator: { path: "INBOX", uid: 41 } });
+
+        expect(ctx.own.has("01a035ee-19f9-712e-90ac-6d174ef9dfb3")).toBe(false);
+    });
+
+    it("asks before sending a query it wrote, in a chat, whatever the mode", () => {
+        // The query is free text the model chose, sent to a server somebody else may run (M14).
+        expect(search.sendsText).toBe(true);
+        expect(copy.sendsText).toBeFalsy();
     });
 
     it("offers no way to push anything upstream", () => {

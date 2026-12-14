@@ -318,6 +318,7 @@ describe("a conversation that outgrows the model is compacted, not truncated", (
         for (let index = 0; index < exchanges; index += 1) {
             const userNodeId = uuidv7();
             await chats.appendUser(chatId, {
+                authorId: owner.id,
                 id: userNodeId,
                 parentId,
                 content: `Question ${index}. ${"and some more of what was said ".repeat(80)}`,

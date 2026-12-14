@@ -6,6 +6,7 @@ import type { SearchService } from "../search/service.js";
 import type { ApprovalService } from "./approvals.js";
 import type { ChatService } from "./chats.js";
 import type { MemoryStore } from "./memory.js";
+import { authorNames, authorsOf } from "./authors.js";
 import { buildMessages, contextBlock, finishingInstruction, memoryBlock, rootsBlock, skillsBlock } from "./prompt.js";
 import { clockBlock, timeZoneOf } from "./clock.js";
 import { allSkills } from "./skills/index.js";
@@ -219,7 +220,8 @@ export class AgentRuntime {
             id: request.userNodeId,
             parentId: request.parentId,
             content: request.text,
-            context: request.context
+            context: request.context,
+            authorId: request.userId
         });
 
         return {
@@ -284,7 +286,8 @@ export class AgentRuntime {
         const offered = registry.offered();
         const specs = offered.map(toSpec);
         const { ctx, recorded } = await this.turnContext(state);
-        const mode = await this.deps.chats.mode(state.chatId);
+        // The prompting person's mode, not the chat's: an `auto` somebody else chose is not theirs (M13).
+        const mode = await this.deps.chats.mode(state.chatId, state.userId);
 
         if (state.messages.length === 0) {
             await this.openConversation(state, control, emit, context);
@@ -408,7 +411,8 @@ export class AgentRuntime {
          * empty again at the start of every message, and "the folder you just approved" stopped
          * being a fact the moment the turn that made it settled. The union is the whole of it.
          */
-        const owned = await this.deps.approvals.ownedIn(state.chatId);
+        // This person's half of the set: what somebody else's yes made is not a yes of theirs (M13).
+        const owned = await this.deps.approvals.ownedIn(state.chatId, state.userId);
         const ctx: OperationContext = {
             userId: state.userId,
             own: new Set<string>([...owned, ...state.created]),
@@ -436,6 +440,7 @@ export class AgentRuntime {
             allSkills(this.deps.plugins),
             timeZoneOf(this.deps.db, state.userId)
         ]);
+        const names = await authorNames(this.deps.db, [state.userId, ...authorsOf(conversation.path)]);
         state.messages = buildMessages(
             conversation.path,
             // The clock first, because it is true of every turn and of nothing on the screen. The
@@ -448,7 +453,8 @@ export class AgentRuntime {
                 memoryBlock(memory),
                 skillsBlock(skills, opened.types)
             ],
-            conversation.summary
+            conversation.summary,
+            { userId: state.userId, names }
         );
     }
 
@@ -465,7 +471,7 @@ export class AgentRuntime {
         // that knows about a container it made rather than one that has forgotten it.
         const fresh = state.created.filter((id) => !recorded.has(id));
         if (fresh.length > 0) {
-            await this.deps.approvals.recordOwned(state.chatId, fresh);
+            await this.deps.approvals.recordOwned(state.chatId, state.userId, fresh);
             for (const id of fresh) {
                 recorded.add(id);
             }

@@ -99,11 +99,14 @@ export function firstPromptTitle(prompt: string): string {
     return line.length > titleChars ? `${line.slice(0, titleChars).trimEnd()}…` : line;
 }
 
+/** A prompt to store: the node's place in the tree, what was written, by whom, and what was open. */
 export interface AppendUserNode {
     id: string;
     parentId: string | null;
     content: string;
     context: string[];
+    /** Who wrote it (security review 2026-12-14 M13); a shared chat's prompts are not all one person's. */
+    authorId: string;
 }
 
 export interface AppendAgentNode {
@@ -299,7 +302,7 @@ export class ChatService {
             throw badRequest("That container is not a chat");
         }
         const meta = readChatMeta(await this.doc(containerId));
-        return this.toDto(containerId, container.title, container.ownerId, meta, {
+        return this.toDto(userId, containerId, container.title, container.ownerId, meta, {
             createdAt: container.createdAt,
             updatedAt: container.updatedAt
         });
@@ -346,7 +349,9 @@ export class ChatService {
         await this.write(containerId, (doc) => {
             writeChatMeta(doc, {
                 ...(patch.model !== undefined && { model: patch.model }),
-                ...(patch.mode !== undefined && { mode: patch.mode })
+                // Who chose it is written with it, because an `auto` is that person's and nobody
+                // else's (security review 2026-12-14 M13, {@link modeFor}).
+                ...(patch.mode !== undefined && { mode: patch.mode, modeSetBy: patch.mode ? userId : null })
             });
         });
         await this.touch(containerId);
@@ -425,6 +430,9 @@ export class ChatService {
                     // does not reach back into the conversation it was taken from. The projection
                     // writes fresh ones below.
                     containerId: null,
+                    // Who wrote it stays who wrote it: a fork is the forker's, and the messages it
+                    // inherited are still the words of whoever typed them.
+                    authorId: node.authorId ?? null,
                     createdAt: node.createdAt
                 });
                 writeChatSteps(doc, node.id, node.steps);
@@ -469,6 +477,7 @@ export class ChatService {
                 error: null,
                 context: node.context,
                 containerId: null,
+                authorId: node.authorId,
                 createdAt: new Date().toISOString()
             });
             this.pointAt(doc, node.parentId, node.id);
@@ -626,6 +635,7 @@ export class ChatService {
     }
 
     private async toDto(
+        viewerId: string,
         containerId: string,
         title: string,
         ownerId: string,
@@ -637,7 +647,7 @@ export class ChatService {
             title,
             model: meta.model,
             mode: meta.mode,
-            effectiveMode: await this.modeOf(ownerId, meta.mode),
+            effectiveMode: await this.modeFor(viewerId, ownerId, meta),
             activeChildId: meta.activeChildId,
             forkOf: await this.forkOrigin(meta),
             summary: meta.summary,
@@ -648,19 +658,33 @@ export class ChatService {
     }
 
     /**
-     * What this chat's mode actually is (ADR 0035).
+     * The mode a turn of `userId` runs in, in this chat (ADR 0035; per person since the security review
+     * of 2026-12-14, M13).
      *
-     * The chat's own answer, or the owner's default, or `ask`. Resolved rather than copied at
-     * creation on purpose: somebody who decides they want auto mode from now on means the
-     * conversations they have not made a decision about, and a copy taken at creation would make that
-     * setting apply to nothing they already have open.
+     * A shared chat is a place several people prompt, and each turn runs as the person who sent it. An
+     * `auto` was one switch for all of them, settable by anybody with `edit` — so one person could put
+     * another's turns into auto mode, then write the instruction those turns would follow. The rule
+     * now, and the conservative one:
      *
-     * The **owner's** default and not the reader's: a shared chat has one mode, and which it is
-     * cannot depend on who happens to have it open.
+     *  - **`ask` declared** is `ask` for everybody.
+     *  - **`auto` declared** is `auto` only for the person who chose it. A chat whose mode was set
+     *    before the setter was recorded counts as set by its owner, which is who set it in nearly every
+     *    chat there is.
+     *  - **Nothing declared** follows the owner's `defaultAgentMode` for the owner, and is `ask` for
+     *    anybody else: a default is about one's own conversations, not about somebody else's.
+     *
+     * Resolved rather than copied at creation, as before: somebody who decides they want auto mode
+     * from now on means the conversations they have not made a decision about.
      */
-    async modeOf(ownerId: string, declared: AgentMode | null): Promise<AgentMode> {
-        if (declared) {
-            return declared;
+    async modeFor(userId: string, ownerId: string, meta: Pick<ChatMeta, "mode" | "modeSetBy">): Promise<AgentMode> {
+        if (meta.mode === "ask") {
+            return "ask";
+        }
+        if (meta.mode === "auto") {
+            return (meta.modeSetBy ?? ownerId) === userId ? "auto" : "ask";
+        }
+        if (userId !== ownerId) {
+            return "ask";
         }
         const [user] = await this.db
             .select({ settings: users.settings })
@@ -670,8 +694,8 @@ export class ChatService {
         return user?.settings?.defaultAgentMode ?? "ask";
     }
 
-    /** The mode of a chat by id, for a caller holding no container — the turn runtime. */
-    async mode(containerId: string): Promise<AgentMode> {
+    /** The mode a turn of `userId` runs in, by chat id, for a caller holding no container — the turn runtime. */
+    async mode(containerId: string, userId: string): Promise<AgentMode> {
         const [container] = await this.db
             .select({ ownerId: containers.ownerId })
             .from(containers)
@@ -680,7 +704,7 @@ export class ChatService {
         if (!container) {
             return "ask";
         }
-        return this.modeOf(container.ownerId, readChatMeta(await this.doc(containerId)).mode);
+        return this.modeFor(userId, container.ownerId, readChatMeta(await this.doc(containerId)));
     }
 
     /**

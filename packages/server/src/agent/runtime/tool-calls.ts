@@ -10,10 +10,11 @@ import { uuidv7 } from "uuidv7";
 import { containerArgsOf, type Operation, type OperationContext, type OperationRegistry } from "../operations/index.js";
 import { ProviderError, type LlmToolCall } from "../provider.js";
 import type { RuntimeDeps, TurnQuestion, TurnSink, TurnState } from "../runtime.js";
+import { chatRiskOf } from "./reach.js";
 
-/** Runs a turn's tool calls through the gate; the approvals and the log are all it needs of the runtime. */
+/** Runs a turn's tool calls through the gate; the approvals, the database and the log are all it needs. */
 export class ToolCalls {
-    constructor(private readonly deps: Pick<RuntimeDeps, "approvals" | "log">) {}
+    constructor(private readonly deps: Pick<RuntimeDeps, "approvals" | "db" | "log">) {}
 
     /**
      * Runs one tool call and reports it twice: to the UI as a step, and to the model as a result.
@@ -62,8 +63,12 @@ export class ToolCalls {
          * of a plugin verb as an argument — which is exactly where `mail.send` would arrive. The
          * refusal is an outcome, not an exception, for the same reason a rejected approval is
          * (ADR 0035): the turn continues and the model says what it could not do.
+         *
+         * Then raised for where the call lands and what it sends (`reach.ts`): a `write` into
+         * something other people read, or a query the model wrote sent out, asks in every mode.
          */
-        const risk = await registry.riskOf(operation, ctx, args);
+        const declared = await registry.riskOf(operation, ctx, args);
+        const { risk, note } = await chatRiskOf(this.deps.db, operation, ctx, args, declared);
         if (risk === "never") {
             return finish({
                 ...running,
@@ -105,8 +110,9 @@ export class ToolCalls {
          */
         const waved =
             risk === "write" &&
-            ((await this.deps.approvals.granted(state.chatId, call.name)) || insideOwn(operation, ctx, args));
-        const attempt: Attempt = { call, operation, args, risk, running, started, finish };
+            ((await this.deps.approvals.granted(state.chatId, state.userId, call.name)) ||
+                insideOwn(operation, ctx, args));
+        const attempt: Attempt = { call, operation, args, risk, note, running, started, finish };
         if (asks && !waved) {
             const stop = await this.askFirst(attempt, ctx, state, emit);
             if (stop) {
@@ -161,7 +167,7 @@ export class ToolCalls {
         state: TurnState,
         emit: TurnSink
     ): Promise<CallOutcome | undefined> {
-        const { call, operation, args, risk, running, started, finish } = attempt;
+        const { call, operation, args, risk, note, running, started, finish } = attempt;
         /*
          * The answer, if this is the call the turn already stopped on.
          *
@@ -175,7 +181,7 @@ export class ToolCalls {
             : undefined;
 
         if (!answered) {
-            const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
+            const question = ((await operation.describe?.(ctx, args)) ?? `Run ${call.name}`) + note;
             const step: ChatStep = { ...running, risk, state: "awaiting", summary: question };
             // The step is kept as well as emitted, so a window that joins late — or one that
             // reloads while the turn is parked — sees what it is waiting on.
@@ -284,6 +290,8 @@ interface Attempt {
     operation: Operation;
     args: Record<string, unknown>;
     risk: Risk;
+    /** What the question adds when the chat's gate raised the class (`reach.ts`). */
+    note: string;
     running: ToolStep;
     started: number;
     finish: (step: ChatStep) => CallOutcome;

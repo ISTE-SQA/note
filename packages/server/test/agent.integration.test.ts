@@ -518,6 +518,7 @@ describe("a message is a document", () => {
 
         const second = await chats.create(owner.id, {});
         await chats.appendUser(second.containerId, {
+            authorId: owner.id,
             id: uuidv7(),
             parentId: null,
             content: "| Name | Diameter |\n| --- | --- |\n| Earth | 12,742 km |",
@@ -1497,11 +1498,11 @@ describe("stopping on a person", () => {
 
         // Asked once, granted for the conversation, and the second call went straight through.
         expect(asks).toBe(1);
-        expect(await app.server.approvals.granted(chat.containerId, "create_container")).toBe(true);
+        expect(await app.server.approvals.granted(chat.containerId, owner.id, "create_container")).toBe(true);
         // And it is a grant for *this* conversation only, which is what makes it something a person
         // can hold in their head rather than a preference nobody remembers setting.
         const other = await chats.create(owner.id, {});
-        expect(await app.server.approvals.granted(other.containerId, "create_container")).toBe(false);
+        expect(await app.server.approvals.granted(other.containerId, owner.id, "create_container")).toBe(false);
     });
 });
 
@@ -1564,6 +1565,7 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
         const chat = await chats.create(owner.id, {});
         const question = uuidv7();
         await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
             id: question,
             parentId: null,
             content: "what about the roof",
@@ -1595,7 +1597,13 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
         const chat = await chats.create(owner.id, {});
         const question = uuidv7();
         const answer = uuidv7();
-        await chats.appendUser(chat.containerId, { id: question, parentId: null, content: "q", context: [] });
+        await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
+            id: question,
+            parentId: null,
+            content: "q",
+            context: []
+        });
 
         const steps: ChatStep[] = [];
         for (const round of [0, 1, 2]) {
@@ -1633,6 +1641,7 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
         const chat = await chats.create(owner.id, {});
         const question = uuidv7();
         await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
             id: question,
             parentId: null,
             content: "# Gutters\nand what about those",
@@ -1653,7 +1662,13 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
     it("gives a fork its own documents rather than the original's", async () => {
         const chat = await chats.create(owner.id, {});
         const question = uuidv7();
-        await chats.appendUser(chat.containerId, { id: question, parentId: null, content: "shared", context: [] });
+        await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
+            id: question,
+            parentId: null,
+            content: "shared",
+            context: []
+        });
         const origin = await containers.children(owner.id, chat.containerId, { limit: 50, includeDeleted: false });
 
         const forked = await chats.fork(owner.id, chat.containerId, question);
@@ -1668,6 +1683,7 @@ describe("the transcript is the container's own document (ADR 0110)", () => {
     it("reads a chat's text out of the document for the index and the agent", async () => {
         const chat = await chats.create(owner.id, {});
         await chats.appendUser(chat.containerId, {
+            authorId: owner.id,
             id: uuidv7(),
             parentId: null,
             content: "the projection reads this",

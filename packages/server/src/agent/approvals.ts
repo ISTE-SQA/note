@@ -93,20 +93,24 @@ export class ApprovalService {
     }
 
     /**
-     * Whether this conversation has already been told to stop asking about this operation.
+     * Whether this person has already told this conversation to stop asking them about this operation.
      *
      * Only ever written for `write` (see {@link answer}), so a `confirm` operation asking this
      * question always gets `false` — but it is asked anyway rather than skipped, because the class is
      * the caller's business and "which classes may be stickied" should have one implementation.
+     *
+     * **Per person, not per chat** (security review 2026-12-14 M13). In a shared chat a grant one
+     * person gave waved the same operation in everybody's turns — so somebody else's "stop asking"
+     * was enough for an edit to run unasked in yours.
      */
-    async granted(chatId: string | null, tool: string): Promise<boolean> {
+    async granted(chatId: string | null, userId: string, tool: string): Promise<boolean> {
         if (!chatId) {
             return false;
         }
         const [row] = await this.db
             .select({ tool: agentGrants.tool })
             .from(agentGrants)
-            .where(and(eq(agentGrants.chatId, chatId), eq(agentGrants.tool, tool)))
+            .where(and(eq(agentGrants.chatId, chatId), eq(agentGrants.grantedBy, userId), eq(agentGrants.tool, tool)))
             .limit(1);
         return row !== undefined;
     }
@@ -116,16 +120,18 @@ export class ApprovalService {
      *
      * Beside {@link granted} because they are the same kind of fact from two directions: that one is
      * "you said stop asking about this **operation** here", this one is "you said yes to this
-     * **thing** existing". Neither can be written for a `confirm` call, and both are per chat.
+     * **thing** existing". Neither can be written for a `confirm` call, and both are per chat **and
+     * per person** (security review 2026-12-14 M13): somebody else's yes in a shared chat is not
+     * yours, and what their turns made is not something you agreed to fill.
      */
-    async ownedIn(chatId: string | null): Promise<string[]> {
+    async ownedIn(chatId: string | null, userId: string): Promise<string[]> {
         if (!chatId) {
             return [];
         }
         const rows = await this.db
             .select({ containerId: agentOwned.containerId })
             .from(agentOwned)
-            .where(eq(agentOwned.chatId, chatId));
+            .where(and(eq(agentOwned.chatId, chatId), eq(agentOwned.userId, userId)));
         return rows.map((row) => row.containerId);
     }
 
@@ -136,13 +142,13 @@ export class ApprovalService {
      * over what the turn's `own` set holds and lets the primary key settle it, which is one statement
      * instead of a read and a diff, and correct when two instances resume the same conversation.
      */
-    async recordOwned(chatId: string | null, containerIds: readonly string[]): Promise<void> {
+    async recordOwned(chatId: string | null, userId: string, containerIds: readonly string[]): Promise<void> {
         if (!chatId || containerIds.length === 0) {
             return;
         }
         await this.db
             .insert(agentOwned)
-            .values(containerIds.map((containerId) => ({ chatId, containerId })))
+            .values(containerIds.map((containerId) => ({ chatId, userId, containerId })))
             .onConflictDoNothing();
     }
 
@@ -235,7 +241,7 @@ export class ApprovalService {
                 .insert(agentGrants)
                 .values({ chatId: row.chatId, tool: row.tool, grantedBy: userId })
                 .onConflictDoNothing();
-            this.log.info({ chatId: row.chatId, tool: row.tool }, "a chat stopped asking about an operation");
+            this.log.info({ chatId: row.chatId, tool: row.tool }, "a person stopped a chat asking about an operation");
         }
 
         this.onAnswered(userId, requestId, answer);

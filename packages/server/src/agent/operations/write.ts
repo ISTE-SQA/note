@@ -346,9 +346,13 @@ function rememberOperation(deps: OperationDeps): Operation {
                 };
             }
             const written = await deps.memory.remember(ctx.userId, line);
-            // The document is the agent's own for the rest of the conversation, so tidying it up
-            // afterwards is ordinary rather than something to ask about (ADR 0035's `own`).
-            ctx.own.add(written.containerId);
+            // The document is the agent's own for the rest of the conversation when this call made it,
+            // so tidying it up afterwards is ordinary (ADR 0035's `own`). Only then: a Memory document
+            // that already existed is the person's, written and edited by them, and appending a line
+            // to it is not a yes to rewriting it (security review 2026-12-14 L21).
+            if (written.created) {
+                ctx.own.add(written.containerId);
+            }
             return {
                 summary: written.created ? "started remembering" : "remembered",
                 detail: `Remembered: ${line}`,
@@ -449,6 +453,7 @@ function copyContainerOperation(deps: OperationDeps): Operation {
         label: "Duplicate container",
         risk: "write",
         creates: true,
+        readsFrom: ["containerId"],
         description:
             "Duplicate a container. Shallow: the copy has the original's content and none of its " +
             "children, so a copy of a folder is an empty folder. Only types marked copyable.",
@@ -494,6 +499,8 @@ function linkContainerOperation(deps: OperationDeps): Operation {
             },
             required: ["containerId", "parentId"]
         },
+        // What it links to is only named; where the link goes is where it lands (`runtime/reach.ts`).
+        readsFrom: ["containerId"],
         result: { type: "object", properties: { containerId: { type: "string" } } },
         async describe(ctx, args) {
             const what = await approvalTitle(deps, ctx.userId, String(args.containerId ?? ""));

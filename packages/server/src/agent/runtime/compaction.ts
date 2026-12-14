@@ -5,6 +5,7 @@
  */
 
 import type { ChatNode } from "@note/protocol";
+import { authorNames, authorsOf } from "../authors.js";
 import type { LlmMessage } from "../provider.js";
 import type { RuntimeDeps, TurnControl, TurnSink, TurnState } from "../runtime.js";
 
@@ -35,7 +36,7 @@ const keepVerbatim = 5;
  * and whatever the provider makes of it is a better outcome than refusing to answer at all.
  */
 export async function conversationToSend(
-    deps: Pick<RuntimeDeps, "chats" | "provider" | "log">,
+    deps: Pick<RuntimeDeps, "chats" | "provider" | "log" | "db">,
     state: TurnState,
     control: TurnControl,
     emit: TurnSink
@@ -74,17 +75,24 @@ export async function conversationToSend(
     return { path, summary };
 }
 
-/** One model call, no tools: the older messages and any previous summary, in a paragraph. */
+/**
+ * One model call, no tools: the older messages and any previous summary, in a paragraph.
+ *
+ * **Each message is labelled with who wrote it** (security review 2026-12-14 M13). The summary belongs
+ * to the chat, and a shared chat's next turn may be somebody else's: written with every prompt as
+ * "User", it turned one person's request into "the user wants…" for whoever prompted next.
+ */
 async function summarise(
-    deps: Pick<RuntimeDeps, "provider">,
+    deps: Pick<RuntimeDeps, "provider" | "db">,
     state: TurnState,
     control: TurnControl,
     previous: string | null,
     head: readonly ChatNode[]
 ): Promise<string> {
-    const transcript = head
-        .map((node) => `${node.role === "user" ? "User" : "Assistant"}: ${node.content}`)
-        .join("\n\n");
+    const names = await authorNames(deps.db, authorsOf(head));
+    const speaker = (node: ChatNode): string =>
+        node.role !== "user" ? "Assistant" : node.authorId ? (names.get(node.authorId) ?? "Someone") : "User";
+    const transcript = head.map((node) => `${speaker(node)}: ${node.content}`).join("\n\n");
     const messages: LlmMessage[] = [
         {
             role: "system",
@@ -92,6 +100,8 @@ async function summarise(
                 "Summarise this conversation so that it can be continued without the original " +
                 "messages. Keep what was decided, what the user is trying to do, the containers " +
                 "and names that came up, and anything they said about how they want things done. " +
+                "Each message is labelled with who wrote it; when more than one person took part, " +
+                "say who asked for what, by name. " +
                 "Drop pleasantries and anything already superseded. At most 250 words, plain " +
                 "prose, no preamble."
         },

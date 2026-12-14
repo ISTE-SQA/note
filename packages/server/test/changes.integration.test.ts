@@ -1,4 +1,4 @@
-import { eq, sql, type SQL } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
@@ -33,6 +33,29 @@ async function folder(parentId: string, title: string) {
     return service.create(owner.id, { type: "directory", parentId, title, icon: null, config: null });
 }
 
+/**
+ * The suite's feed, which waits before each answer until every number drawn before it was asked has
+ * landed.
+ *
+ * The feed stops below any transaction that has drawn a number and is still open, and this database
+ * is shared — with the dev stack and with every other suite running beside this one — so a row a test
+ * has just written can be held back for as long as somebody else's writer is open. That is the feed
+ * being right; a test that wants its own row back waits for it, as a reader would.
+ */
+function landing(live: ChangeFeed): ChangeFeed {
+    const landed = async () => {
+        const target = await live.latest();
+        const deadline = Date.now() + 30_000;
+        while ((await live.now()) < target && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+    };
+    const wrapped = Object.create(live) as ChangeFeed;
+    wrapped.since = async (...args) => (await landed(), live.since(...args));
+    wrapped.now = async () => (await landed(), live.now());
+    return wrapped;
+}
+
 async function revOf(id: string): Promise<number> {
     const [row] = await db.select({ rev: containers.rev }).from(containers).where(eq(containers.id, id)).limit(1);
     return Number(row?.rev ?? 0);
@@ -55,7 +78,7 @@ beforeAll(async () => {
     close = owned.close;
     app = await buildApp(config, { db });
     service = app.server.containerService;
-    feed = app.server.changes;
+    feed = landing(app.server.changes);
 
     for (const user of [owner, stranger]) {
         await db.insert(users).values({
@@ -122,8 +145,10 @@ describe("the clock", () => {
      * it could not have seen.
      */
     it("reports a clock that never runs ahead of what is committed", async () => {
+        // In this order: the sequence only moves on, so read after the clock it bounds it.
+        const now = await feed.now();
         const [handedOut] = await db.execute<{ value: string }>(sql`select last_value as value from note_change_seq`);
-        expect(await feed.now()).toBeLessThanOrEqual(Number(handedOut!.value));
+        expect(now).toBeLessThanOrEqual(Number(handedOut!.value));
     });
 
     it("is not held back by a side that has simply been quiet", async () => {
@@ -158,13 +183,64 @@ describe("the clock", () => {
         const [held] = await db.execute<{ value: string }>(sql`select nextval('note_change_seq') as value`);
         await folder(root.id, "young above the gap");
 
-        // The container side on its own: the other two, and whatever else writes to this database,
-        // may hold `now()` lower still, which is the conservative direction and proves nothing.
-        const side = short as unknown as { settledCeiling(source: SQL): Promise<number> };
-        const ceiling = await side.settledCeiling(sql`select rev as clock, updated_at as at from ${containers}`);
-        expect(ceiling).toBeLessThan(Number(held!.value));
         expect(await short.now()).toBeLessThan(Number(held!.value));
         expect(await revOf(before.id)).toBeLessThan(Number(held!.value));
+    });
+
+    /**
+     * **A writer still open is never stepped over, however long it has been open** (2026-12-14).
+     *
+     * The ceiling used to be age alone: a row older than the settle window counted as settled. So a
+     * transaction that drew a number and stayed open past the window was passed by a reader that
+     * resumed above a later number that had committed, and the row it then committed was below that
+     * reader's watermark for good. Proved here with a one-second window held open past, and with no
+     * window at all: the transaction's start is what bounds the answer now, not anybody's age.
+     */
+    it("never passes a revision whose transaction is still open, past the window", async () => {
+        const short = new ChangeFeed(db, app.server.aclService, 1);
+        const root = await service.ensureUserRoot(owner.id);
+        const held = await folder(root.id, "written by a long transaction");
+        const before = await short.now();
+
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        let drawn!: (rev: number) => void;
+        const drew = new Promise<number>((resolve) => (drawn = resolve));
+        const writer = db.transaction(async (tx) => {
+            const [row] = await tx
+                .update(containers)
+                .set({ title: "drawn, not yet committed" })
+                .where(eq(containers.id, held.id))
+                .returning({ rev: containers.rev });
+            drawn(Number(row!.rev));
+            await released;
+        });
+
+        try {
+            const inFlight = await drew;
+            const above = await folder(root.id, "committed above it");
+            expect(await revOf(above.id)).toBeGreaterThan(inFlight);
+            // Both numbers are now older than the window; only the open transaction holds the answer.
+            await new Promise((resolve) => setTimeout(resolve, 1_300));
+
+            const during = await short.since(owner.id, before, 500);
+            expect(during.watermark).toBeLessThan(inFlight);
+            expect(during.now).toBeLessThan(inFlight);
+            expect(during.rows.map((row) => row.container.id)).not.toContain(above.id);
+            // The suite's own feed, unwrapped — the wrapper would wait for this very transaction.
+            expect(await app.server.changes.now()).toBeLessThan(inFlight);
+
+            release();
+            await writer;
+            const after = await landing(short).since(owner.id, during.watermark, 500);
+            const ids = after.rows.map((row) => row.container.id);
+            expect(ids).toContain(held.id);
+            expect(ids).toContain(above.id);
+            expect(after.watermark).toBeGreaterThanOrEqual(await revOf(above.id));
+        } finally {
+            release();
+            await writer;
+        }
     });
 });
 

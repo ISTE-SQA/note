@@ -113,12 +113,15 @@ const configSchema = z
          * a day that was a self-healing imprecision; without that walk it is permanent, and for a
          * *removal* permanent means a copy keeps a container that no longer exists for ever.
          *
-         * So it has to exceed the longest transaction that writes containers. A minute is far past
-         * anything this platform does on a request, and the cost of being generous is only that a
-         * background copy is at most a minute behind — which nobody can perceive.
+         * That is no longer this setting's job (2026-12-14): the feed stops below the oldest
+         * transaction that has drawn a number and is still open, whatever its age
+         * (`containers/changes.ts`). What is left is a lag every position keeps behind the present,
+         * which a bus gap of unknown length (`ws/bus.ts`) and a service's catch-up
+         * (`ws/service-catch-up.ts`) still lean on; a minute costs a background copy nothing anybody
+         * can perceive.
          *
          * **Zero is for tests**, which create a row and read the feed in the same tick. The dev stack
-         * sets a couple of seconds, so the mechanism is exercised rather than switched off.
+         * sets a couple of seconds.
          */
         CHANGE_SETTLE_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
         /**

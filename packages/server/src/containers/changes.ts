@@ -61,11 +61,25 @@ import { childCounts, toDto } from "./service/dto.js";
  * imprecision. Without one it would be permanent — and for a removal, permanent means a copy keeps a
  * container that no longer exists, for ever, with nothing that would ever mention it again.
  *
- * So the watermark now stops short of anything younger than `CHANGE_SETTLE_SECONDS`: the answer is cut
- * at the first row whose own timestamp is inside that window, and the rest is reported next time. A
- * transaction has to outlive the margin *and* interleave with another to slip through, and what it
- * costs is that a reader is at most a minute behind — which for a background copy is nothing. It is
- * why `container_removal` carries a `created_at` at all.
+ * So every answer is bounded by a **ceiling** ({@link ChangeFeed.now}): the highest number below
+ * which nothing can still be in flight. It is read off time rather than off numbers, because a
+ * transaction in flight is visible to another session only as a time — when it began:
+ *
+ * - `nextval` takes a `RowExclusiveLock` on the sequence and keeps it to the end of the transaction,
+ *   so `pg_locks` names every transaction that has drawn a number and not yet finished, and
+ *   `pg_stat_activity` says when each began. Every number such a transaction holds was drawn after
+ *   that start.
+ * - The sequence hands numbers out in time order (it is not cached, `CACHE 1`), and every row's time is
+ *   taken as its number is drawn (`clock_timestamp()` beside `nextval`, since migration 0014). So a
+ *   committed row written before the oldest such start has a lower number than anything still in
+ *   flight, and the highest of those rows is a number a reader may store.
+ *
+ * Until 2026-12-14 the bound was age alone: anything older than `CHANGE_SETTLE_SECONDS` counted as
+ * settled, so a transaction that drew a number and stayed open past the window was stepped over —
+ * for good — by a reader that resumed above a later number that had committed. The window is still
+ * applied, as a lag every position keeps behind the present (a bus gap of unknown length is covered by
+ * it, `ws/bus.ts`), but it is no longer what makes the answer safe. It is why `container_removal`
+ * carries a `created_at` at all.
  */
 /**
  * How long a copy's readable set is kept between its pages, and how many ids may be held at once.
@@ -89,27 +103,33 @@ interface DocCandidate extends Record<string, unknown> {
     container_id: string;
     doc_kind: string;
     seq: string;
-    settled: boolean;
 }
 
 /** A candidate removal: a container deleted outright past the watermark. */
 interface GoneCandidate extends Record<string, unknown> {
     container_id: string;
     rev: string;
-    settled: boolean;
 }
 
 /**
- * Cuts the three candidate pages at one frontier — the lowest point any truncated side reached, and
- * short of the first row too young to be sure of — and works out the watermark the answer reaches.
+ * Cuts the three candidate pages at one frontier — the lowest point any truncated side reached — and
+ * works out the watermark the answer reaches. Every candidate is already at or below `ceiling`, the
+ * number nothing in flight can be under ({@link ChangeFeed.now}).
  */
 function framePage(
     watermark: number,
+    ceiling: number,
     limit: number,
-    rowCandidates: ChangedRow[],
+    rowCandidates: ContainerColumns[],
     docCandidates: DocCandidate[],
     goneCandidates: GoneCandidate[]
-): { rows: ChangedRow[]; documents: DocCandidate[]; removed: GoneCandidate[]; scanned: number; complete: boolean } {
+): {
+    rows: ContainerColumns[];
+    documents: DocCandidate[];
+    removed: GoneCandidate[];
+    scanned: number;
+    complete: boolean;
+} {
     const rowsTruncated = rowCandidates.length > limit;
     const docsTruncated = docCandidates.length > limit;
     const goneTruncated = goneCandidates.length > limit;
@@ -120,55 +140,37 @@ function framePage(
     /*
      * **The frontier of each side, and the answer stops at the lowest of the three.**
      *
-     * A side that was not cut short has been read to the end of what exists, so it constrains
-     * nothing; a side that was cut short constrains the answer to the last value it reached. Taking
-     * the minimum is what stops a truncated document page being skipped because the row page
-     * happened to run further.
+     * A side that was not cut short has been read to the ceiling, so it constrains nothing; a side
+     * that was cut short constrains the answer to the last value it reached. Taking the minimum is
+     * what stops a truncated document page being skipped because the row page happened to run
+     * further.
      */
     const rowFrontier = rowsTruncated ? Number(rowPage[rowPage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
     const docFrontier = docsTruncated ? Number(docPage[docPage.length - 1]!.seq) : Number.POSITIVE_INFINITY;
     const goneFrontier = goneTruncated ? Number(gonePage[gonePage.length - 1]!.rev) : Number.POSITIVE_INFINITY;
-
-    /*
-     * **And short of anything too young to be sure of**, which is the other frontier.
-     *
-     * The first row on any side that is inside the settle window bounds the whole answer, because
-     * a transaction still in flight could hold a lower number than one that has already committed.
-     * Not "drop the young rows and keep the old" — the point is the *boundary*, and everything past
-     * it belongs to the next answer whether or not it happens to look settled.
-     */
-    const youngest = <T extends { settled: boolean }>(page: T[], revOf: (row: T) => number) => {
-        const first = page.find((row) => !row.settled);
-        return first ? revOf(first) - 1 : Number.POSITIVE_INFINITY;
-    };
-    const settleFrontier = Math.min(
-        youngest(rowPage, (row) => Number(row.rev)),
-        youngest(docPage, (row) => Number(row.seq)),
-        youngest(gonePage, (row) => Number(row.rev))
-    );
-
-    const frontier = Math.min(rowFrontier, docFrontier, goneFrontier, settleFrontier);
+    const frontier = Math.min(rowFrontier, docFrontier, goneFrontier);
+    const complete = frontier === Number.POSITIVE_INFINITY;
 
     const rows = rowPage.filter((row) => Number(row.rev) <= frontier);
     const documents = docPage.filter((row) => Number(row.seq) <= frontier);
     const removed = gonePage.filter((row) => Number(row.rev) <= frontier);
 
-    const scanned = Math.max(
-        watermark,
-        ...rows.map((row) => Number(row.rev)),
-        ...documents.map((row) => Number(row.seq)),
-        ...removed.map((row) => Number(row.rev))
-    );
-    return {
-        rows,
-        documents,
-        removed,
-        scanned,
-        // Truncation only: a page cut short by the settle window is not "incomplete", it is
-        // up to date as of a minute ago, and a reader that looped on it would spin until the
-        // window passed.
-        complete: !rowsTruncated && !docsTruncated && !goneTruncated
-    };
+    /*
+     * A complete page has read everything up to the ceiling on every side, so the ceiling is where the
+     * reader stands — including past numbers no row carries (a rolled-back transaction's, a document's
+     * updates folded into a snapshot). A page cut short stands at the last number it sent.
+     */
+    const scanned = complete
+        ? Math.max(watermark, ceiling)
+        : Math.max(
+              watermark,
+              ...rows.map((row) => Number(row.rev)),
+              ...documents.map((row) => Number(row.seq)),
+              ...removed.map((row) => Number(row.rev))
+          );
+    // Truncation only: a page held below the ceiling is not "incomplete", it is up to date as of
+    // the ceiling, and a reader that looped on it would spin until the writer it waits for finished.
+    return { rows, documents, removed, scanned, complete };
 }
 
 /** The index of the first id strictly greater than `after`, by binary search. */
@@ -290,8 +292,10 @@ async function readableIds(tx: Executor, userId: string): Promise<string[]> {
 /** The change feed and the first-copy pages over it; the comment at the top of this file is the design. */
 export class ChangeFeed {
     private readonly settleInterval: SQL;
-    /** How young a revision may be and still be held back from an answer. See {@link now}. */
+    /** How far every answer lags the present (`CHANGE_SETTLE_SECONDS`). See {@link horizon}. */
     readonly settleMs: number;
+    /** The highest ceiling this process has answered with; see {@link now}. */
+    private ceilingFloor = 0;
 
     /**
      * The readable set of each copy that is in progress, keyed by reader.
@@ -311,7 +315,7 @@ export class ChangeFeed {
     constructor(
         private readonly db: Database,
         private readonly acl: AclService,
-        /** See `CHANGE_SETTLE_SECONDS`. Zero switches the window off, which is for tests. */
+        /** See `CHANGE_SETTLE_SECONDS`. Zero switches the lag off (tests); open writers still bound every answer. */
         settleSeconds = 60
     ) {
         // Interpolated rather than parameterised: an `interval` cannot take a bind parameter, and the
@@ -326,9 +330,13 @@ export class ChangeFeed {
      * unfiltered, for the reason the module comment gives (ADR 0103).
      */
     async since(userId: string, watermark: number, limit: number): Promise<Changes> {
-        const { rowCandidates, docCandidates, goneCandidates } = await this.candidates(watermark, limit);
+        // The ceiling first, in statements of its own: every number at or below it has landed by the
+        // time it is known, so the scans below — later statements, later snapshots — see all of them.
+        const ceiling = await this.now();
+        const { rowCandidates, docCandidates, goneCandidates } = await this.candidates(watermark, ceiling, limit);
         const { rows, documents, removed, scanned, complete } = framePage(
             watermark,
+            ceiling,
             limit,
             rowCandidates,
             docCandidates,
@@ -369,28 +377,35 @@ export class ChangeFeed {
                 .map((row) => ({ containerId: row.container_id, kind: row.doc_kind as "content" | "tree" })),
             removed: removed.map((row) => row.container_id),
             watermark: scanned,
-            now: await this.now(),
+            now: ceiling,
             complete
         };
     }
 
-    /** One page more than asked for of each side of the clock: changed rows, documents, removals. */
+    /**
+     * One page more than asked for of each side of the clock — changed rows, documents, removals —
+     * past `watermark` and no further than `ceiling`.
+     */
     private async candidates(
         watermark: number,
+        ceiling: number,
         limit: number
-    ): Promise<{ rowCandidates: ChangedRow[]; docCandidates: DocCandidate[]; goneCandidates: GoneCandidate[] }> {
+    ): Promise<{
+        rowCandidates: ContainerColumns[];
+        docCandidates: DocCandidate[];
+        goneCandidates: GoneCandidate[];
+    }> {
         // One more than asked for, which is how "there is more" is known without a second count.
         // `deleted_at` comes back as a string rather than a `Date`: a raw template has no column type
         // for the driver to parse against, which is the same reason the writes in this codebase carry
         // an explicit `::timestamptz`. Formatted below rather than trusted to have a method.
-        const rowCandidates = await this.db.execute<ChangedRow>(sql`
+        const rowCandidates = await this.db.execute<ContainerColumns>(sql`
             select
                 id, parent_id, deleted_at, rev,
                 type, plugin_id, sort_key, title, icon, color, owner_id, config, link_target_id,
-                created_at, updated_at, source_created_at, source_updated_at,
-                updated_at < now() - ${this.settleInterval} as settled
+                created_at, updated_at, source_created_at, source_updated_at
             from ${containers}
-            where rev > ${watermark}
+            where rev > ${watermark} and rev <= ${ceiling}
             order by rev asc
             limit ${limit + 1}
         `);
@@ -407,17 +422,16 @@ export class ChangeFeed {
          * clock order: past a thousand documents, ones outside the first slice by id were skipped.
          */
         const docCandidates = await this.db.execute<DocCandidate>(sql`
-            select container_id, doc_kind, seq, settled from (
-                select distinct on (container_id, doc_kind)
-                    container_id, doc_kind, seq, at < now() - ${this.settleInterval} as settled
+            select container_id, doc_kind, seq from (
+                select distinct on (container_id, doc_kind) container_id, doc_kind, seq
                 from (
-                    select container_id, doc_kind, seq, created_at as at
+                    select container_id, doc_kind, seq
                     from ${crdtUpdates}
-                    where seq > ${watermark}
+                    where seq > ${watermark} and seq <= ${ceiling}
                     union all
-                    select container_id, doc_kind, through_seq as seq, created_at as at
+                    select container_id, doc_kind, through_seq as seq
                     from ${crdtSnapshots}
-                    where through_seq > ${watermark}
+                    where through_seq > ${watermark} and through_seq <= ${ceiling}
                 ) changes
                 order by container_id, doc_kind, seq asc
             ) firsts
@@ -426,9 +440,9 @@ export class ChangeFeed {
         `);
 
         const goneCandidates = await this.db.execute<GoneCandidate>(sql`
-            select container_id, rev, created_at < now() - ${this.settleInterval} as settled
+            select container_id, rev
             from ${containerRemovals}
-            where rev > ${watermark}
+            where rev > ${watermark} and rev <= ${ceiling}
             order by rev asc
             limit ${limit + 1}
         `);
@@ -436,19 +450,6 @@ export class ChangeFeed {
         return { rowCandidates, docCandidates, goneCandidates };
     }
 
-    /**
-     * The clock as far as **settled, committed** rows go — what a reader that has just walked
-     * everything should store.
-     *
-     * Maxima over indexed columns rather than the sequence's `last_value`, and the difference matters:
-     * `last_value` counts numbers handed out, including to transactions still in flight, so a reader
-     * storing it would step over changes it could not possibly have seen yet.
-     *
-     * The same settle window as {@link since} applies, for the same reason and by the same means: walk
-     * back down each `rev` index while the rows are young, and take the number below the youngest.
-     * Bounded by `settleScan`, because this runs on every answer — past that bound the limit frontier
-     * in {@link since} is doing the work anyway.
-     */
     /**
      * **Everything this account can read, one page at a time** (ADR 0103).
      *
@@ -479,7 +480,7 @@ export class ChangeFeed {
         // the copy is running has to be reported by the feed afterwards rather than fall in the gap.
         const now = await this.now();
 
-        // `ChangedRow`, not drizzle's `ContainerRow`: a raw `execute` hands back the database's own
+        // `ContainerColumns`, not drizzle's `ContainerRow`: a raw `execute` hands back the database's own
         // snake_case column names, and `rowToContainer` is written against those so that one function
         // builds every container the platform answers with.
         const readable = await this.readableSet(userId, after);
@@ -672,94 +673,91 @@ export class ChangeFeed {
      * held back. A catch-up that ended below it has a tail still to send (`ws/containers.ts`).
      */
     async latest(): Promise<number> {
-        return this.highest([
-            sql`select rev as clock from ${containers}`,
-            sql`select seq as clock from ${crdtUpdates}`,
-            sql`select rev as clock from ${containerRemovals}`
-        ]);
-    }
-
-    async now(): Promise<number> {
-        const sources = [
-            sql`select rev as clock, updated_at as at from ${containers}`,
-            sql`select seq as clock, created_at as at from ${crdtUpdates}`,
-            sql`select rev as clock, created_at as at from ${containerRemovals}`
-        ];
-        const [ceilings, highest] = await Promise.all([
-            Promise.all(sources.map((source) => this.settledCeiling(source))),
-            this.highest(sources)
-        ]);
-        /*
-         * **The lowest ceiling, floored by what actually exists.**
-         *
-         * A watermark is one promise about all three sides, so the *lowest* of them decides — but a
-         * side constrains the promise only where it is **unsettled**, and this used to conflate that
-         * with a side's maximum. The two are not the same, and on a quiet side they are far apart:
-         * measured on the development instance, `crdt_update` peaked at 454,892 while `container`
-         * was at 645,700, because nobody had edited a document in a while. Nothing had gone wrong —
-         * there simply are no document revisions in that range — and yet the watermark was dragged
-         * to a number 190,000 revisions old, so every reader was told it stood far behind where it
-         * really did.
-         *
-         * That was invisible while the only consumer polled a feed, which simply re-read a range it
-         * already had. It stopped being invisible when the server started *pushing*: a client that
-         * reconnected with such a watermark was sent its whole workspace again, every time.
-         *
-         * So a fully settled side answers `Infinity` — it constrains nothing, the same reasoning
-         * {@link settledCeiling} already applied to an empty one — and the floor is the highest
-         * number that exists anywhere, because a watermark may not promise past the end of the clock.
-         */
-        return Math.min(...ceilings, highest);
+        return this.highest(clockSources);
     }
 
     /**
-     * The highest number on one side that is old enough to be sure of.
+     * **The ceiling**: the highest committed number below which nothing can still be in flight — what
+     * a reader may store, and what bounds every answer of {@link since}. The module comment has the
+     * argument; {@link horizon} is the instant it is drawn at.
      *
-     * Read down from the top of that side's `rev` index — the newest rows are the only ones that can
-     * be unsettled — and answer with the **highest settled number below the oldest young one**, or
-     * `Infinity` when the whole tail is settled. Empty table answers `Infinity`: a side with nothing in
-     * it constrains nothing, and answering `0` would peg the clock at zero for every reader on a new
-     * instance.
+     * The highest number on any side whose row was written before the horizon. Not the sequence's
+     * `last_value`, which counts numbers handed out to transactions that may not have committed. Not
+     * the lowest of three per-side ceilings either, which it was until 2026-12-14: a row written
+     * before the horizon is below everything in flight whichever table it is in, and a side that has
+     * been quiet puts no bound on anything.
      *
-     * Not "the oldest young one, less one", which it was until 2026-12-14. The numbers between the
-     * highest settled row and the oldest young one are exactly the ones nobody can see yet — a
-     * transaction still in flight holds them — and a watermark that named the top of that gap promised
-     * a revision that had not committed. `since` asks for `> watermark`, so a reader resuming there
-     * (a desktop first copy, a browser tab's `position`) skipped that revision for good. A gap left by
-     * a rolled-back transaction costs a reader a few rows sent twice instead.
+     * **Never lower than an answer this process has already given.** A ceiling once true stays true —
+     * the numbers below it have landed, and nothing draws below them again — so `ceilingFloor` is kept
+     * and only ever raised. It is what a writer that began long ago but drew late would otherwise pull
+     * back, and what the answer is while a writer's start cannot be seen at all; each side's scan
+     * stops at it, so a long-lived writer costs a walk over what changed since the last answer rather
+     * than over everything it has held back.
      */
-    private async settledCeiling(source: SQL): Promise<number> {
-        const rows = await this.db.execute<{ young: string | null; settled: string | null; lowest: string | null }>(sql`
-            with tail as (select clock, at from (${source}) s order by clock desc limit ${settleScan}),
-            young as (select min(clock) as clock from tail where at >= now() - ${this.settleInterval})
-            select
-                (select clock from young) as young,
-                (select max(t.clock) from tail t, young y
-                    where t.at < now() - ${this.settleInterval} and t.clock < y.clock) as settled,
-                (select min(clock) from tail) as lowest
+    async now(): Promise<number> {
+        const horizon = await this.horizon();
+        if (horizon === "-infinity") {
+            return this.ceilingFloor;
+        }
+        const floor = this.ceilingFloor;
+        const found = await Promise.all(
+            clockSources.map(async (source) => {
+                const rows = await this.db.execute<{ clock: string }>(sql`
+                    select clock from (${source}) s
+                    where at < ${horizon}::timestamptz and clock > ${floor}
+                    order by clock desc
+                    limit 1
+                `);
+                return rows.length === 0 ? 0 : Number(rows[0]!.clock);
+            })
+        );
+        this.ceilingFloor = Math.max(this.ceilingFloor, ...found);
+        return this.ceilingFloor;
+    }
+
+    /**
+     * **The instant before which every number drawn from the clock has landed** — committed or rolled
+     * back — as Postgres's own text, so the microseconds survive the round trip; `-infinity` when
+     * that cannot be known.
+     *
+     * - `nextval` holds a `RowExclusiveLock` on `note_change_seq` until its transaction ends, so the
+     *   lock's holders are exactly the transactions that may hold a number nobody can see yet (a
+     *   prepared transaction has no `pid`), and each one drew after its `xact_start`.
+     * - `statement_timestamp()` rather than the clock: a writer that begins after this statement does
+     *   draws after it, and the time has to be read before the locks are.
+     * - **`-infinity` for a holder whose start is hidden**, because a holder nobody can date may have
+     *   drawn at any time. `pg_locks` is readable by every role, but `pg_stat_activity` shows another
+     *   role's `xact_start` and `state` only to a member of `pg_read_all_stats` — the server's own
+     *   sessions are always visible to it, and a deployment where anything else writes containers
+     *   under another role has to grant that, or the feed holds still while such a writer is open.
+     *   A holder that is visible and idle began after the activity was read, so after this statement.
+     * - The window, `CHANGE_SETTLE_SECONDS`, still applies: a lag every position keeps behind the
+     *   present, which no longer has anything to do with whether the answer is safe.
+     */
+    private async horizon(): Promise<string> {
+        const rows = await this.db.execute<{ horizon: string }>(sql`
+            select least(
+                statement_timestamp() - ${this.settleInterval},
+                (select min(coalesce(
+                            a.xact_start,
+                            case when a.state is null then '-infinity'::timestamptz else statement_timestamp() end
+                        ))
+                    from pg_locks l
+                    left join pg_stat_activity a on a.pid = l.pid
+                    where l.locktype = 'relation'
+                      and l.database = (select oid from pg_database where datname = current_database())
+                      and l.relation = 'note_change_seq'::regclass
+                      and l.pid is distinct from pg_backend_pid()
+                ) - ${inFlightMargin}
+            )::text as horizon
         `);
-        const { young, settled, lowest } = rows[0] ?? { young: null, settled: null, lowest: null };
-        // No young row in the tail — or no rows at all — means this side has nothing in flight, so
-        // it puts no ceiling on the watermark. It used to answer its own maximum here, which reads as
-        // a ceiling and is not one: a side that has been quiet for a month would hold every reader a
-        // month back. See {@link now}.
-        if (young === null || young === undefined) {
-            return Number.POSITIVE_INFINITY;
-        }
-        if (settled !== null && settled !== undefined) {
-            return Number(settled);
-        }
-        // The whole tail is young: nothing settled is in sight, so below everything that was read.
-        return Number(lowest ?? young) - 1;
+        return rows[0]?.horizon ?? "-infinity";
     }
 
     /**
      * The highest number that exists on any of the three sides.
      *
-     * The floor under {@link now}: with every side settled there is no ceiling at all, and a
-     * watermark of `Infinity` is a promise about revisions that have not been handed out. Read from
-     * the same tails rather than as three `max()` scans — the newest row of a table is the first row
-     * of its `rev` index either way.
+     * What {@link latest} answers. Each is the first row of that side's `rev` index.
      */
     private async highest(sources: readonly SQL[]): Promise<number> {
         const maxima = await Promise.all(
@@ -775,22 +773,33 @@ export class ChangeFeed {
     }
 }
 
-/** How far back {@link ChangeFeed.now} looks for unsettled rows. See its comment. */
-const settleScan = 1000;
+/**
+ * The three sides of the clock, each as `(clock, at)`: the number and the time it was drawn at.
+ *
+ * `at` is `clock_timestamp()` taken in the same row as `nextval` — after it, since the number is the
+ * first column and the trigger draws before it stamps (migration 0014) — which is what lets
+ * {@link ChangeFeed.now} compare it with a transaction's start. A column added here has to be stamped
+ * the same way, or the ceiling stops being safe.
+ */
+const clockSources: readonly SQL[] = [
+    sql`select rev as clock, updated_at as at from ${containers}`,
+    sql`select seq as clock, created_at as at from ${crdtUpdates}`,
+    sql`select rev as clock, created_at as at from ${containerRemovals}`
+];
 
 /**
- * A container as the raw feed query selects it.
+ * How far before the oldest open writer's start the horizon is put: slack for the wall clock both
+ * times are read from, which can be slewed between the two readings. Microseconds separate a number
+ * from its row's time; this is a thousand times that.
+ */
+const inFlightMargin = sql.raw(`interval '10 milliseconds'`);
+
+/**
+ * A container's own columns, as the raw feed and first-copy queries select them.
  *
  * Snake case and strings, because `db.execute` on a raw template has no column types for the driver to
  * parse against — the same reason the writes in this file carry an explicit `::timestamptz`. The whole
  * row is selected rather than four columns because the feed carries the DTO now (ADR 0103).
- */
-/**
- * A container's own columns, as the database names them.
- *
- * Split from {@link ChangedRow} so that {@link rowToContainer} asks for exactly what it reads: the
- * first copy selects the same columns and has no `settled`, which is a fact about a *feed page*
- * rather than about a container.
  */
 interface ContainerColumns extends Record<string, unknown> {
     id: string;
@@ -815,10 +824,6 @@ interface ContainerColumns extends Record<string, unknown> {
      */
     source_created_at: string | Date | null;
     source_updated_at: string | Date | null;
-}
-
-interface ChangedRow extends ContainerColumns {
-    settled: boolean;
 }
 
 /**

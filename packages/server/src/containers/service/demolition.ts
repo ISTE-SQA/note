@@ -1,5 +1,5 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
-import type { Database } from "../../db/index.js";
+import type { Database, Queryable } from "../../db/index.js";
 import { containers } from "../../db/schema.js";
 import { badRequest } from "../../http/errors.js";
 import type { Logger } from "../../logger.js";
@@ -24,8 +24,19 @@ export interface DoomedRow {
 /** What {@link destroyRows} needs of the service: the database, its attachments, and its event fan-out. */
 interface DestroyContext {
     db: Database;
+    log: Logger;
     attached: ServiceAttachments;
     emit: (event: ContainerChangeEvent) => void;
+}
+
+/**
+ * The notifications a destroyed container takes with it (`notification.container_id` is `on delete
+ * cascade`): found before the delete, inside its transaction, and announced to their recipients once
+ * it has committed. `NotificationService` is the implementation; see its `about` and `announceGone`.
+ */
+export interface DoomedNotifications {
+    about(tx: Queryable, containerIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
+    announceGone(byUser: ReadonlyMap<string, readonly string[]>): Promise<void>;
 }
 
 /**
@@ -159,14 +170,24 @@ export async function destroyRows(context: DestroyContext, doomed: DoomedRow[]):
 
     const ids = [...doomedIds, ...links.map((link) => link.id)];
     await attached.tree?.forgetMany(ids);
-    await db.transaction(async (tx) => {
+    const notified = await db.transaction(async (tx) => {
         await attached.dereferenceBlobs?.(tx, ids);
+        // Asked here and not after: the delete below cascades to them, and a person whose centre
+        // lists one is owed a frame saying it went.
+        const about = await attached.notifications?.about(tx, ids);
         // The tombstones are the `container_removed` trigger's, in this same transaction (ADR 0103,
         // `drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`): a copy that has read the
         // removals up to `rev` has been told about every container that has ever gone.
         await tx.delete(containers).where(inArray(containers.id, ids));
+        return about;
     });
 
+    if (notified && notified.size > 0) {
+        // Committed: a failure to tell is logged, never a failure of the destroy.
+        await attached.notifications?.announceGone(notified).catch((error: unknown) => {
+            context.log.error({ err: error }, "could not announce the notifications a delete took with it");
+        });
+    }
     for (const row of doomed) {
         context.emit({ containerId: row.id, parentId: row.parent_id, change: "deleted" });
     }

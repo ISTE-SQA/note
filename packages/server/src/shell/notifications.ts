@@ -6,10 +6,10 @@ import {
     type NotificationMute,
     type NotificationSource
 } from "@note/protocol";
-import { and, count, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { AclService } from "../containers/acl.js";
-import type { Database } from "../db/index.js";
+import type { Database, Queryable } from "../db/index.js";
 import { containers, notificationMutes, notifications, type NotificationRow } from "../db/schema.js";
 import { internal, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -183,6 +183,43 @@ export class NotificationService {
         // removal for every other window's list, which would otherwise keep the row, shown as read.
         this.onRead?.({ userId, ids: [id], all: false, unreadCount: unread, removed: true });
         return unread;
+    }
+
+    /**
+     * Who holds a notification about any of `containerIds`, and which: recipient → notification ids.
+     *
+     * Asked by `destroyRows` (containers/service/demolition.ts) **inside the transaction that destroys
+     * the containers, before the delete**: `notification.container_id` is `on delete cascade`, so after
+     * the delete there is nothing left to ask. See {@link announceGone}.
+     */
+    async about(tx: Queryable, containerIds: readonly string[]): Promise<Map<string, string[]>> {
+        const byUser = new Map<string, string[]>();
+        if (containerIds.length === 0) {
+            return byUser;
+        }
+        const rows = await tx
+            .select({ id: notifications.id, userId: notifications.userId })
+            .from(notifications)
+            .where(sql`${notifications.containerId} = any(${sql.param([...containerIds])})`);
+        for (const row of rows) {
+            byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.id]);
+        }
+        return byUser;
+    }
+
+    /**
+     * Tells each recipient that notifications have gone with the containers they were about — the
+     * frame a dismissal sends (`removed`, see {@link remove}), with the unread count as it now stands.
+     * Called once the destroying delete has committed, with what {@link about} found before it.
+     *
+     * Before this, the cascade took the rows in silence: an open centre went on listing them, the
+     * badge went on counting them, and a phone went on showing them, until a reload (2026-12-14).
+     */
+    async announceGone(byUser: ReadonlyMap<string, readonly string[]>): Promise<void> {
+        for (const [userId, ids] of byUser) {
+            const unread = await this.unreadCount(userId);
+            this.onRead?.({ userId, ids: [...ids], all: false, unreadCount: unread, removed: true });
+        }
     }
 
     /**

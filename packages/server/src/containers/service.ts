@@ -30,7 +30,13 @@ import {
     writeFirstContent
 } from "./service/creation.js";
 import { assertMayConfigure, forgetSecrets, writeSecrets } from "./service/credentials.js";
-import { destroyRows, discardedRegion, purgeRegion, type DoomedRow } from "./service/demolition.js";
+import {
+    destroyRows,
+    discardedRegion,
+    purgeRegion,
+    type DoomedNotifications,
+    type DoomedRow
+} from "./service/demolition.js";
 import { asInstant, childCounts, toDto } from "./service/dto.js";
 import { childConditions, linkReach, matchedWithinReach, sortExpression } from "./service/listing.js";
 import { appendKey, assertNotInOwnSubtree, positionKey, rerootSubtree } from "./service/placement.js";
@@ -103,6 +109,13 @@ export interface ServiceAttachments {
      * Absent — the unit suites — a create that asks for content is refused rather than made blank.
      */
     content: ContentWriter | undefined;
+
+    /**
+     * Who is told when a destroyed container takes notifications with it (see `DoomedNotifications`).
+     * Attached for the reason the others are — the notification service is built after this one —
+     * and absent in the unit suites, where nothing is listening for them anyway.
+     */
+    notifications: DoomedNotifications | undefined;
 }
 
 /** Containers as rows: create, read, move, trash and restore, behind the ACL, announcing every change. */
@@ -126,7 +139,8 @@ export class ContainerService {
     private readonly attached: ServiceAttachments = {
         tree: undefined,
         dereferenceBlobs: undefined,
-        content: undefined
+        content: undefined,
+        notifications: undefined
     };
 
     attachTree(tree: TreeService): void {
@@ -135,6 +149,11 @@ export class ContainerService {
 
     attachContent(content: ContentWriter): void {
         this.attached.content = content;
+    }
+
+    /** Attaches the notification service a destroying delete reports to; see `DoomedNotifications`. */
+    attachNotifications(notifications: DoomedNotifications): void {
+        this.attached.notifications = notifications;
     }
 
     attachBlobDereference(dereference: (tx: Queryable, containerIds: readonly string[]) => Promise<number>): void {
@@ -912,7 +931,8 @@ export class ContainerService {
 
     /** Destroys rows through {@link destroyRows}, with this service's database, attachments and events. */
     private async destroy(doomed: DoomedRow[]): Promise<number> {
-        return destroyRows({ db: this.db, attached: this.attached, emit: (event) => this.emit(event) }, doomed);
+        const context = { db: this.db, log: this.log, attached: this.attached, emit: this.emit.bind(this) };
+        return destroyRows(context, doomed);
     }
 
     /**

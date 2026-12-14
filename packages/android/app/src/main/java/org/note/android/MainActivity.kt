@@ -74,6 +74,28 @@ class MainActivity : ComponentActivity() {
         private const val SPLASH_AT_MOST = 15_000L
 
         /**
+         * Whether [uri] is on the app's own origin as [ready] names it: `http`, host `127.0.0.1`, exactly
+         * its port, and no user name. False while there is no origin.
+         *
+         * **The port is the whole point** (audit 2026-12-14, H2). The launch secret is a cookie on host
+         * `127.0.0.1`, and a cookie is not scoped by port — so a page on any other loopback port, which
+         * any app on the phone may listen on, would be handed it with the navigation, and the download
+         * path would send it as a header.
+         */
+        private fun isOwnOrigin(uri: Uri, ready: NodeHost.Ready?): Boolean =
+            ready != null &&
+                uri.scheme == "http" &&
+                uri.host == "127.0.0.1" &&
+                uri.port == ready.port &&
+                uri.userInfo == null
+
+        /** Whether [uri] names this phone itself, where only the app's own origin is ever reached. */
+        private fun isLoopback(uri: Uri): Boolean {
+            val host = uri.host?.lowercase() ?: return false
+            return host == "localhost" || host.startsWith("127.") || host == "[::1]" || host == "::1"
+        }
+
+        /**
          * The shape of the video in full screen, for [turnForVideo]: `landscape`, `portrait`, `pending`
          * while the page has not caught up, `none` for anything else in full screen, and `old-shell` for a
          * shell that does not keep its layout through a rotation — one from before that rule, or any
@@ -413,9 +435,14 @@ class MainActivity : ComponentActivity() {
         // The app's own origin is copied by the app: the download manager waits for a network that a
         // file from the local copy does not need (`LocalDownload`). In a service of its own, so that it
         // finishes when the app leaves the screen (`DownloadService`).
-        if (uri.host == "127.0.0.1") {
+        if (isOwnOrigin(uri, NodeHost.ready)) {
             Toast.makeText(this, getString(R.string.download_started), Toast.LENGTH_SHORT).show()
-            DownloadService.start(this, LocalDownload.Request(url, userAgent, disposition, mime, NodeHost.ready?.secret))
+            DownloadService.start(this, LocalDownload.Request(url, userAgent, disposition, mime))
+            return
+        }
+        // Anything else on this phone is another app's server, or an origin of ours that has gone:
+        // nothing is fetched from it, by this app or by the download manager on its behalf (H2).
+        if (isLoopback(uri)) {
             return
         }
         // Not `URLUtil.guessFileName` on its own: it saved every file as `content.bin` (`SavedFile`).
@@ -430,10 +457,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class Client : WebViewClient() {
+        /**
+         * Only the app's own origin loads in the window ([isOwnOrigin]); before the Node is ready
+         * there is none, and nothing loads. Another port on loopback is refused outright — it is
+         * another app's server, and handing it to a browser would serve no one.
+         */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
-            if (uri.host == "127.0.0.1") {
+            if (isOwnOrigin(uri, NodeHost.ready)) {
                 return false
+            }
+            if (isLoopback(uri)) {
+                return true
             }
             // Anywhere else is somewhere else's business, as on the desktop.
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }

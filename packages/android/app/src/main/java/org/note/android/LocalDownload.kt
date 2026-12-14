@@ -45,13 +45,15 @@ object LocalDownload {
     /** How often a running copy says how far it is, which is as often as its notification is redrawn. */
     private const val REPORT_EVERY_MS = 500L
 
-    /** What the WebView's download listener was handed, and the launch secret the origin wants. */
+    /**
+     * What the WebView's download listener was handed. Not the launch secret: [copy] takes that from
+     * the running origin, and only for a URL on exactly that origin.
+     */
     data class Request(
         val url: String,
         val userAgent: String,
         val disposition: String?,
-        val mime: String?,
-        val secret: String?
+        val mime: String?
     )
 
     data class Saved(val uri: Uri, val name: String, val type: String)
@@ -128,15 +130,19 @@ object LocalDownload {
      * of the app deletes it ([PendingDownloads.sweep]).
      */
     fun copy(context: Context, request: Request, transfer: Transfer): Saved {
-        val connection = URL(request.url).openConnection() as HttpURLConnection
+        val (target, secret) = toOrigin(request.url)
+        val connection = target.openConnection() as HttpURLConnection
         transfer.connection = connection
         try {
             // A copy that stalls must end, or its service would hold the app awake for ever.
             connection.connectTimeout = 30_000
             connection.readTimeout = 120_000
+            // A redirect would carry the secret below to wherever it pointed. The origin answers a
+            // file itself and the server sends none, so one is a failure, not a hop.
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", request.userAgent)
             // The origin wants its launch secret, which the WebView carries as a cookie.
-            request.secret?.let { connection.setRequestProperty("x-note-desktop", it) }
+            connection.setRequestProperty("x-note-desktop", secret)
             if (transfer.cancelled) {
                 throw Cancelled()
             }
@@ -216,6 +222,22 @@ object LocalDownload {
             transfer.connection = null
             connection.disconnect()
         }
+    }
+
+    /**
+     * [url] parsed, with the launch secret of the origin it is on — and a failure, before anything is
+     * sent, for any URL that is not exactly the running origin: `http`, `127.0.0.1`, its port, no user
+     * name (audit 2026-12-14, H2). Another port on loopback is another app's server, and this header
+     * is the whole of the app's local copy to whoever reads it. Checked on the very URL that is then
+     * opened, so no difference between two parsers can let one through.
+     */
+    private fun toOrigin(url: String): Pair<URL, String> {
+        val ready = NodeHost.ready ?: error("the app's origin is not running")
+        val target = URL(url)
+        if (target.protocol != "http" || target.host != "127.0.0.1" || target.port != ready.port || target.userInfo != null) {
+            error("not the app's own origin; refused")
+        }
+        return target to ready.secret
     }
 
     /** Said the way the download manager said it: a notification that opens the file. */

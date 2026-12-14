@@ -52,7 +52,6 @@ class DownloadService : Service() {
         private const val EXTRA_USER_AGENT = "userAgent"
         private const val EXTRA_DISPOSITION = "disposition"
         private const val EXTRA_MIME = "mime"
-        private const val EXTRA_SECRET = "secret"
         private const val EXTRA_ID = "id"
 
         /**
@@ -76,7 +75,6 @@ class DownloadService : Service() {
                 .putExtra(EXTRA_USER_AGENT, request.userAgent)
                 .putExtra(EXTRA_DISPOSITION, request.disposition)
                 .putExtra(EXTRA_MIME, request.mime)
-                .putExtra(EXTRA_SECRET, request.secret)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (refused: IllegalStateException) {
@@ -132,8 +130,7 @@ class DownloadService : Service() {
                             url,
                             intent.getStringExtra(EXTRA_USER_AGENT).orEmpty(),
                             intent.getStringExtra(EXTRA_DISPOSITION),
-                            intent.getStringExtra(EXTRA_MIME),
-                            intent.getStringExtra(EXTRA_SECRET)
+                            intent.getStringExtra(EXTRA_MIME)
                         )
                     )
                 }

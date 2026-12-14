@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Plain http only to the app's own origin on loopback; everything else is https (ADR 0211). -->
+<!--
+    Plain http only to loopback; everything else is https (ADR 0211).
+
+    A domain-config names hosts, never ports, so this admits every port on 127.0.0.1, not only the
+    app's own origin. The port is held in code instead: MainActivity.isOwnOrigin for the window and
+    LocalDownload.toOrigin for a download, which alone carry the launch secret (audit 2026-12-14, H2).
+-->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

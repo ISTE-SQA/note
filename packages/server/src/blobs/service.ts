@@ -374,7 +374,7 @@ export class BlobService {
         await this.reachable(actor, blobId, containerId, "edit");
         // The flag travels with the bytes rather than with the reference: clearing it means "I have
         // looked at this file", and that is a statement about the file, not about one of its homes.
-        const updated = await this.db.transaction(async (tx) => {
+        const updated = await this.ledger.transaction(async (tx) => {
             const [row] = await tx
                 .update(blobs)
                 .set({ safety, updatedAt: new Date() })
@@ -401,7 +401,6 @@ export class BlobService {
             }
             return row!;
         });
-        this.ledger.settle();
         return toDto(updated);
     }
 
@@ -529,7 +528,7 @@ export class BlobService {
     /** Drops a container's reference to a blob, decrementing the count the collector reads. */
     async dereference(named: string, containerId: string, role?: string): Promise<void> {
         const blobId = await this.ledger.canonical(named);
-        await this.db.transaction(async (tx) => {
+        await this.ledger.transaction(async (tx) => {
             const conditions = [eq(blobReferences.blobId, blobId), eq(blobReferences.containerId, containerId)];
             if (role !== undefined) {
                 conditions.push(eq(blobReferences.role, role));
@@ -546,7 +545,6 @@ export class BlobService {
             await this.ledger.settleRefcount(tx, blobId);
             await this.ledger.touch(tx, containerId);
         });
-        this.ledger.settle();
     }
 
     /**

@@ -2,7 +2,7 @@ import type { Blob } from "@note/protocol";
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { ContainerChangeEvent } from "../containers/service.js";
-import type { Database, Queryable } from "../db/index.js";
+import type { Database, Queryable, Transaction } from "../db/index.js";
 import { blobAliases, blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
 import { notFound } from "../http/errors.js";
 
@@ -12,8 +12,8 @@ import { notFound } from "../http/errors.js";
  * reference table says, and saying on the clock that a container's files changed.
  *
  * A module of its own because the upload path, the platform's own writes and the detach path all
- * keep the same books, and the announcements those writes queue must drain from one queue: a second
- * copy of it would hold events nobody ever settles.
+ * keep the same books, and the announcements those writes make go through one door,
+ * {@link BlobLedger.transaction}, which holds them per transaction until that transaction commits.
  */
 export class BlobLedger {
     constructor(private readonly db: Database) {}
@@ -82,7 +82,31 @@ export class BlobLedger {
     }
 
     /**
-     * Says on the clock that this container changed, because its files did (ADR 0103).
+     * Runs `work` in a transaction of its own and, once it has committed, announces every container
+     * {@link touch} marked inside it. A transaction that throws announces nothing: it changed nothing.
+     *
+     * **The queue is the transaction's, not the ledger's.** It used to be one array per ledger, drained
+     * by whichever caller settled next — so a caller whose transaction committed announced the
+     * containers a second, still-open transaction had touched, a listener that fetched one was
+     * answered with the row as it was before that transaction, and the second caller's own settle then
+     * found nothing to say. A rolled-back transaction's events stayed queued for the next one to send.
+     */
+    async transaction<T>(work: (tx: Transaction) => Promise<T>): Promise<T> {
+        const queued: ContainerChangeEvent[] = [];
+        const result = await this.db.transaction(async (tx) => {
+            this.pending.set(tx, queued);
+            return work(tx);
+        });
+        for (const event of queued) {
+            this.announceChange?.(event);
+        }
+        return result;
+    }
+
+    /**
+     * Says on the clock that this container changed, because its files did (ADR 0103). `tx` must be a
+     * transaction opened by {@link transaction}, which announces the change after it commits; any
+     * other throws before writing, because a touch nobody would announce is the bug this prevents.
      *
      * **Nothing else said it.** `blob_reference` has no revision and the container row is not written
      * when one is added or removed, so attaching a file to a container was a change no feed reported
@@ -97,40 +121,36 @@ export class BlobLedger {
      * The container's modification time therefore moves when somebody attaches a file to it, which is
      * the honest answer: a mail with an attachment added is a mail that is not what it was.
      */
-    async touch(tx: Queryable, containerId: string): Promise<void> {
+    async touch(tx: Transaction, containerId: string): Promise<void> {
+        const queued = this.pending.get(tx);
+        if (!queued) {
+            throw new Error("BlobLedger.touch needs a transaction opened by BlobLedger.transaction");
+        }
         const [row] = await tx
             .update(containers)
             .set({ updatedAt: new Date() })
             .where(eq(containers.id, containerId))
             .returning({ parentId: containers.parentId });
         if (row) {
-            this.changed.push({ containerId, parentId: row.parentId, change: "updated" });
+            queued.push({ containerId, parentId: row.parentId, change: "updated" });
         }
     }
 
     /**
-     * Changes made inside a transaction that has not committed yet.
-     *
-     * Announced **after** it does, by {@link settle}, and not before: a listener that asked the server
-     * for the container it had just been told about would be answered from outside the transaction,
-     * and would read the row as it was. It is the same reason nothing else in this codebase announces
-     * from inside a `db.transaction`.
+     * What each open transaction has queued, keyed by the transaction itself. Announced **after** it
+     * commits, by {@link transaction}, and not before: a listener that asked the server for the
+     * container it had just been told about would be answered from outside the transaction, and would
+     * read the row as it was. It is the same reason nothing else in this codebase announces from inside
+     * a `db.transaction`. Weak, so a transaction that is done with is not held.
      */
-    private readonly changed: ContainerChangeEvent[] = [];
+    private readonly pending = new WeakMap<Transaction, ContainerChangeEvent[]>();
 
-    /** Points the announcements {@link settle} drains at `announce` (see `BlobService.attachChanged`). */
+    /** Points the announcements {@link transaction} makes at `announce` (see `BlobService.attachChanged`). */
     attachChanged(announce: (event: ContainerChangeEvent) => void): void {
         this.announceChange = announce;
     }
 
     private announceChange: ((event: ContainerChangeEvent) => void) | undefined;
-
-    /** Drains what a committed transaction queued. Safe to call when nothing did. */
-    settle(): void {
-        for (const event of this.changed.splice(0)) {
-            this.announceChange?.(event);
-        }
-    }
 
     /** Makes `refcount` say what the reference table says. Counts verified references and no others. */
     async settleRefcount(tx: Queryable, blobId: string): Promise<void> {

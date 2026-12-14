@@ -229,13 +229,12 @@ export class BlobUploads {
             );
             throw conflict("These bytes are not the file this digest already names");
         }
-        const verified = await this.db.transaction(async (tx) => {
+        const verified = await this.ledger.transaction(async (tx) => {
             await this.ledger.addReference(tx, row.id, containerId, role, true);
             await this.ledger.settleRefcount(tx, row.id);
             await this.ledger.touch(tx, containerId);
             return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
         });
-        this.ledger.settle();
         // The container has new indexable text, and on this path that is the only signal there
         // will be: extraction ran for somebody else's container long ago, and its "reindex
         // everyone referencing this blob" pass is over.
@@ -284,7 +283,7 @@ export class BlobUploads {
             throw badRequest("The uploaded bytes do not match the digest that was claimed");
         }
 
-        const verified = await this.db.transaction(async (tx) => {
+        const verified = await this.ledger.transaction(async (tx) => {
             await this.ledger.addReference(tx, blobId, containerId, role, true);
             await this.ledger.touch(tx, containerId);
             const [updated] = await tx
@@ -305,7 +304,6 @@ export class BlobUploads {
                 .returning();
             return updated!;
         });
-        this.ledger.settle();
 
         await this.jobs.enqueue("extract", { blobId }, { key: blobId });
         this.log.info({ blobId, size: received(), containerId }, "stored and verified an upload");

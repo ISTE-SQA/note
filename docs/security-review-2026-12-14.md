@@ -39,6 +39,52 @@ compromised plugin backend, the office sandbox (0225), push sealing (0211), the 
 renderer, and every renderer of untrusted text. No guard was lost in the November splits, and every
 fix of the 17 September review is still in place on the door it closed.
 
+## What was fixed, the next night
+
+Every High and every Medium has a fix on `main` (unpushed) except where the table says otherwise, plus
+seventeen Lows. Each fix has a regression test unless noted, and most were seen failing first. The
+decisions are in the ADRs (`c2a8dfda1`).
+
+| Finding       | Fix                                                                          | Left open                                                            |
+| ------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| H1, M18       | `d9b354624`, `53a876a36`, `74f8087b0`                                        | the desktop and Android `ws` reach users only with a release         |
+| H2            | `9e8dda1cc`; desktop half `9497d07ea`                                        | **the Kotlin is uncompiled** (see below)                             |
+| H3            | `1bf75e867`, `756a13913`                                                     | a category shared alone can no longer "check for changes"            |
+| H4            | `3177cc601`; drafts' forms `2129bba4d`; mail drafts M4                       |                                                                      |
+| H5, M12       | `90d4d2353` (migration 0016)                                                 | the UI does not say whom a workflow runs as                          |
+| M1            | `8b61c45f1`; handlers `630538e91`                                            |                                                                      |
+| M2, L18       | `f50ba737c`, `630538e91`, `dd2ebdb1c`                                        |                                                                      |
+| M3            | `373fd9e98`, `9da9c7d9b`                                                     | a few walks in `containers/service/**` rely on the timeout           |
+| M4, M5, L22   | `7ddfa84cf`, `9fde16ed6`, `ecd08168b`                                        | a grantee can still discard the owner's drafts upstream              |
+| M6, M7        | `3177cc601` (M6's hunks landed there), `ba5450e9b`, `df7b84080`, `d9b354624` | valid 1 MiB frames are parsed before the per-account budget          |
+| M8, L8        | `9da7d3b8b` (migration 0017), `445bcef9e`; workflows `90d4d2353`             | the push key is not rotated (ADR 0211)                               |
+| M9, L18–L20   | `052bff078`, `ff3927d20`, `d99252b72`, `31816cd21`, `0ca54eb07`              | L19's per-file safety flag (would need a per-reference flag)         |
+| M10, M11      | `df256b664`, `dfd0c84ca`, `7880b227a`, `8fd54e139`                           | "Nothing" keeps the rows and search index, now said in settings      |
+| M13, M14, L21 | `eb68cbce5`, `681afbf83` (migration 0018)                                    | the chat view does not show a message's author; no `max_tokens`      |
+| M15           | `792b423c1`, `2129bba4d`                                                     | plugin `confirm` calls (imports, invitations) refused in workflows   |
+| M16           | `8ce1803ab`, `cc18ca73f`                                                     | **GitHub settings**, which only the owner can make                   |
+| M17, M19      | `e1d234fdf`, `26fd30198`                                                     | NetworkPolicies stay off by default; attestation needs a public repo |
+| L3, L47, L48  | `5c315e8ed`, `03fa886c7`, `cc18ca73f`                                        |                                                                      |
+| L31, L34, L39 | `bd5f3ddb0`, `4cd11118a`, `9497d07ea`                                        |                                                                      |
+| L40–L42       | `504cd008e`, `dbc238463`, `e924d7aa9`                                        | uncompiled, as H2                                                    |
+
+Three things need saying plainly.
+
+**The Android half is unbuilt.** H2, M8's phone half and L40 to L42 change Kotlin that has not been
+compiled: the only way to compile it here is a nine-minute Docker build that needs the dev stack stopped.
+It needs that build and a check on a device before an APK goes out.
+
+**M16 is mostly settings.** The release job now refuses a tag that is not on `main`, but a tag runs its own
+commit's workflow file, so that stops a mistake and not an attack. What stops an attack is a tag ruleset on
+`v*`, required reviewers on the `release` environment (which alone should hold `PLUGIN_SIGNING_KEY`),
+read-only default workflow permissions, and protection on `main` requiring `check` — on whichever
+repository receives the tags.
+
+**Three behaviours changed for people.** A socket text frame over 1 MiB is refused as HTTP refused it, so
+creating a container with a larger document over the socket now fails; a RocketChat form saved in a draft
+before the fix must be opened again; and a workflow can no longer run a plugin action that would have asked
+in a chat.
+
 ## High
 
 ### H1. Anyone, before signing in, can stall the server with 8 KiB socket frames — CONFIRMED

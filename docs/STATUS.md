@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-15, night — every High and Medium of the 14 December review fixed, by eleven agents.**
+
+`docs/security-review-2026-12-14.md` now opens with what was fixed, by commit, and what was left; the
+ADRs say what each fix decided (`c2a8dfda1` and the docs commit after it). Three migrations: 0016
+(`workflow_enabler` — a triggered run acts as whoever switched the workflow on), 0017 (a push device's
+session family), 0018 (the assistant's consent per person in a shared chat); all applied to the dev
+database. What is not done:
+
+- **The Android Kotlin is uncompiled** (H2, M8's phone half, L40 to L42). It needs `android:build`, which
+  needs the dev stack stopped, and a check on a device, before the next APK.
+- **GitHub settings** M16 rests on: a `v*` tag ruleset, reviewers on the `release` environment (the only
+  place `PLUGIN_SIGNING_KEY` should live), read-only default workflow permissions, `check` required on
+  `main` — on whichever repository receives the tags (this checkout's `origin` is not `iste-sqa/note`).
+- **Changed for people:** a socket text frame over 1 MiB is refused as over HTTP (a create carrying a
+  larger document); a RocketChat form saved in a draft before the fix must be opened again; a workflow
+  refuses plugin actions that would ask in a chat (imports, invitations); a wiki category shared alone
+  cannot "check for changes"; the desktop's "Nothing" mode says the item list and its index stay.
+- **Desktop fixes reach people only with a release**, as does `ws` 8.23.2 on desktop and Android;
+  `test:offline` and `test:desktop` were not run.
+- `socket-requests.integration.test.ts` "answers each batched read exactly as its route does" failed
+  in two of four full-file runs and passed alone and in the other two: it compares a socket answer and
+  an HTTP answer read moments apart. Not shown to predate the fixes.
+- `workflows.integration.test.ts`'s schedule test calls `subscriptions.tick()`, which fires every due
+  schedule in the shared dev database, the user's own workflows included. It fired none of theirs
+  tonight; it should be scoped to its own workflows.
+
 **2026-12-14, latest — a security review of everything since 17 September. Nothing was changed.**
 
 `docs/security-review-2026-12-14.md`: 1,089 commits read in ten areas, in parallel, de-duplicated

@@ -154,7 +154,9 @@ These are the ones that are easy to violate by accident:
 5. **The agent may draft mail and chat messages but must never send them**, and has no web search.
    Since ADR 0035 the rule is stated as **pull, never push**: it may fetch more of a system the user
    already connected (a wiki page, another page of a room's history) and may never put anything into
-   one — no send, no react, no upstream edit, no invitation, not even marking a mail read. Every
+   one — no send, no react, no upstream edit, no invitation, not even marking a mail read. The one
+   exception is an app's form on RocketChat (ADR 0231): the assistant may run its command and press its
+   controls, never the submit, after a person approves it in a chat; a workflow cannot. Every
    operation carries a risk class and the chat carries a mode; `docs/agent/operations.md` is the list,
    per container type, and is the file to update when a plugin gains an action. The operations live in
    `packages/server/src/agent/operations/` (there is no `tools.ts` any more) and a manifest that ships

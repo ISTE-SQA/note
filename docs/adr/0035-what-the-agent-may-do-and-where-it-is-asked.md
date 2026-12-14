@@ -66,7 +66,10 @@ one shows in a diff.
 ### The mode is per chat
 
 `mode: "auto" | "ask"` is on the chat (`chat@1` `meta`), seeded from
-`UserSettings.defaultAgentMode` (default `ask`) and switchable mid-conversation.
+`UserSettings.defaultAgentMode` (default `ask`) and switchable mid-conversation. **In a shared chat it
+applies per person** (`chats.modeFor`, `meta.modeSetBy`): `ask` set on the chat is ask for everyone;
+`auto` is auto only for the person who set it; with nothing set the owner has their default and anyone
+else `ask`. A chat set before this counts as set by its owner (security review 2026-12-14, M13).
 
 |          | `read` | `write` | `confirm` | `never`     |
 | -------- | ------ | ------- | --------- | ----------- |
@@ -80,6 +83,13 @@ A tool declares a base risk and may raise it for one call; nothing lowers it.
 - **Moving or renaming a container the assistant did not make in this conversation** is `confirm`.
   Rearranging a tree somebody else built is hard to notice and hard to undo.
 - **The ninth pull in a turn** is `confirm` (below).
+- **A `write` into anything other people can read** — a container someone else owns, or one carrying
+  grants, directly or through a folder above it — is `confirm` in every mode (`agent/runtime/reach.ts`);
+  an argument an operation only reads from (`readsFrom`: a copy's original, a link's target) does not
+  count. Text the assistant read can carry instructions, and the shared document is where it would
+  write what it read (security review 2026-12-14, M14).
+- **`search_upstream` is `confirm` in a chat** (`sendsText`): the words the model chose go to another
+  server.
 - **`calendar.createEvent` with `invitees`** is `confirm`; without, `write`. Delivery
   (`contacts.sendInvitation`) is `never`. The agent's own door into an event, the type's
   `agentSchema`, has no guest list at all.
@@ -99,6 +109,11 @@ Also `never`, because they look like reads and are not: `mail.read` and `rocketc
 messages seen on the remote server, and `mail.loadImages` tells every host the sender named that the
 mail was opened. Drafting stays open — a draft is an ordinary container, and the person presses send.
 
+**The one exception** is an app's form on RocketChat ([0231](0231-a-slash-command-runs-and-an-apps-form-is-a-draft.md)): `rocketchat.draftForm` with
+`presses` and `rocketchat.formSteps` run the app's command and press its controls, never the submit. They
+are `confirm`, asked in a chat and never waved by a grant; a workflow refuses them, with every plugin or
+upstream call that resolves to `confirm` ([0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)).
+
 **Never, besides push:** writing an ACL or sharing anything; installing, configuring, enabling or
 disabling a plugin; issuing a service token; writing container secrets; purging a trashed container.
 **Soft delete is `confirm`.**
@@ -112,8 +127,9 @@ to do.
 **A `write` whose every container argument is something the assistant made in this conversation does
 not ask.**
 
-- **The set is durable and per chat**: `agent_owned_container`, a row per `(chat, container)`, written
-  when a call that makes a container runs. It is a **consent record**, not provenance: in ask mode
+- **The set is durable, per chat and per person**: `agent_owned_container`, a row per
+  `(chat, user, container)`, written when a call **creates** a container — not when it touches one that
+  already existed. It is a **consent record**, not provenance: in ask mode
   nothing enters it without a yes. Both foreign keys cascade.
 - **Every container argument, and absent counts as outside.** `containerArgsOf` is the derivation a
   confined workflow step uses ([0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md)); `move_container` names two containers, so moving the
@@ -128,8 +144,8 @@ The same set is what "made in this conversation" means for the rename/move escal
 
 ### Answers: approve, approve and stop asking, reject
 
-- **Sticky grants are per `(chat, tool)` and only for `write`** (`agent_grant`, recording who
-  granted). A `confirm` has no such button; that is the whole difference between the classes.
+- **Sticky grants are per `(chat, tool, person)` and only for `write`** (`agent_grant`): one person's
+  "stop asking" does not answer for another in a shared chat. A `confirm` has no such button; that is the whole difference between the classes.
 - **Rejection is a `ToolOutcome`, not an error.** The model reads it and adapts; throwing would end
   the turn on the one path where the person is present.
 - **An approval is a row** (`agent_approval`: pending, approved, declined, expired), addressed to a
@@ -139,6 +155,16 @@ The same set is what "made in this conversation" means for the rename/move escal
   re-enqueued by it ([0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md)).
 - **Stopping a parked turn expires its request.** Being asked something that can no longer happen is
   worse than not being asked.
+
+### A shared chat is one person's turn at a time
+
+A turn runs as the person who sent it, and since the 2026-12-14 security review (M13, M14) the model
+is told so. Every message records its author. In X's turn, X's messages are `user`; another person's
+prompt, and the answer to it, are folded in as a quote with their name, every line behind `> `, framed as
+information and not as X's request — so what Robin wrote in a chat shared with Ann does not become Ann's
+instruction. The system message names only the person's own root and says how many others are shared;
+their titles, which anybody who shares a folder chooses, are reached through `list_children`. A model
+outside `LLM_MODELS` is refused before anything is sent.
 
 ### Where a question is asked
 
@@ -192,3 +218,6 @@ Reading them back is [0036](0036-a-containers-text-is-its-plugins-answer.md).
   approval is drawn on the turn's rail (was ADR 0091).
 - 2026-08-29 — `own` became the durable per-chat `agent_owned_container` set, and a `write` inside it
   does not ask (was ADR 0094).
+- 2026-12-15 — Mode, grants and the own set per person; writes into shared containers and upstream
+  searches ask; other people's messages are quoted, not instructions; the RocketChat form exception
+  (security review 2026-12-14, M13, M14, M15).

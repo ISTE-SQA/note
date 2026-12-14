@@ -43,7 +43,13 @@ export type {
     NotificationTransport
 } from "@/state/notifications/store-core";
 
-type Muting = Pick<NotificationStore, "isMuted" | "ensureMutesLoaded" | "setMuted">;
+type Muting = Pick<NotificationStore, "isMuted" | "ensureMutesLoaded" | "setMuted"> & {
+    /**
+     * Reads the rules again if they were loaded: after a reconnect, a `notificationMutesChanged`
+     * pushed while the socket was down was missed.
+     */
+    reloadMutes(): void;
+};
 
 /** The mute rules the settings dialog edits. */
 function createMuting(core: StoreCore): Muting {
@@ -54,11 +60,14 @@ function createMuting(core: StoreCore): Muting {
         return mutes.value.some((mute) => mute.source === source && mute.kind === kind);
     }
 
+    let loaded = false;
+
     function ensureMutesLoaded(): Promise<void> {
         mutesLoad ??= transport
             .listMutes()
-            .then((loaded) => {
-                mutes.value = loaded;
+            .then((rules) => {
+                mutes.value = rules;
+                loaded = true;
             })
             .catch((error: unknown) => {
                 mutesLoad = undefined;
@@ -86,7 +95,14 @@ function createMuting(core: StoreCore): Muting {
         }
     }
 
-    return { isMuted, ensureMutesLoaded, setMuted };
+    function reloadMutes(): void {
+        if (loaded) {
+            mutesLoad = undefined;
+            void ensureMutesLoaded();
+        }
+    }
+
+    return { isMuted, ensureMutesLoaded, setMuted, reloadMutes };
 }
 
 /**
@@ -132,6 +148,9 @@ function applyFrame(core: StoreCore, message: ServerMessage): void {
         }
         unread.value = message.unreadCount;
         options.retract?.(message.all ? "all" : message.ids);
+    } else if (message.type === "notificationMutesChanged") {
+        // Set in another window or on another device: the whole set, as that write left it.
+        core.mutes.value = message.mutes;
     } else if (message.type === "notificationsCleared") {
         // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
         core.clears += 1;
@@ -164,7 +183,7 @@ function receive(core: StoreCore, notification: Notification, unreadCount: numbe
  * Connects the store to its socket, the session and the reconnect signals, in that order, and
  * returns what undoes all of it.
  */
-function wireStore(core: StoreCore, reading: Reading): () => void {
+function wireStore(core: StoreCore, reading: Reading, muting: Muting): () => void {
     const { options, enabled } = core;
     const unsubscribe = options.subscribe?.((message) => applyFrame(core, message)) ?? (() => {});
 
@@ -205,8 +224,11 @@ function wireStore(core: StoreCore, reading: Reading): () => void {
      */
     const stopWatching = options.connectionState
         ? watch(options.connectionState, (state, previous) => {
-              if (state === "open" && previous !== "open" && core.loadedOnce) {
-                  void reading.refresh();
+              if (state === "open" && previous !== "open") {
+                  muting.reloadMutes();
+                  if (core.loadedOnce) {
+                      void reading.refresh();
+                  }
               }
           })
         : () => {};
@@ -241,7 +263,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
     const opening = createOpening(core, reading, mutations.markRead);
     const muting = createMuting(core);
     const shownUnread = createShownUnread(core);
-    const dispose = wireStore(core, reading);
+    const dispose = wireStore(core, reading, muting);
 
     return {
         notifications: computed(() => core.items.value),

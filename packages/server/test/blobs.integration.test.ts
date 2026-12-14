@@ -3,7 +3,7 @@ import type { Blob, UploadTicket } from "@note/protocol";
 import { eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { BlobService } from "../src/blobs/service.js";
 import { BlobStorage } from "../src/blobs/storage.js";
@@ -823,6 +823,7 @@ describe("the safety override", () => {
         });
         expect(refused.statusCode).toBe(403);
 
+        const told = vi.spyOn(app.server.notify, "blobSafetyChanged");
         const patched = await app.server.inject({
             method: "PATCH",
             url: `/api/blobs/${blob.id}?containerId=${folderA}`,
@@ -831,6 +832,9 @@ describe("the safety override", () => {
         });
         expect(patched.statusCode).toBe(200);
         expect((patched.json() as Blob).safety).toBe("unsafe");
+        // The owner's other windows say `blob.safetyChanged` too (2026-12-14); the refusal told nobody.
+        expect(told.mock.calls).toEqual([[owner.id, blob.id, "unsafe"]]);
+        told.mockRestore();
     });
 
     it("moves every container that lists the file, so each listing is sent again (ADR 0103)", async () => {

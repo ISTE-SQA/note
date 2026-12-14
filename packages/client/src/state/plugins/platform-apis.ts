@@ -226,3 +226,14 @@ export const blobApi: BlobApi = {
         return blob;
     }
 };
+
+/**
+ * The same announcement for a change made in **another** of this person's windows or devices, which
+ * the server pushes (`notify/blobSafetyChanged`, 2026-12-14). This window's own change arrives here
+ * too; a view that already shows the answer ignores it.
+ */
+connection.on((message) => {
+    if (message.channel === "notify" && message.type === "blobSafetyChanged") {
+        shellEvents.emit("blob.safetyChanged", { blobId: message.blobId, safety: message.safety });
+    }
+});

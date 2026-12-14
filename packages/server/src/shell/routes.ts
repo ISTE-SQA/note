@@ -229,7 +229,13 @@ function registerNotificationMuteAndClearRoutes(app: FastifyInstance): void {
                 response: { 200: z.array(notificationMuteSchema), 400: apiErrorSchema }
             }
         },
-        async (request) => app.notifications.setMutes(request.principal!.userId, request.body.mutes)
+        async (request) => {
+            const userId = request.principal!.userId;
+            const mutes = await app.notifications.setMutes(userId, request.body.mutes);
+            // The person's other windows and devices show the switches they had loaded otherwise.
+            app.notify.mutesChanged(userId, mutes);
+            return mutes;
+        }
     );
 
     /**

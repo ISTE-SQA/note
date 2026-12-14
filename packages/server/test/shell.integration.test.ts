@@ -448,6 +448,7 @@ describe("the notification centre", () => {
     });
 
     it("mutes one workflow and not another", async () => {
+        const told = vi.spyOn(app.server.notify, "mutesChanged");
         const muted = await app.server.inject({
             method: "PUT",
             url: "/api/notifications/mutes",
@@ -456,6 +457,9 @@ describe("the notification centre", () => {
         });
         expect(muted.statusCode).toBe(200);
         expect(muted.json()).toEqual([{ source: `workflow:${workflowA}`, kind: "*" }]);
+        // The person's other windows and devices are told the set the write left (2026-12-14).
+        expect(told).toHaveBeenCalledWith(member.id, [{ source: `workflow:${workflowA}`, kind: "*" }]);
+        told.mockRestore();
 
         const before = (await inbox(member.token)).items.length;
         // Dropped rather than stored-and-hidden, and the emitter is not told it failed: the step did

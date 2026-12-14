@@ -1,4 +1,13 @@
-import type { LaunchRead, Notification, ReadChanged, UserChanged } from "@note/protocol";
+import type {
+    BlobSafety,
+    BlobSafetyChanged,
+    LaunchRead,
+    Notification,
+    NotificationMute,
+    NotificationMutesChangedEvent,
+    ReadChanged,
+    UserChanged
+} from "@note/protocol";
 import type { Bus } from "./bus.js";
 import type { ConnectionRegistry } from "./gateway.js";
 
@@ -17,8 +26,12 @@ const topics = {
     read: "notify.read",
     cleared: "notify.cleared",
     readChanged: "notify.readChanged",
-    userChanged: "notify.userChanged"
+    userChanged: "notify.userChanged",
+    mutesChanged: "notify.mutesChanged",
+    blobSafetyChanged: "notify.blobSafetyChanged"
 } as const;
+
+const topicNames: ReadonlySet<string> = new Set(Object.values(topics));
 
 /**
  * How long a launch read may keep moving before its readers are told (ADR 0135).
@@ -52,13 +65,7 @@ export class NotifyHub {
 
     start(): void {
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
-            if (
-                message.topic !== topics.notification &&
-                message.topic !== topics.read &&
-                message.topic !== topics.cleared &&
-                message.topic !== topics.readChanged &&
-                message.topic !== topics.userChanged
-            ) {
+            if (!topicNames.has(message.topic)) {
                 return;
             }
             // Published by another instance, where the recipient may well have a second tab open.
@@ -86,16 +93,8 @@ export class NotifyHub {
      * the burst; the bus carries the one frame that results.
      */
     readChanged(userId: string, read: LaunchRead): void {
-        const key = `${userId}|${read}`;
-        clearTimeout(this.pendingReads.get(key));
-        const timer = setTimeout(() => {
-            this.pendingReads.delete(key);
-            const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
-            this.deliver(userId, frame);
-            this.bus.publish(topics.readChanged, { userId, frame });
-        }, readChangedAfterMs);
-        timer.unref?.();
-        this.pendingReads.set(key, timer);
+        const frame: ReadChanged = { channel: "notify", type: "readChanged", read };
+        this.afterBurst(userId, read, topics.readChanged, frame);
     }
 
     /**
@@ -104,13 +103,42 @@ export class NotifyHub {
      * settings panel writes as somebody types.
      */
     userChanged(userId: string): void {
-        const key = `${userId}|account`;
+        const frame: UserChanged = { channel: "notify", type: "userChanged" };
+        this.afterBurst(userId, "account", topics.userChanged, frame);
+    }
+
+    /**
+     * This person's mute rules are now `mutes`: every window they have open, on every instance, shows
+     * them (2026-12-14). Coalesced like {@link readChanged}, the frame carrying the set the last write
+     * of the burst left — the settings dialog writes a switch at a time.
+     */
+    mutesChanged(userId: string, mutes: NotificationMute[]): void {
+        const frame: NotificationMutesChangedEvent = { channel: "notify", type: "notificationMutesChanged", mutes };
+        this.afterBurst(userId, "mutes", topics.mutesChanged, frame);
+    }
+
+    /**
+     * This person vouched for a blob's bytes, or took it back: their other windows and devices tell
+     * their plugins `blob.safetyChanged`, as the window that did it does (2026-12-14). At once: it is
+     * one click, not a burst.
+     */
+    blobSafetyChanged(userId: string, blobId: string, safety: BlobSafety): void {
+        const frame: BlobSafetyChanged = { channel: "notify", type: "blobSafetyChanged", blobId, safety };
+        this.deliver(userId, frame);
+        this.bus.publish(topics.blobSafetyChanged, { userId, frame });
+    }
+
+    /**
+     * Sends `frame` to this person's sockets here and on every instance once the burst of writes
+     * named `what` has stopped for {@link readChangedAfterMs}; a later call in the burst replaces it.
+     */
+    private afterBurst(userId: string, what: string, topic: string, frame: unknown): void {
+        const key = `${userId}|${what}`;
         clearTimeout(this.pendingReads.get(key));
         const timer = setTimeout(() => {
             this.pendingReads.delete(key);
-            const frame: UserChanged = { channel: "notify", type: "userChanged" };
             this.deliver(userId, frame);
-            this.bus.publish(topics.userChanged, { userId, frame });
+            this.bus.publish(topic, { userId, frame });
         }, readChangedAfterMs);
         timer.unref?.();
         this.pendingReads.set(key, timer);

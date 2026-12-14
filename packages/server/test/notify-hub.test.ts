@@ -197,4 +197,62 @@ describe("the notify hub", () => {
             vi.useRealTimers();
         }
     });
+
+    /** Mutes set in one window reach the others (2026-12-14): the last set of a burst, once. */
+    it("says a person's mutes changed once per burst, with the set the last write left", () => {
+        vi.useFakeTimers();
+        try {
+            const mine = [connection("user-1"), connection("user-1", { containerId: "c" })];
+            const bus = new FakeBus();
+            const hub = new NotifyHub(registry({ "user-1": mine }), bus);
+
+            hub.mutesChanged("user-1", [{ source: "a", kind: "*" }]);
+            vi.advanceTimersByTime(300);
+            hub.mutesChanged("user-1", [
+                { source: "a", kind: "*" },
+                { source: "b", kind: "*" }
+            ]);
+            vi.advanceTimersByTime(1000);
+
+            const frame = {
+                channel: "notify",
+                type: "notificationMutesChanged",
+                mutes: [
+                    { source: "a", kind: "*" },
+                    { source: "b", kind: "*" }
+                ]
+            };
+            expect(mine[0]!.sent).toEqual([frame]);
+            expect(mine[1]!.sent).toEqual([]);
+            expect(bus.published).toEqual([
+                { origin: bus.instanceId, topic: "notify.mutesChanged", header: { userId: "user-1", frame } }
+            ]);
+
+            // And what another instance published is delivered here.
+            bus.arrive({ origin: "other", topic: "notify.mutesChanged", header: { userId: "user-1", frame } });
+            expect(mine[0]!.sent).toHaveLength(1);
+            hub.start();
+            bus.arrive({ origin: "other", topic: "notify.mutesChanged", header: { userId: "user-1", frame } });
+            expect(mine[0]!.sent).toEqual([frame, frame]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says a blob's safety changed to the person's windows at once", () => {
+        const mine = [connection("user-1")];
+        const bus = new FakeBus();
+        const hub = new NotifyHub(registry({ "user-1": mine }), bus);
+
+        hub.blobSafetyChanged("user-1", "019f0000-0000-7000-8000-0000000000b1", "safe");
+
+        const frame = {
+            channel: "notify",
+            type: "blobSafetyChanged",
+            blobId: "019f0000-0000-7000-8000-0000000000b1",
+            safety: "safe"
+        };
+        expect(mine[0]!.sent).toEqual([frame]);
+        expect(bus.published.map((message) => message.topic)).toEqual(["notify.blobSafetyChanged"]);
+    });
 });

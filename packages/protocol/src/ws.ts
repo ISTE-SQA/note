@@ -10,10 +10,12 @@ import {
     serverApprovalRequestedSchema
 } from "./agent.js";
 import { idSchema } from "./ids.js";
+import { blobSafetyChangedSchema } from "./blobs.js";
 import { routes, type RouteName } from "./routes.js";
 import { readChangedSchema, userChangedSchema } from "./launch-reads.js";
 import {
     notificationEventSchema,
+    notificationMutesChangedEventSchema,
     notificationsClearedEventSchema,
     notificationsReadEventSchema
 } from "./notifications.js";
@@ -337,6 +339,8 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     notificationEventSchema,
     notificationsReadEventSchema,
     notificationsClearedEventSchema,
+    notificationMutesChangedEventSchema,
+    blobSafetyChangedSchema,
     readChangedSchema,
     userChangedSchema,
     serverAgentEventSchema,

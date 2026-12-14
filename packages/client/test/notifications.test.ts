@@ -752,3 +752,29 @@ describe("mutes", () => {
         expect(api.muteWrites).toHaveLength(0);
     });
 });
+
+describe("mutes set somewhere else", () => {
+    it("takes the set another window or device saved", async () => {
+        await store.ensureMutesLoaded();
+        expect(store.isMuted("mail")).toBe(false);
+
+        push({ channel: "notify", type: "notificationMutesChanged", mutes: [{ source: "mail", kind: "*" }] });
+        expect(store.isMuted("mail")).toBe(true);
+
+        push({ channel: "notify", type: "notificationMutesChanged", mutes: [] });
+        expect(store.isMuted("mail")).toBe(false);
+    });
+
+    it("reads them again after a reconnect, once they were loaded", async () => {
+        await store.ensureMutesLoaded();
+        api.mutes = [{ source: "calendar", kind: "*" }];
+
+        connectionState.value = "reconnecting";
+        await nextTick();
+        connectionState.value = "open";
+        await nextTick();
+        await Promise.resolve();
+
+        expect(store.isMuted("calendar")).toBe(true);
+    });
+});

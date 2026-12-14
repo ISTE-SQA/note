@@ -187,6 +187,18 @@ export const notificationsClearedEventSchema = z.object({
     unreadCount: z.number().int().nonnegative()
 });
 
+/**
+ * This person's mute rules changed, in another window or on another device (2026-12-14): the whole
+ * set, as the write that changed it left it, because the route replaces the whole set too. Before
+ * this, a second window kept showing the switches it had loaded until it was reloaded.
+ */
+export const notificationMutesChangedEventSchema = z.object({
+    channel: z.literal("notify"),
+    type: z.literal("notificationMutesChanged"),
+    mutes: z.array(notificationMuteSchema)
+});
+
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
+export type NotificationMutesChangedEvent = z.infer<typeof notificationMutesChangedEventSchema>;
 export type NotificationsReadEvent = z.infer<typeof notificationsReadEventSchema>;
 export type NotificationsClearedEvent = z.infer<typeof notificationsClearedEventSchema>;

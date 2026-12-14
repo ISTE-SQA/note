@@ -37,6 +37,7 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
     await registerUploadRoutes(app);
     registerDownloadRoute(app);
     registerBlobMetadataRoutes(app);
+    registerBlobSafetyRoute(app);
 }
 
 /** Asking to upload, and the streaming `PUT` of the bytes in its own parser scope. */
@@ -209,6 +210,15 @@ function registerBlobMetadataRoutes(app: FastifyInstance): void {
         },
         async (request) => blobs.get(actorOf(request), request.params.id, request.query.containerId)
     );
+}
+
+/**
+ * Setting a blob's safety flag — and telling the person's other windows and devices, which say
+ * `blob.safetyChanged` to their plugins as the window that asked does (2026-12-14).
+ */
+function registerBlobSafetyRoute(app: FastifyInstance): void {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const blobs = app.blobService;
 
     routes.patch(
         "/api/blobs/:id",
@@ -222,7 +232,18 @@ function registerBlobMetadataRoutes(app: FastifyInstance): void {
                 response: { 200: blobSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) =>
-            blobs.setSafety(actorOf(request), request.params.id, request.query.containerId, request.body.safety)
+        async (request) => {
+            const blob = await blobs.setSafety(
+                actorOf(request),
+                request.params.id,
+                request.query.containerId,
+                request.body.safety
+            );
+            // The person's other windows say `blob.safetyChanged` too, as the one that asked does.
+            if (!request.service && request.principal) {
+                app.notify.blobSafetyChanged(request.principal.userId, blob.id, blob.safety);
+            }
+            return blob;
+        }
     );
 }

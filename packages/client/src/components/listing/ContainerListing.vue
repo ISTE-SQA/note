@@ -66,7 +66,9 @@ const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, 
  * **A row already on screen is corrected in place**, which is most of what arrives: a rename in
  * another tab, a mirror rewriting a title, a colour change. That used to be a debounced reload of
  * the whole level — the page in hand thrown away and re-fetched to learn one new title — and now it
- * is an assignment.
+ * is an assignment. So is a row that is the **target** of a link on screen: a wiki category is made of
+ * links, and a page renamed or trashed elsewhere changes what its link row draws without the link
+ * itself changing at all (`absorb` applies both).
  *
  * A row that is **new** to this level still reloads, and that is not laziness. This listing is paged
  * and ordered by whatever the person chose, possibly filtered by a query typed into it; where a new

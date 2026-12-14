@@ -31,13 +31,11 @@ const props = defineProps<{ ctx: ContainerContext }>();
 
 const windowed = computed(() => props.ctx.mode === "full");
 
-const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
-    (options) => loadChildPage(props.ctx, options),
-    {
+const { items, refreshTargets, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } =
+    usePagedChildren((options) => loadChildPage(props.ctx, options), {
         onError: (error) => props.ctx.log.warn("could not list the directory's children", { error: String(error) }),
         resolveLinks: (ids) => props.ctx.containers.many(ids)
-    }
-);
+    });
 
 /**
  * How many rows an embed draws before it says how many more there are and offers to open the rest.
@@ -77,6 +75,11 @@ function affectsThisDirectory(event: { containerId: string; parentId: string | n
     );
 }
 
+/**
+ * A change to something a link in here points at names the **target**, which no row here is known by
+ * — the link kept its own id. The target lives elsewhere, so the listing is not reloaded: only what
+ * the link row draws is asked for again, which is a no-op for an id no link here points at.
+ */
 const unsubscribe = props.ctx.containers.onChanged((event) => {
     // Drawn from containers, not from their text: a document settling is nothing to redraw (ADR 0135).
     if (event.change === "content") {
@@ -84,6 +87,8 @@ const unsubscribe = props.ctx.containers.onChanged((event) => {
     }
     if (affectsThisDirectory(event)) {
         scheduleReload();
+    } else {
+        void refreshTargets([event.containerId]);
     }
 });
 

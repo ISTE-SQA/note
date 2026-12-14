@@ -27,6 +27,18 @@ export interface PagedChildren {
         batch: { rows: readonly Container[]; removed: readonly string[] },
         belongs: (row: Container) => boolean
     ) => Container[];
+    /**
+     * Asks again about the targets of the links on screen whose ids are among `ids`, in one batch with
+     * whatever else is asked for in the next few milliseconds. Every other id is ignored, so a view
+     * may hand it every change it hears of without checking first.
+     *
+     * For a view that hears of changes as nudges (`ctx.containers.onChanged`), which name the
+     * *target* when the target changed — a rename, a move, a mail read elsewhere — and so never match
+     * the link row, which kept its id. A target that comes back missing or in the trash is forgotten,
+     * and the row is drawn as the link itself, the way the sidebar draws a link it cannot follow.
+     * Settles once the answer is applied.
+     */
+    refreshTargets: (ids: readonly string[]) => Promise<void>;
     status: Ref<"loading" | "ready" | "failed">;
     /** The search box's text. Writing it reloads the level from the server, debounced. */
     query: Ref<string>;
@@ -43,7 +55,10 @@ export interface PagedChildren {
     loadMore: () => Promise<void>;
     /** Takes every remaining page, one at a time. For a listing with no window to fill. */
     loadRest: () => Promise<void>;
-    /** Starts again from the first page, keeping however many pages were already on screen. */
+    /**
+     * Starts again from the first page, keeping however many pages were already on screen. The
+     * targets of the links on those pages are asked for again too, not taken from what was known.
+     */
     reload: () => Promise<void>;
     dispose: () => void;
 }
@@ -94,29 +109,128 @@ interface PagingState {
     debounce?: ReturnType<typeof setTimeout>;
 }
 
-/** Fetches the targets of any links in a page that are not already known. */
+/**
+ * Fetches the targets of the links in a page: every one when `fresh` — a load from the first page,
+ * which is when what was known may have gone stale — and otherwise only those not already known.
+ */
 async function followLinks(
     page: readonly Container[],
     targets: Map<string, Container>,
+    options: PagedChildrenOptions,
+    fresh: boolean
+): Promise<void> {
+    const linked = [...linkedIds(page)];
+    await resolveTargets(fresh ? linked : linked.filter((id) => !targets.has(id)), targets, options);
+}
+
+/** The ids the links among `rows` point at. */
+function linkedIds(rows: readonly Container[]): Set<string> {
+    return new Set(rows.map((row) => row.linkTo).filter((id): id is string => id !== null));
+}
+
+/**
+ * Asks the caller's resolver about `ids` and records the answer: a target it returns is kept, and one
+ * it leaves out — not this reader's any more, or gone — or returns in the trash is forgotten, so its
+ * link row falls back to drawing the link itself. A failed request changes nothing.
+ */
+async function resolveTargets(
+    ids: readonly string[],
+    targets: Map<string, Container>,
     options: PagedChildrenOptions
 ): Promise<void> {
-    if (!options.resolveLinks) {
-        return;
-    }
-    const wanted = [...new Set(page.map((row) => row.linkTo).filter((id): id is string => id !== null))].filter(
-        (id) => !targets.has(id)
-    );
-    if (wanted.length === 0) {
+    if (!options.resolveLinks || ids.length === 0) {
         return;
     }
     try {
-        for (const [id, container] of await options.resolveLinks(wanted)) {
-            targets.set(id, container);
+        const found = await options.resolveLinks(ids);
+        for (const id of ids) {
+            const target = found.get(id);
+            if (target && !target.deletedAt) {
+                targets.set(id, target);
+            } else {
+                targets.delete(id);
+            }
         }
     } catch (error) {
         // A row drawn as a bare link is a worse row, not a broken one.
         options.onError?.(error);
     }
+}
+
+/**
+ * Pushed rows applied to the link targets, where the batch names one a held link points at: a
+ * renamed or moved target is taken as it now is, and one in the trash or removed is forgotten. No
+ * request — the row is the answer (ADR 0103).
+ */
+function absorbTargets(
+    held: readonly Container[],
+    targets: Map<string, Container>,
+    batch: { rows: readonly Container[]; removed: readonly string[] }
+): void {
+    const linked = linkedIds(held);
+    for (const row of batch.rows) {
+        if (!linked.has(row.id)) {
+            continue;
+        }
+        if (row.deletedAt) {
+            targets.delete(row.id);
+        } else {
+            targets.set(row.id, row);
+        }
+    }
+    for (const id of batch.removed) {
+        targets.delete(id);
+    }
+}
+
+/** The targets {@link PagedChildren.refreshTargets} has been asked about and not yet asked for. */
+interface TargetRefresh {
+    readonly pending: Set<string>;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    /** The batch being gathered, settled once its answer is applied (or the listing is disposed). */
+    batch: { done: Promise<void>; settle: () => void } | undefined;
+}
+
+/** How long a refresh waits for more ids to share its request: a mirror pass is a burst of nudges. */
+const refreshBatchMs = 50;
+
+/** Queues the held link targets among `ids` for one batched {@link resolveTargets}. */
+function queueTargetRefresh(
+    refresh: TargetRefresh,
+    ids: readonly string[],
+    held: readonly Container[],
+    resolve: (ids: readonly string[]) => Promise<void>
+): Promise<void> {
+    const linked = linkedIds(held);
+    for (const id of ids) {
+        if (linked.has(id)) {
+            refresh.pending.add(id);
+        }
+    }
+    if (refresh.pending.size === 0) {
+        return refresh.batch?.done ?? Promise.resolve();
+    }
+    if (!refresh.batch) {
+        let settle = () => {};
+        const done = new Promise<void>((resolveDone) => (settle = resolveDone));
+        refresh.batch = { done, settle };
+        refresh.timer = setTimeout(() => {
+            const batch = refresh.batch!;
+            const asked = [...refresh.pending];
+            refresh.pending.clear();
+            refresh.batch = undefined;
+            void resolve(asked).finally(batch.settle);
+        }, refreshBatchMs);
+    }
+    return refresh.batch.done;
+}
+
+/** Drops a refresh still gathering, settling whoever waits on it. */
+function cancelTargetRefresh(refresh: TargetRefresh): void {
+    clearTimeout(refresh.timer);
+    refresh.pending.clear();
+    refresh.batch?.settle();
+    refresh.batch = undefined;
 }
 
 /**
@@ -207,7 +321,8 @@ interface PageSource {
     readonly fetchPage: (options: PageRequest) => Promise<ChildPage>;
     /** What a page after a cursor is asked with. */
     readonly ask: (after: string | undefined) => PageRequest;
-    readonly follow: (page: readonly Container[]) => Promise<void>;
+    /** Resolves a page's link targets — all of them when `fresh`, otherwise only the unknown ones. */
+    readonly follow: (page: readonly Container[], fresh: boolean) => Promise<void>;
     readonly onError: ((error: unknown) => void) | undefined;
 }
 
@@ -224,7 +339,7 @@ async function takePages(source: PageSource, pages: number, mine: number): Promi
             return;
         }
         collected.push(...page.items);
-        void follow(page.items);
+        void follow(page.items, true);
         after = page.next;
         if (!after) {
             taken += 1;
@@ -273,7 +388,7 @@ async function loadNextPage(source: PageSource): Promise<void> {
             return;
         }
         rows.value = [...rows.value, ...page.items];
-        void follow(page.items);
+        void follow(page.items, false);
         cursor.value = page.next;
         hasMore.value = page.next !== undefined;
         state.pagesTaken += 1;
@@ -380,15 +495,20 @@ function reloadOnInputs(state: PagingState, inputs: ListingInputs, loader: PageL
  * wrong place or shows them past the end of a page nobody has fetched. Those are returned instead,
  * and the caller decides — which in practice means a debounced {@link PagedChildren.reload}.
  *
+ * A row that is the **target** of a link on screen is applied to that link too, since the link row
+ * draws its target's title and type — see {@link absorbTargets}.
+ *
  * `belongs` is how a generic listing asks a question about a specific level: the composable is
  * given its page fetcher rather than a parent id, so it has no opinion of its own about what is
  * in it.
  */
 function absorbInto(
     rows: Ref<Container[]>,
+    targets: Map<string, Container>,
     batch: { rows: readonly Container[]; removed: readonly string[] },
     belongs: (row: Container) => boolean
 ): Container[] {
+    absorbTargets(rows.value, targets, batch);
     const { kept, unplaceable } = absorbBatch(rows.value, batch, belongs);
     if (kept) {
         rows.value = kept;
@@ -436,17 +556,20 @@ export function usePagedChildren(
         state,
         fetchPage,
         ask: (after) => pageRequest(inputs, after),
-        follow: (page) => followLinks(page, targets, options),
+        follow: (page, fresh) => followLinks(page, targets, options, fresh),
         onError: options.onError
     });
 
     reloadOnInputs(state, inputs, loader, debounceMs);
+    const refresh: TargetRefresh = { pending: new Set(), timer: undefined, batch: undefined };
 
     void loader.load(1);
 
     return {
         items,
-        absorb: (batch, belongs) => absorbInto(rows, batch, belongs),
+        absorb: (batch, belongs) => absorbInto(rows, targets, batch, belongs),
+        refreshTargets: (ids) =>
+            queueTargetRefresh(refresh, ids, rows.value, (asked) => resolveTargets(asked, targets, options)),
         status,
         query,
         sort,
@@ -460,6 +583,7 @@ export function usePagedChildren(
             state.disposed = true;
             state.generation += 1;
             clearTimeout(state.debounce);
+            cancelTargetRefresh(refresh);
         }
     };
 }

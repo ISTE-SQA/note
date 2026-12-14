@@ -68,7 +68,7 @@ const held = computed(() => {
     return info.value.size > here ? `${here} of ${info.value.size} members · the rest is on the wiki` : members;
 });
 
-const { items, status, query, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
+const { items, refreshTargets, status, query, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
         props.ctx.containers
             .children(props.ctx.containerId, {
@@ -174,6 +174,9 @@ const unsubscribe = props.ctx.containers.onChanged((event) => {
         event.containerId === props.ctx.containerId ||
         items.value.some((child) => child.id === event.containerId);
     if (!affectsThisCategory) {
+        // Every member is a link, so a page renamed or trashed on the wiki is a change to a link's
+        // **target**, which none of these rows is known by. Only what those rows draw is asked again.
+        void refreshTargets([event.containerId]);
         return;
     }
     clearTimeout(reloadTimer);

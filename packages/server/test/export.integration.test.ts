@@ -1,5 +1,6 @@
 import type { Blob, ContainerExportDeclaration, PluginRpcEnvelope } from "@note/protocol";
 import { eq, inArray, sql } from "drizzle-orm";
+import { Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -274,6 +275,33 @@ describe("the render service's callbacks", () => {
             headers: auth(owner.token)
         });
         expect(asUser.statusCode).toBe(403);
+    });
+
+    /**
+     * The guard used to be a preHandler, which runs after the body is parsed — and the result's body
+     * is buffered whole, up to `MAX_UPLOAD_BYTES`, so an unauthenticated caller made this process hold
+     * that much before being refused (security review 2026-12-14, L20).
+     */
+    it("refuses a result without the shared secret before reading its body", async () => {
+        const containerId = await newContainer("Unread");
+        const job = (await requestExport(containerId, owner.token)).json();
+        const chunk = Buffer.alloc(16 * 1024, 0x61);
+        const total = 64 * chunk.length;
+        let pulled = 0;
+        async function* body() {
+            for (let sent = 0; sent < total; sent += chunk.length) {
+                pulled += chunk.length;
+                yield chunk;
+            }
+        }
+        const refused = await app.server.inject({
+            method: "POST",
+            url: `/api/internal/render/jobs/${job.id}/result`,
+            headers: { "content-type": "application/octet-stream", "content-length": String(total) },
+            payload: Readable.from(body())
+        });
+        expect(refused.statusCode).toBe(401);
+        expect(pulled).toBeLessThan(total);
     });
 
     it("hands out the page to load, and moves the job to running", async () => {

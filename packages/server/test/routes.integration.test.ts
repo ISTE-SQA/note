@@ -49,7 +49,8 @@ beforeAll(async () => {
                 return;
             }
             const methods = Array.isArray(route.method) ? route.method : [route.method];
-            const handlers = ([] as unknown[]).concat(route.preHandler ?? []);
+            // `onRequest` too: the render callbacks are guarded there, before their bodies are read.
+            const handlers = ([] as unknown[]).concat(route.onRequest ?? [], route.preHandler ?? []);
             for (const method of methods) {
                 // HEAD is Fastify's own, added beside every GET. Nothing calls it deliberately.
                 if (method === "HEAD") {

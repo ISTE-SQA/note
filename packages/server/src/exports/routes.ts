@@ -48,13 +48,17 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
     await app.register(internalRenderRoutes);
 }
 
-/** The preHandler every render callback runs behind. */
+/** The `onRequest` hook every render callback runs behind. */
 type RenderServiceGuard = (request: FastifyRequest) => Promise<void>;
 
 /**
  * The shared secret the render service authenticates with (ADR 0006). It is not a user and holds
  * no ACL: it may report the outcome of a job the platform itself created, and nothing else. This is
- * the preHandler of the three callbacks: the caller's address first, then the bearer secret.
+ * the `onRequest` hook of the three callbacks: the caller's address first, then the bearer secret.
+ *
+ * `onRequest` and not `preHandler` (security review 2026-12-14, L20): a preHandler runs after the
+ * body has been parsed, and the result route's body is a buffered file of up to `MAX_UPLOAD_BYTES` —
+ * so anyone who could reach the listener made this process hold 256 MiB before being told no.
  */
 function renderServiceGuard(app: FastifyInstance): RenderServiceGuard {
     const secret = app.config.RENDER_SERVICE_TOKEN;
@@ -118,7 +122,7 @@ function registerRenderJobDetailsRoute(app: FastifyInstance, requireRenderServic
     routes.get(
         "/api/internal/render/jobs/:id",
         {
-            preHandler: requireRenderService,
+            onRequest: requireRenderService,
             schema: {
                 tags: ["internal"],
                 params: paramsSchema,
@@ -136,7 +140,7 @@ function registerRenderResultRoute(app: FastifyInstance, requireRenderService: R
     routes.post(
         "/api/internal/render/jobs/:id/result",
         {
-            preHandler: requireRenderService,
+            onRequest: requireRenderService,
             // The global limit is a megabyte, which a rendered page passes without trying. This is the
             // same ceiling any other upload has (`MAX_UPLOAD_BYTES`), applied to the one route in the
             // application whose body is a file rather than a document.
@@ -164,7 +168,7 @@ function registerRenderFailureRoute(app: FastifyInstance, requireRenderService: 
     routes.post(
         "/api/internal/render/jobs/:id/failure",
         {
-            preHandler: requireRenderService,
+            onRequest: requireRenderService,
             schema: {
                 tags: ["internal"],
                 params: paramsSchema,

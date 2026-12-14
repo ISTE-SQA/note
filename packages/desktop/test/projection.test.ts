@@ -455,6 +455,28 @@ describe("the projection", () => {
     });
 
     /**
+     * **A pushed rename is found under its new name at once** (2026-12-14). The push writes the
+     * container, and the search row beside it waited for the next harvest that mentioned it.
+     */
+    it("brings an existing search row level with a pushed row", async () => {
+        const searchTitle = async (): Promise<string | undefined> =>
+            (
+                await database.query<{ title: string }>("select title from search_document where container_id = $1", [
+                    note
+                ])
+            )[0]?.title;
+        projection.absorb("application/json", json({ items: [container({ title: "Renamed", rev: 7 })] }));
+        await projection.flush();
+        expect(await searchTitle()).toBe("Renamed");
+
+        await projection.apply([container({ title: "Pushed name", rev: 8 })]);
+        expect(await searchTitle()).toBe("Pushed name");
+        // And an older push is refused by the container, so the search row does not move either.
+        await projection.apply([container({ title: "Older push", rev: 5 })]);
+        expect(await searchTitle()).toBe("Pushed name");
+    });
+
+    /**
      * **A long write lets the rest of the process in between its statements** (2026-09-16).
      *
      * PGlite resolves a query without ever giving the event loop a turn, so a copy's worth of

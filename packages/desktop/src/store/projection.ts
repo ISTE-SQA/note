@@ -6,6 +6,7 @@ import type { Logger } from "../logger.js";
 import { batchWithPendingEdits, withPendingEdits, type PendingEdit } from "./pending-edits.js";
 import { harvest, type Harvested } from "./projection/harvest.js";
 import {
+    followSearchRows,
     inBatches,
     rowsPerStatement,
     writeAttachments,
@@ -327,6 +328,16 @@ export class Projection {
                 // the level it belongs to.
                 this.log.debug({ err: error, containers: batch.length }, "a batch of rows went in one at a time");
                 await this.applyOneByOne(batch);
+            }
+            try {
+                // Their search rows too, or a pushed rename shows offline but does not match until
+                // the next harvest (`followSearchRows`). Search is never worth failing the write over.
+                await followSearchRows(
+                    this.db,
+                    batch.map((row) => row.id)
+                );
+            } catch (error) {
+                this.log.debug({ err: error }, "could not bring pushed rows' search entries level");
             }
         }
     }

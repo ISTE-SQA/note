@@ -303,32 +303,73 @@ async function searchable(db: LocalDatabase, containers: readonly Harvested[]): 
     if (containers.length === 0) {
         return;
     }
-    const ids = containers.map((container) => container.id);
-    const before = await db.query<{ container_id: string; title: string; path: string }>(
-        "select container_id, title, path from search_document where container_id = any($1::uuid[])",
-        [ids]
+    await refreshingPaths(
+        db,
+        containers.map((container) => container.id),
+        () => writeSearchable(db, containers)
     );
-    await writeSearchable(db, containers);
+}
 
-    /*
-     * The paths (`search_document.path`, `refreshPathsSql`). Each row's own, from the tree as it now
-     * stands — `container` is written before this runs — and then, for a row whose name or place
-     * changed, everything beneath it. Only then: a room's unread count is re-sent far more often
-     * than the room is renamed, and walking its messages each time would be most of the copy's work.
-     */
+/**
+ * The search rows of containers the copy already holds, brought level with the container table after
+ * a write that did not come through a harvest: a row the server **pushed** (`Projection.apply`). The
+ * container took the rename at once and offline search showed it, but matched on the old title until
+ * the next harvest that mentioned the container. Only rows that exist are touched; what is searchable
+ * at all is still the harvest's to decide.
+ */
+export async function followSearchRows(db: LocalDatabase, ids: readonly string[]): Promise<void> {
+    const held =
+        ids.length === 0
+            ? []
+            : (
+                  await db.query<{ container_id: string }>(
+                      "select container_id from search_document where container_id = any($1::uuid[])",
+                      [ids]
+                  )
+              ).map((row) => row.container_id);
+    if (held.length === 0) {
+        // Nothing to bring level, and no statement for it: a push is often thousands of rows.
+        return;
+    }
+    await refreshingPaths(db, held, () =>
+        db.write(
+            `update search_document s
+                set type = c.type, title = c.title, updated_at = c.updated_at,
+                    shown_created_at = coalesce(c.source_created_at, c.created_at, s.shown_created_at),
+                    shown_updated_at = coalesce(c.source_updated_at, c.source_created_at, c.updated_at, s.shown_updated_at)
+               from container c
+              where c.id = s.container_id and c.complete and s.container_id = any($1::uuid[])
+                and (s.type, s.title, s.updated_at) is distinct from (c.type, c.title, c.updated_at)`,
+            [held]
+        )
+    );
+}
+
+/**
+ * Runs `write` over the search rows of `ids`, then refreshes their paths (`search_document.path`,
+ * `refreshPathsSql`): each row's own, from the tree as it now stands — `container` is written before
+ * this runs — and then, for a row whose name or place changed, everything beneath it. Only then: a
+ * room's unread count is re-sent far more often than the room is renamed, and walking its messages
+ * each time would be most of the copy's work.
+ */
+async function refreshingPaths(
+    db: LocalDatabase,
+    ids: readonly string[],
+    write: () => Promise<unknown>
+): Promise<void> {
+    const read = (among: readonly string[]) =>
+        db.query<{ container_id: string; title: string; path: string }>(
+            "select container_id, title, path from search_document where container_id = any($1::uuid[])",
+            [among]
+        );
+    const before = await read(ids);
+    await write();
     await db.write(refreshPathsSql("$1::uuid[]", false), [ids]);
     if (before.length === 0) {
         return;
     }
     // The titles as written, not as sent: a row the copy holds in full keeps its own (see below).
-    const after = new Map(
-        (
-            await db.query<{ container_id: string; title: string; path: string }>(
-                "select container_id, title, path from search_document where container_id = any($1::uuid[])",
-                [before.map((row) => row.container_id)]
-            )
-        ).map((row) => [row.container_id, row])
-    );
+    const after = new Map((await read(before.map((row) => row.container_id))).map((row) => [row.container_id, row]));
     const changed = before
         .filter((row) => {
             const now = after.get(row.container_id);

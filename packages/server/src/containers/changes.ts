@@ -755,7 +755,7 @@ export class ChangeFeed {
     }
 
     /**
-     * The highest number that exists on any of the three sides.
+     * The highest number that exists on any side.
      *
      * What {@link latest} answers. Each is the first row of that side's `rev` index.
      */
@@ -774,17 +774,23 @@ export class ChangeFeed {
 }
 
 /**
- * The three sides of the clock, each as `(clock, at)`: the number and the time it was drawn at.
+ * The sides of the clock, each as `(clock, at)`: the number and a time no earlier than it was drawn.
  *
  * `at` is `clock_timestamp()` taken in the same row as `nextval` — after it, since the number is the
  * first column and the trigger draws before it stamps (migration 0014) — which is what lets
- * {@link ChangeFeed.now} compare it with a transaction's start. A column added here has to be stamped
- * the same way, or the ceiling stops being safe.
+ * {@link ChangeFeed.now} compare it with a transaction's start; a snapshot's is later still. A source
+ * added here needs an `at` that cannot come before its number was drawn, or the ceiling stops being
+ * safe.
  */
 const clockSources: readonly SQL[] = [
     sql`select rev as clock, updated_at as at from ${containers}`,
     sql`select seq as clock, created_at as at from ${crdtUpdates}`,
-    sql`select rev as clock, created_at as at from ${containerRemovals}`
+    sql`select rev as clock, created_at as at from ${containerRemovals}`,
+    // A compacted document's updates are gone, and its snapshot's `through_seq` stands for the last of
+    // them (see `candidates`). Without it here, a document edited last on a quiet instance and then
+    // compacted put its number above every remaining row, and the ceiling never reached it. The
+    // snapshot is written after the update it folds committed, so its time is a late bound, not an early one.
+    sql`select through_seq as clock, created_at as at from ${crdtSnapshots}`
 ];
 
 /**

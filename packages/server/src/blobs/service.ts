@@ -424,7 +424,7 @@ export class BlobService {
 
         const written = await this.putUnlessStored(existing, storageKey, bytes, contentType);
 
-        const stored = await this.db.transaction(async (tx) => {
+        const stored = await this.ledger.transaction(async (tx) => {
             const [row] = await tx
                 .insert(blobs)
                 .values({
@@ -452,6 +452,10 @@ export class BlobService {
             // Verified outright: the platform produced these bytes and has just matched them against
             // whatever was already there. There is no ticket to promote.
             await this.ledger.addReference(tx, row!.id, options.containerId, options.role, true);
+            // The container now lists one more file, so it is a container that changed (ADR 0103), as
+            // on every other path that adds a reference: without it the rev stays put, and neither a
+            // socket nor the change feed ever tells a reader that the export is there.
+            await this.ledger.touch(tx, options.containerId);
             const [counted] = await tx
                 .update(blobs)
                 .set({ refcount: referenceCount(row!.id) })

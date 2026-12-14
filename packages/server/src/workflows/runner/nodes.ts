@@ -5,9 +5,9 @@
  */
 
 import { evaluate, ExpressionError, truthy, type PlannedNode } from "@note/container-model";
-import { labelColors, type LabelColor } from "@note/protocol";
+import { labelColors, type LabelColor, type Risk } from "@note/protocol";
 import { uuidv7 } from "uuidv7";
-import type { OperationDeps } from "../../agent/operations/index.js";
+import type { Operation, OperationDeps } from "../../agent/operations/index.js";
 import { absentIfNotFound } from "../../http/errors.js";
 import type { workflowRuns } from "../../db/schema.js";
 import type { NotificationService } from "../../shell/notifications.js";
@@ -123,7 +123,9 @@ export async function runRead(
  * which is how "delete the drafts older than a week" became a workflow that never worked.
  *
  * `never` is still refused, and refused *here* rather than at authoring time, because the class
- * of a call can be a fact about its arguments.
+ * of a call can be a fact about its arguments — and so is a `confirm` that reaches outside this
+ * system (see {@link refusal}): the canvas decided to call the operation, not to lean on somebody
+ * else's server with whatever arguments arrive.
  *
  * The `agent` node is not this case and keeps the strict rule: nobody wrote down in advance what
  * it would call, so `scope.ts` refuses `confirm` rather than asking (ADR 0037).
@@ -147,15 +149,9 @@ export async function runOperate(
     }
 
     const risk = await context.ctx.registry.riskOf(operation, context.operationContext, args);
-    if (risk === "never") {
-        return {
-            state: "error",
-            summary: "not permitted",
-            outputs: {},
-            operation: name,
-            risk,
-            error: `${name} is not something a workflow may do. It reaches outside this system, or a person has to be the one who did it.`
-        };
+    const refused = refusal(operation, risk);
+    if (refused) {
+        return { state: "error", summary: "not permitted", outputs: {}, operation: name, risk, error: refused };
     }
 
     const result = await operation.run(context.operationContext, args);
@@ -170,6 +166,29 @@ export async function runOperate(
         }
     }
     return { state: "done", summary: result.summary, outputs, operation: name, risk };
+}
+
+/**
+ * Why an `operate` node may not make this call at this class, or undefined when it may.
+ *
+ * `never` is refused for every operation. `confirm` is refused for one that {@link Operation.reachesOut}
+ * — a plugin's capability or action, a search of the system behind a mirror — because there the class
+ * means "this leans on a system outside this one", and an operate node runs `confirm` with nobody
+ * asked: a workflow ran a RocketChat app's slash command, unasked, as whoever it ran as (security
+ * review 2026-12-14 M15), and a pull budget spent past its eighth call was escalated and run anyway
+ * (L21). The platform's own `confirm` — "delete the drafts older than a week" — still runs.
+ */
+function refusal(operation: Operation, risk: Risk): string | undefined {
+    if (risk === "never") {
+        return `${operation.name} is not something a workflow may do. It reaches outside this system, or a person has to be the one who did it.`;
+    }
+    if (risk === "confirm" && operation.reachesOut) {
+        return (
+            `${operation.name} reaches a system outside this one in a way a person has to approve, and a ` +
+            "workflow asks nobody. Ask the assistant in a chat instead."
+        );
+    }
+    return undefined;
 }
 
 /**

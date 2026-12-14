@@ -111,6 +111,7 @@ function searchUpstreamOperation(deps: OperationDeps): Operation {
     return {
         name: "search_upstream",
         label: "Search the system behind a mirror",
+        reachesOut: true,
         risk: "write",
         description: searchUpstreamDescription,
         args: searchUpstreamArgs,
@@ -187,6 +188,7 @@ function mirrorUpstreamOperation(deps: OperationDeps): Operation {
     return {
         name: "mirror_upstream",
         label: "Copy one thing from the system behind a mirror",
+        reachesOut: true,
         risk: "write",
         description: mirrorUpstreamDescription,
         args: mirrorUpstreamArgs,

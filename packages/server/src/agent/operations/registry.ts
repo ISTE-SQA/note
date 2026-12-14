@@ -191,6 +191,17 @@ export interface Operation {
      */
     creates?: boolean;
     /**
+     * A call of this goes to a **plugin's service**, which may act on the system outside this one
+     * that the plugin connects to — a RocketChat server, a mail server, a wiki. Its `confirm` then
+     * means it leans on that system: a slash command run on the chat server (ADR 0231), a whole
+     * history fetched, the turn's pull budget spent.
+     *
+     * Read by a workflow's `operate` node, which runs `confirm` with nobody asked and therefore
+     * refuses one of these at `confirm` (security review 2026-12-14 M15). The platform's own
+     * `confirm` operations — a delete, a move — stay runnable there; they touch nothing outside.
+     */
+    reachesOut?: boolean;
+    /**
      * The class of *this* call. Returning something lower than {@link risk} has no effect — the
      * registry clamps it — so an operation cannot talk itself into being safer than it declared.
      */

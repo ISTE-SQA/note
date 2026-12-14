@@ -268,6 +268,10 @@ async function openStep(
     if (!line) {
         return { refused: "That draft is not a form. Draft one with rocketchat.draftForm." };
     }
+    const why = await notAnAppsForm(ctx, envelope, line);
+    if (why) {
+        return { refused: why };
+    }
     const opened = await runCommand(ctx, {
         ...envelope,
         payload: { draftId: draft.id, text: line, threadId: configText(draft, "threadId") }
@@ -280,6 +284,22 @@ async function openStep(
     }
     done.push(`opened ${line}`);
     return undefined;
+}
+
+/**
+ * Why a form draft's command line may not be run for the agent, or undefined when it may: one line,
+ * naming a command of this room's server that an app provides (ADR 0231). `draftForm` checked that
+ * when it wrote the draft; it is asked again here because a draft's `config` is anybody's with `edit`
+ * on the room, and a line changed since may be a built-in (`/kick`, `/leave`) rather than a form
+ * (security review 2026-12-14 M15).
+ */
+async function notAnAppsForm(ctx: FormContext, envelope: PluginRpcEnvelope, line: string): Promise<string | undefined> {
+    const { server } = await placeOf(ctx, envelope);
+    const call = commandIn(line, readCommands(configOf(server)));
+    if (call?.command.appId && !call.rest) {
+        return undefined;
+    }
+    return `"${line}" is not one line naming an app's command on this server, so it is not run. Draft the form again with rocketchat.draftForm.`;
 }
 
 /**

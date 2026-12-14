@@ -440,6 +440,20 @@ describe("the agent's steps in a form draft", () => {
         expect(answer.refused).toContain("The submit is the person's.");
         expect(answer.done).toEqual([]);
     });
+
+    it("runs nothing but an app's command, whatever the draft was changed to since (M15)", async () => {
+        const { store, calls, handlers, envelope } = world({ opens: true });
+        // A draft's config is anybody's with `edit` on the room: a built-in, or a second line, in place of
+        // the form draftForm checked, is refused before anything reaches the server.
+        for (const command of ["/topic Hijacked", "/poll Lunch?\n/topic Hijacked"]) {
+            store.set("draft", container("draft", "rocketchat-draft", "room", { threadId: "", draft: true, command }));
+            const answer = (await handlers.formSteps(envelope({ draftId: "draft", presses: ["Add a choice"] }))) as {
+                refused: string;
+            };
+            expect(answer.refused).toContain("is not one line naming an app's command");
+        }
+        expect(calls).toEqual([]);
+    });
 });
 
 describe("the agent's steps, as it actually writes them", () => {

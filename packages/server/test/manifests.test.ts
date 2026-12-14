@@ -164,6 +164,43 @@ describe("the first-party manifests", () => {
         }
     });
 
+    it("publish none of RocketChat's app gestures below `never`, under any of its types", () => {
+        // RPC actions that put something on the RocketChat server: a press in an app's message, a
+        // command run, a press in a form and its submit, a discussion or channel made (ADR 0230, 0231,
+        // security review 2026-12-14 M15). Their services implement them with no manifest entry, so
+        // nothing names them; a manifest entry under any type, as an action or as a capability whose
+        // verb is one of these, is a door to one and must say `never`.
+        const gestures = new Set([
+            "interact",
+            "runCommand",
+            "formAction",
+            "submitForm",
+            "createDiscussion",
+            "createChannel"
+        ]);
+        const reached = operations().filter(
+            (operation) => operation.plugin === "rocketchat" && gestures.has(operation.name.split(".").at(-1)!)
+        );
+        for (const operation of reached) {
+            expect(operation.risk, `${operation.plugin}:${operation.name} must be unreachable`).toBe("never");
+        }
+    });
+
+    it("ask in a chat, and only there, for the two that step on a RocketChat server for a drafted form", () => {
+        // The one documented exception to the push line (ADR 0231): drafting a form with `presses`, and
+        // `formSteps`, run an app's command and press its controls on the server — asked for in the chat,
+        // one approval with the steps shown, never the submit. So `confirm`, and never lower: `write`
+        // would run them unasked in auto mode. A workflow's operate node refuses a plugin's `confirm`
+        // (`refusal` in workflows/runner/nodes.ts) and its agent node refuses every `confirm`
+        // (workflows/scope.ts), so nothing runs them with nobody asked.
+        const byName = new Map(operations().map((operation) => [`${operation.plugin}:${operation.name}`, operation]));
+        for (const name of ["rocketchat:rocketchat.draftForm", "rocketchat:rocketchat.formSteps"]) {
+            expect(["confirm", "never"], `${name} must ask, or be unreachable`).toContain(
+                byName.get(name)?.risk ?? "never"
+            );
+        }
+    });
+
     /** The inventory, so that `docs/agent/operations.md` can be checked against something. */
     it("resolve to the classes the operations reference documents", () => {
         const table = Object.fromEntries(

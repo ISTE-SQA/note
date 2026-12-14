@@ -152,6 +152,7 @@ function invokeCapabilityOperation(deps: OperationDeps): Operation {
     return {
         name: "invoke_capability",
         label: "Call a capability",
+        reachesOut: true,
         /**
          * **`read` as the declared floor, and the manifest raises it.**
          *
@@ -227,6 +228,7 @@ function runActionOperation(deps: OperationDeps): Operation {
     return {
         name: "run_action",
         label: "Run an action",
+        reachesOut: true,
         /** The same floor, and the same reason: the manifest classifies the call, not this. */
         risk: "read",
         description: runActionDescription,

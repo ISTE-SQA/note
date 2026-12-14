@@ -254,7 +254,10 @@ export class WorkflowSubscriptions {
                 : event.change === "deleted"
                   ? undefined
                   : "container.changed";
-        if (!triggerId) {
+        // One person's action is one trigger. A step of a larger action (the move a re-homing restore
+        // makes, the links and grants a restore takes back with its subject) is heard through that
+        // action's own event, and a reorder among the same siblings is not a change to the container.
+        if (!triggerId || event.incidental) {
             return;
         }
         const [container] = await this.deps.db

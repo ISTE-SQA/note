@@ -671,7 +671,8 @@ export class DocumentProjection {
  * rows that never had its keys — because every reader already draws that order. A level whose order
  * did change has every row whose key changed announced, so a reader ends with one consistent set of
  * keys for it rather than new keys beside old ones. A row already in `changed` (created, renamed,
- * moved, deleted) is pushed by that event and is not told twice.
+ * moved, deleted) is pushed by that event and is not told twice. Each event says it is a `reorder`:
+ * a place among siblings is not the row's content, so no `container.changed` workflow trigger fires.
  *
  * `keys` is empty without a tree attached (only the unit suites), and then nothing is announced: the
  * keys the projection wrote are not the ones a running server keeps.
@@ -691,7 +692,7 @@ export function reordered(
         for (const id of held) {
             if (keys.get(id) !== level.before.get(id) && !told.has(id)) {
                 told.add(id);
-                events.push({ containerId: id, parentId: level.parentId, change: "updated" });
+                events.push({ containerId: id, parentId: level.parentId, change: "updated", incidental: "reorder" });
             }
         }
     }

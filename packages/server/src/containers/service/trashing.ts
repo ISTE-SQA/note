@@ -143,5 +143,11 @@ function collateralEvents(
             "a trash or restore reached more links and grants than are announced one by one; the rest wait for a catch-up"
         );
     }
-    return rows.slice(0, collateralLimit).map((row) => ({ containerId: row.id, parentId: row.parent_id, change }));
+    // Collateral, so a workflow trigger hears the subject's action once and not once per link or grant.
+    return rows.slice(0, collateralLimit).map((row) => ({
+        containerId: row.id,
+        parentId: row.parent_id,
+        change,
+        incidental: "collateral"
+    }));
 }

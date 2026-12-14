@@ -24,7 +24,9 @@ describe("reordered", () => {
             ["b", "k2"]
         ]);
 
-        expect(reordered(levels, keys, [])).toEqual([{ containerId: "a", parentId: "page", change: "updated" }]);
+        expect(reordered(levels, keys, [])).toEqual([
+            { containerId: "a", parentId: "page", change: "updated", incidental: "reorder" }
+        ]);
     });
 
     it("announces nothing when every key came back the same, however the pass rewrote them", () => {

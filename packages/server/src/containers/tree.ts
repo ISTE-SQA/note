@@ -479,15 +479,7 @@ export class TreeService {
                 }
             }
 
-            if (row.parentId !== placement.parentId || row.sortKey !== placement.sortKey) {
-                await this.deps.db
-                    .update(containers)
-                    .set({ parentId: placement.parentId, sortKey: placement.sortKey, updatedAt: new Date() })
-                    .where(eq(containers.id, placement.containerId));
-                changes.push({ containerId: placement.containerId, parentId: placement.parentId, change: "moved" });
-            }
-
-            changes.push(...(await this.reconcileDeletion(placement, row, parent)));
+            changes.push(...(await this.applyPlacement(placement, row, parent)));
         }
 
         if (reverts.length > 0 || strays.size > 0) {
@@ -517,6 +509,42 @@ export class TreeService {
      * elsewhere and the separately shared rows a reader of the subject alone would not hear about.
      * Empty when the two agree or the difference carries no information.
      */
+    /**
+     * Writes a placement {@link reconcile} accepted into the columns, and answers its events: `moved`
+     * when the parent or the key changed, then whatever the deletion flag says. A move that only
+     * re-keyed the row among the same siblings is a `reorder`, and one that comes with the row's own
+     * restore is a step of that restore (`ContainerChangeEvent.incidental`), so a workflow trigger
+     * hears one action.
+     */
+    private async applyPlacement(
+        placement: ContainerPlacement,
+        row: RegionRow,
+        parent: RegionRow | undefined
+    ): Promise<ContainerChangeEvent[]> {
+        const moves = row.parentId !== placement.parentId || row.sortKey !== placement.sortKey;
+        if (moves) {
+            await this.deps.db
+                .update(containers)
+                .set({ parentId: placement.parentId, sortKey: placement.sortKey, updatedAt: new Date() })
+                .where(eq(containers.id, placement.containerId));
+        }
+        const deletion = await this.reconcileDeletion(placement, row, parent);
+        if (!moves) {
+            return deletion;
+        }
+        const restored = deletion.some(
+            (event) => event.containerId === placement.containerId && event.change === "restored"
+        );
+        const incidental = restored ? "restore" : row.parentId === placement.parentId ? "reorder" : undefined;
+        const moved: ContainerChangeEvent = {
+            containerId: placement.containerId,
+            parentId: placement.parentId,
+            change: "moved",
+            ...(incidental && { incidental })
+        };
+        return [moved, ...deletion];
+    }
+
     private async reconcileDeletion(
         placement: ContainerPlacement,
         row: RegionRow,

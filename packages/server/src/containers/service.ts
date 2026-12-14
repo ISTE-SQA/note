@@ -70,6 +70,18 @@ export interface ContainerChangeEvent {
     containerId: string;
     parentId: string | null;
     change: "created" | "updated" | "moved" | "deleted" | "restored" | "aclChanged";
+    /**
+     * Set when the event is not a person's action of its own, for the one consumer that counts
+     * actions — the workflow triggers (`WorkflowSubscriptions.onContainerChanged`), where one action
+     * starts one run. Every other listener reads the event as the change it names: a reader still
+     * needs the row pushed.
+     *
+     * - `reorder`: only the row's place among the same siblings changed — a drag within a folder, or
+     *   a page's settle re-keying its embeds. Not a change to the container.
+     * - `restore`: the move a re-homing restore makes before the `restored` that is the action.
+     * - `collateral`: a link or a granted row a trash or restore marked along with its subject.
+     */
+    incidental?: "reorder" | "restore" | "collateral";
 }
 
 export interface RemoveOptions {
@@ -521,8 +533,17 @@ export class ContainerService {
      * Moves a container to a new parent and/or position. Both the cycle check and the write happen in
      * one transaction: checking outside it would let two concurrent moves each see a legal tree and
      * together produce a cycle.
+     *
+     * `within` names the action this move is a step of, when it is one (a re-homing {@link restore});
+     * the `moved` event then says so, as a move under the same parent says it is a reorder
+     * (`ContainerChangeEvent.incidental`).
      */
-    async move(actor: Actor, containerId: string, request: MoveContainerRequest): Promise<Container> {
+    async move(
+        actor: Actor,
+        containerId: string,
+        request: MoveContainerRequest,
+        within?: "restore"
+    ): Promise<Container> {
         const permission = await this.acl.requireActor(actor, containerId, "edit");
         if (request.parentId === null) {
             throw badRequest("A container cannot be moved to the top level");
@@ -577,10 +598,11 @@ export class ContainerService {
             if (row!.rootId !== container.rootId) {
                 await rerootSubtree(tx, containerId, row!.rootId);
             }
-            return row!;
+            return { ...row!, from: container.parentId };
         });
 
-        this.emit({ containerId, parentId: moved.parentId, change: "moved" });
+        const incidental = within ?? (moved.from === moved.parentId ? "reorder" : undefined);
+        this.emit({ containerId, parentId: moved.parentId, change: "moved", ...(incidental && { incidental }) });
         return toDto(moved, permission, await this.hasChildren(containerId));
     }
 
@@ -811,8 +833,9 @@ export class ContainerService {
             );
             // The move announces `moved`, which is what re-checks who may read the subtree under its
             // new parent; `restored` after it is what says it came back — a workflow under it is
-            // subscribed again only on that word (`Workflows.onContainerChanged`).
-            const moved = await this.move(actor, containerId, { parentId: home });
+            // subscribed again only on that word (`Workflows.onContainerChanged`). The `moved` says it
+            // is a step of the restore, so a workflow trigger fires once, on `restored`.
+            const moved = await this.move(actor, containerId, { parentId: home }, "restore");
             this.emit({ containerId, parentId: home, change: "restored" });
             this.emitAll(collateral);
             return moved;

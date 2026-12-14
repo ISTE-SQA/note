@@ -7,5 +7,5 @@
         "declaration": false,
         "declarationMap": false
     },
-    "include": ["harness.ts", "offline.spec.ts", "../packages/desktop/src/**/*.ts"]
+    "include": ["*.ts", "../packages/desktop/src/**/*.ts"]
 }

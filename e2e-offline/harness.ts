@@ -23,16 +23,18 @@ import { createLogger, type Level } from "../packages/desktop/src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../packages/desktop/src/origin.js";
 import { Session } from "../packages/desktop/src/session.js";
 import { ShellSource } from "../packages/desktop/src/shell-source.js";
+import { AccessSweep, ownCheckedKey } from "../packages/desktop/src/store/access-sweep.js";
 import { Backfill } from "../packages/desktop/src/store/backfill.js";
 import { OfflineContainers } from "../packages/desktop/src/store/containers.js";
 import { LocalDatabase } from "../packages/desktop/src/store/database.js";
-import { forgetContainer } from "../packages/desktop/src/store/forget.js";
+import { forgetContainer, forgetUntracedSources } from "../packages/desktop/src/store/forget.js";
 import { ContainerModel } from "../packages/desktop/src/store/model.js";
 import { Projection } from "../packages/desktop/src/store/projection.js";
 import { LocalSearch } from "../packages/desktop/src/store/search.js";
 import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
+import { PermissionRefresh } from "../packages/desktop/src/store/permission-refresh.js";
 import { batchWithPendingEdits } from "../packages/desktop/src/store/pending-edits.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
 import { pushedPosition, pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
@@ -209,7 +211,10 @@ export interface Harness {
      * of the copy is yesterday's answer to that question, which is what left a page made in the
      * browser uncopied and blank offline until the copy aged out a day later.
      */
-    copyEverything: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
+    copyEverything: (
+        from: Record<string, unknown>[],
+        options?: PassScope
+    ) => Promise<{ containers: number; documents: number }>;
     /**
      * **Every enabled plugin's code, copied before the first spec runs** (ADR 0102).
      *
@@ -223,7 +228,24 @@ export interface Harness {
      */
     copyPlugins: () => Promise<void>;
     /** A pass that keeps its watermark and reads the change feed. See the implementation. */
-    catchUp: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
+    catchUp: (
+        from: Record<string, unknown>[],
+        options?: PassScope
+    ) => Promise<{ containers: number; documents: number }>;
+    /**
+     * The access sweep, wired as `core/background.ts` wires it (ADR 0103): run on every welcome, at
+     * the end of a walk pass with no socket, and on any answer from the server once the socket has
+     * been down for the grace (`AccessSweep.answered`, through the origin's `serverReached`).
+     */
+    accessSweep: AccessSweep;
+    /**
+     * Every request the proxy forwarded to the API, oldest first — the last {@link forwardedKept} of
+     * them. A request the origin answered out of the copy is not here, which is what makes this the
+     * place to prove that something never reached the server. Upgrades are not counted.
+     */
+    forwarded: () => readonly { method: string; url: string }[];
+    /** Whether the copy holds this container's row in full (`ContainerModel.permissions`). */
+    holds: (containerId: string) => Promise<boolean>;
     /**
      * The bearer the courier drains the outbox with.
      *
@@ -277,8 +299,31 @@ export interface Harness {
     stop: () => Promise<void>;
 }
 
+/**
+ * What a pass may see of what other people shared, beyond the pretend roots.
+ *
+ * The walk's share list is the server's real answer, asked through the proxy, **narrowed to these
+ * ids** — the shares a spec made for itself. Everything else shared with the signed-in account is
+ * somebody else's fixture (see `scoped` in {@link startHarness}). The first copy's rows are narrowed
+ * the same way: what is reachable from the roots or from one of these.
+ */
+interface PassScope {
+    shared?: readonly string[];
+}
+
+/** How the access sweep is timed. The product's own values unless a spec file says otherwise. */
+export interface HarnessOptions {
+    /** `AccessSweepOptions.graceMs`: how long the socket has to have been down. 60 s in the app. */
+    sweepGraceMs?: number;
+    /** `AccessSweepOptions.intervalMs`: the least time between two sweeps. 5 min in the app. */
+    sweepIntervalMs?: number;
+}
+
+/** How many forwarded requests {@link Harness.forwarded} keeps: enough for any spec, bounded for a run. */
+const forwardedKept = 20_000;
+
 /** A proxy that forwards to the dev server until it is asked not to. Closing it *is* going offline. */
-async function startProxy(port: number): Promise<Server> {
+async function startProxy(port: number, seen: { method: string; url: string }[]): Promise<Server> {
     const target = new URL(serverUrl);
     /**
      * Every socket this proxy has accepted, so that going offline can destroy them.
@@ -346,6 +391,10 @@ async function startProxy(port: number): Promise<Server> {
             outgoing.writeHead(401, { "content-type": "text/html" });
             outgoing.end("<html><body>401 Unauthorized</body></html>");
             return;
+        }
+        seen.push({ method: incoming.method ?? "GET", url: incoming.url ?? "" });
+        if (seen.length > forwardedKept) {
+            seen.splice(0, seen.length - forwardedKept);
         }
         const forwarded = httpRequest(
             {
@@ -558,7 +607,7 @@ function deferrableActions(store: LocalStore, pluginId: string): string[] {
     }
 }
 
-export async function startHarness(): Promise<Harness> {
+export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
     const dir = mkdtempSync(join(tmpdir(), "note-offline-e2e-"));
     // Quiet by default; `OFFLINE_LOG=debug` turns the origin's own account of every request on,
     // which is the only way to see whether a window that is doing nothing is still asking anything.
@@ -566,7 +615,9 @@ export async function startHarness(): Promise<Harness> {
     const log = createLogger({ level, console: level !== "error" });
 
     const port = await freePort();
-    let proxy: Server | undefined = await startProxy(port);
+    /** What the proxy forwarded, across every proxy this harness starts. See {@link Harness.forwarded}. */
+    const seen: { method: string; url: string }[] = [];
+    let proxy: Server | undefined = await startProxy(port, seen);
 
     const session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl(`http://127.0.0.1:${port}`);
@@ -652,6 +703,32 @@ export async function startHarness(): Promise<Harness> {
 
     const containers = new OfflineContainers(store, documents, outbox, log, projection, realModel);
 
+    /** `core/state.ts`'s `forgetContainer`: the row, its bodies and files, and its document in the peer. */
+    const forgetOne = (containerId: string): void => forgetContainer(containerId, store, projection, documents);
+
+    /**
+     * The access sweep (ADR 0103), made below once the walk it reconciles shares through exists. Read
+     * lazily, as `core.ts` reads `copy.accessSweep`: the gateway and the origin are made before it.
+     */
+    const swept: { sweep?: AccessSweep } = {};
+    const sweepFailed = (error: unknown): void => {
+        log.warn({ err: error }, "could not check what this account may still read");
+    };
+
+    /**
+     * What a share change moved, re-read; and what a sweep asks about, verified (ADR 0103). Wired as
+     * `core/copy.ts`'s `newPermissionRefresh`, through the origin's `peek` — so through the proxy.
+     */
+    const permissionRefresh = new PermissionRefresh({
+        held: (ids) => realModel.permissions(ids),
+        descendants: (containerId) => projection.descendants(containerId),
+        fetch: (path) => local.peek(path),
+        apply: (rows) => projection.apply(rows),
+        forget: forgetOne,
+        forgotten: (ids) => gateway.relayUnreadable(ids),
+        log
+    });
+
     /** Filled in once the plugin copy below exists; the gateway calls it when the registry moves. */
     const pluginCopyTrigger: { run?: () => void } = {};
 
@@ -690,7 +767,7 @@ export async function startHarness(): Promise<Harness> {
          * looking for. It surfaced now because reads stopped going to the server — a listing used to
          * be answered by the instance, which of course knew the earlier fixtures were gone.
          */
-        onContainerGone: (containerId) => forgetContainer(containerId, store, projection),
+        onContainerGone: forgetOne,
         // The launch reads, kept level the way `core.ts` keeps them (ADR 0135). Called only once the
         // socket is welcomed, which is after `local` below exists.
         launchReads: { refresh: (read): Promise<boolean> => local.refreshLaunchRead(read) },
@@ -703,23 +780,36 @@ export async function startHarness(): Promise<Harness> {
          * while online was in no offline listing at all.
          */
         // And what was queued goes the moment the server is back, as in `core.ts`.
+        // And a welcome is when the sweep runs (`core/copy-socket.ts`).
         onChange: (online) => {
             if (online) {
                 void courier.drain();
+                void swept.sweep?.connected().catch(sweepFailed);
             }
         },
         containers: {
             since: () => pushSince(store),
             asHeld: (rows) => batchWithPendingEdits(rows, outbox.pendingEdits()),
             apply: async (batch) => {
-                await projection.apply(batch.rows.filter((row) => !row.deletedAt));
+                const live = batch.rows.filter((row) => !row.deletedAt);
+                // A level that moved is a subtree to read again, asked before the write as
+                // `core/copy-socket.ts`'s `applyPushed` asks it.
+                const moved = await permissionRefresh.changed(live).catch(() => [] as string[]);
+                await projection.apply(live);
+                if (moved.length > 0) {
+                    void permissionRefresh.refresh(moved).catch(sweepFailed);
+                }
                 for (const row of batch.rows) {
                     if (row.deletedAt) {
-                        forgetContainer(row.id, store, projection);
+                        forgetOne(row.id);
                     }
                 }
                 for (const id of batch.removed) {
-                    forgetContainer(id, store, projection);
+                    forgetOne(id);
+                }
+                // What a move or a withdrawn share took out of what this account reads.
+                if (batch.unreadable && batch.unreadable.length > 0) {
+                    void permissionRefresh.withdraw(batch.unreadable).catch(sweepFailed);
                 }
                 /*
                  * **A live frame says nothing about where the copy stands**, exactly as `core.ts` has it
@@ -753,6 +843,10 @@ export async function startHarness(): Promise<Harness> {
         model: scopedModel,
         search: new LocalSearch(database),
         uploads,
+        // Every answer from the server itself, which with no socket is what starts the sweep (`core.ts`).
+        serverReached: () => {
+            void swept.sweep?.answered().catch(sweepFailed);
+        },
         // The same wiring as `main.ts`, down to where the answer comes from: which actions may wait is
         // the plugin's own declaration, read out of the registry the copy is holding. Without this the
         // origin has no outbox, `deferIfSend` returns at its first line, and every plugin call in the
@@ -783,6 +877,8 @@ export async function startHarness(): Promise<Harness> {
      * pretended for the whole spec would have the walk scoping itself on the next tick as well.
      */
     let copiedRoots: unknown[] | undefined;
+    /** The shares the running pass may see, for as long as {@link pretendRoots} is set. See {@link PassScope}. */
+    let passShared: readonly string[] = [];
 
     /**
      * The two answers this suite substitutes for the server's, whichever door the walk comes through.
@@ -792,7 +888,7 @@ export async function startHarness(): Promise<Harness> {
      * while `peek` was a `{ keep: false }` option on it, which is how this harness came to be a third
      * copy of `main.ts`'s wiring with its own way of being wrong.
      */
-    const scoped = (path: string): { status: number; body: Buffer } | undefined => {
+    const scoped = async (path: string): Promise<{ status: number; body: Buffer } | undefined> => {
         if (pretendRoots && path === "/api/containers/roots") {
             const body = Buffer.from(JSON.stringify(pretendRoots));
             local.keep(path, "application/json", body);
@@ -801,14 +897,34 @@ export async function startHarness(): Promise<Harness> {
         /*
          * And the second frontier the walk has since ADR 0112: what other people have shared.
          *
-         * Scoped away for the same reason the roots are. The walk seeds itself from both, so a
-         * pass that asked the real server here would copy whatever happens to be shared with
-         * whichever account this suite is signed in as — which on a development instance is
-         * somebody else's fixtures, and turns "this pass copied two containers" into a number
-         * that depends on what a different spec did an hour ago.
+         * **The server's real answer, through the proxy, narrowed to the shares the spec made**
+         * ({@link PassScope}). It used to be an empty answer made up here, which kept a pass from
+         * copying whatever happens to be shared with the account this suite signs in as — somebody
+         * else's fixtures, on a development instance — and also meant no pass ever recorded a share,
+         * so the walk's share reconcile, the sweep that forgets a withdrawn one and the relay that
+         * tells the windows (`sharesMoved`) had nothing to work on. A failed answer is passed on as
+         * one: the walk then records no shares, as it would against a server that refused.
          */
-        if (pretendRoots && path === "/api/containers/shares") {
-            const body = Buffer.from(JSON.stringify({ byMe: [], withMe: [], users: [] }));
+        if (pretendRoots && path === url("containerShares")) {
+            const answer = await local.peek(path);
+            if (answer?.status !== 200) {
+                return { status: answer?.status ?? 503, body: answer?.body ?? Buffer.alloc(0) };
+            }
+            const real = JSON.parse(answer.body.toString("utf8")) as {
+                byMe?: unknown[];
+                withMe?: { id: string }[];
+                users?: unknown[];
+            };
+            const allowed = new Set(passShared);
+            const idOf = (item: unknown): unknown =>
+                typeof item === "object" && item !== null ? (item as { id?: unknown }).id : item;
+            const body = Buffer.from(
+                JSON.stringify({
+                    ...real,
+                    byMe: (real.byMe ?? []).filter((item) => allowed.has(idOf(item) as string)),
+                    withMe: (real.withMe ?? []).filter((item) => allowed.has(item.id))
+                })
+            );
             local.keep(path, "application/json", body);
             return { status: 200, body };
         }
@@ -857,7 +973,8 @@ export async function startHarness(): Promise<Harness> {
 
         // Reachability from the pretend roots. Repeated until nothing new is added rather than in one
         // pass, because the rows arrive in id order and a child can precede its parent.
-        const keep = new Set((pretendRoots as { id: string }[]).map((root) => root.id));
+        // And from the shares the spec made, which `/all` returns as rows of their own (ADR 0112).
+        const keep = new Set([...(pretendRoots as { id: string }[]).map((root) => root.id), ...passShared]);
         for (let round = 0; round < 64; round += 1) {
             const before = keep.size;
             for (const row of rows) {
@@ -877,18 +994,70 @@ export async function startHarness(): Promise<Harness> {
 
     // The walk behind "Everything" (ADR 0041), wired exactly as `main.ts` wires it.
     const backfill = new Backfill({
-        warm: async (path) => scoped(path) ?? (await scopedFirstCopy(path)) ?? (await local.warm(path)),
-        peek: async (path) => scoped(path) ?? (await scopedFirstCopy(path)) ?? (await local.peek(path)),
+        warm: async (path) => (await scoped(path)) ?? (await scopedFirstCopy(path)) ?? (await local.warm(path)),
+        peek: async (path) => (await scoped(path)) ?? (await scopedFirstCopy(path)) ?? (await local.peek(path)),
         held: (path) => local.held(path),
         keep: (path, contentType, body) => local.keep(path, contentType, body),
         // As `main.ts` wires it: a first copy that holds the whole readable set says so, and without
         // this every folder in a fresh copy refuses its listing offline (ADR 0135, 0103).
         levelsKnown: (containerIds) => projection.markManyListed(containerIds),
+        // The rest as `core/background.ts`'s `newBackfill` has it: what the feed's removals and a
+        // withdrawn share drop, the subtree a withdrawn share takes with it, what a gained share lets
+        // go of, and what the windows hear of a page or a share no frame carried.
+        forget: forgetOne,
+        descendants: (containerId) => projection.descendants(containerId),
+        accessGained: () => {
+            forgetUntracedSources(store);
+        },
+        copied: (page) => void gateway.relayWalked(page),
+        sharesMoved: (forgotten) => void gateway.relaySharesMoved(forgotten),
+        onProgress: (progress) => {
+            if (progress.state === "done") {
+                void swept.sweep?.walked().catch(sweepFailed);
+            }
+        },
         store,
         documents,
         log,
         burstPerSecond: 200
     });
+
+    /**
+     * The access sweep, as `core/background.ts`'s `newAccessSweep` makes it. The account is the one
+     * the session says is signed in, which is the account `core/copy.ts` opens the copy for.
+     */
+    const sweep = new AccessSweep({
+        wanted: () => session.policy().mode !== "nothing",
+        online: () => gateway.online,
+        shares: () => backfill.reconcileSharesNow(),
+        held: async () => {
+            const user = session.user();
+            return user ? realModel.notOwnedBy(user.id) : [];
+        },
+        verify: (ids) => permissionRefresh.verify(ids),
+        owned: async () => {
+            const user = session.user();
+            return user ? realModel.ownedBy(user.id) : [];
+        },
+        owed: () =>
+            new Set(
+                outbox
+                    .all()
+                    .filter((item) => !(item.state === "failed" && item.method === "DELETE"))
+                    .map((item) => item.containerId)
+            ),
+        ownCheckedAt: {
+            read: () => {
+                const at = Number(store.meta(ownCheckedKey));
+                return Number.isFinite(at) && at > 0 ? at : undefined;
+            },
+            write: (at) => store.setMeta(ownCheckedKey, String(at))
+        },
+        log,
+        ...(options.sweepGraceMs !== undefined && { graceMs: options.sweepGraceMs }),
+        ...(options.sweepIntervalMs !== undefined && { intervalMs: options.sweepIntervalMs })
+    });
+    swept.sweep = sweep;
 
     /*
      * The plugins' own code (ADR 0102), which `main.ts` runs on every setting that keeps anything and
@@ -1003,10 +1172,13 @@ export async function startHarness(): Promise<Harness> {
                 silence.get(proxy)?.start();
                 return;
             }
-            proxy = await startProxy(port);
+            proxy = await startProxy(port, seen);
         },
         gateway,
-        forget: (containerId: string) => forgetContainer(containerId, store, projection),
+        forget: forgetOne,
+        accessSweep: sweep,
+        forwarded: () => seen,
+        holds: async (containerId: string) => (await realModel.permissions([containerId])).has(containerId),
         copyPlugins: async () => {
             const login = await fetch(`${serverUrl}/api/auth/login`, {
                 method: "POST",
@@ -1023,7 +1195,7 @@ export async function startHarness(): Promise<Harness> {
                 throw new Error(`the plugin copy did not finish: ${JSON.stringify(progress)}`);
             }
         },
-        copyEverything: async (from) => {
+        copyEverything: async (from, scope) => {
             /*
              * **A first copy, every time**, which is what this method has always meant.
              *
@@ -1040,6 +1212,7 @@ export async function startHarness(): Promise<Harness> {
             store.setMeta("backfill.shares", "");
             pretendRoots = from;
             copiedRoots = from;
+            passShared = scope?.shared ?? [];
             // Seeded as well as answered. The walk reads the server for this now, so the seed is not
             // what scopes the pass any more — but the *shell* has already cached the instance's real
             // roots by signing in, and leaving that row in place would have the sidebar draw the
@@ -1061,6 +1234,7 @@ export async function startHarness(): Promise<Harness> {
                 return { containers: progress.containers, documents: progress.documents };
             } finally {
                 pretendRoots = undefined;
+                passShared = [];
             }
         },
         /**
@@ -1071,9 +1245,10 @@ export async function startHarness(): Promise<Harness> {
          * ACL-filtered, so its counts are about the instance and not about the fixture. What a spec
          * can assert after this is what ended up in the copy, not how much of it there was.
          */
-        catchUp: async (from) => {
+        catchUp: async (from, scope) => {
             pretendRoots = from;
             copiedRoots = from;
+            passShared = scope?.shared ?? [];
             try {
                 backfill.start();
                 for (let i = 0; i < 600; i += 1) {
@@ -1089,6 +1264,7 @@ export async function startHarness(): Promise<Harness> {
                 return { containers: progress.containers, documents: progress.documents };
             } finally {
                 pretendRoots = undefined;
+                passShared = [];
             }
         },
         stop: async () => {

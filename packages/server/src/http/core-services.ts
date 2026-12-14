@@ -28,6 +28,7 @@ import { ReleaseService } from "../releases/service.js";
 import { ApiTokenService } from "../tokens/service.js";
 import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
+import { switchOffCopy } from "../workflows/enablers.js";
 import type { Workflows } from "../workflows/index.js";
 import { InstanceSettingsService } from "../instance/settings.js";
 import { FcmTransport, serviceAccount } from "../push/fcm.js";
@@ -76,6 +77,8 @@ export async function buildDataServices(server: FastifyInstance, config: Config,
     // What a copied container's content is: the source's documents, exported whole and imported into
     // the new container's. Wired here rather than injected, so the container service keeps knowing
     // nothing about the CRDT service (and the CRDT service nothing about containment).
+    // A copied workflow arrives switched off (security review 2026-12-14 M12): a copy of somebody's
+    // enabled graph is not a person turning it on.
     containerService.onCopyContent(async (fromId, toId) => {
         for (const kind of ["content", "tree"] as const) {
             const snapshot = await crdt.exportFrom(fromId, kind, undefined);
@@ -83,6 +86,7 @@ export async function buildDataServices(server: FastifyInstance, config: Config,
                 await crdt.applyUpdate(toId, kind, snapshot, "server");
             }
         }
+        await switchOffCopy(db, crdt, toId);
     });
     const documentProjection = new DocumentProjection(db, crdt, acl, containerService, containerTypes, server.log);
     const pluginRegistry = new PluginRegistry(

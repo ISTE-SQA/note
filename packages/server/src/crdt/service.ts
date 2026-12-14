@@ -5,6 +5,7 @@ import { crdtSnapshots, crdtUpdates } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 import { compactIntoSnapshot, readLogPosition, readLogPositions, readUpdateLog, uncovered } from "./log.js";
 import { blankEntry, key, type Entry } from "./replica.js";
+import { readWatches, reportWatches, type WriteWatch } from "./watch.js";
 
 export type DocKind = "content" | "tree";
 
@@ -88,6 +89,8 @@ export class CrdtService {
     private readonly entries = new Map<string, Entry>();
     private readonly settleListeners = new Set<SettleListener>();
     private readonly repairListeners = new Set<RepairListener>();
+    /** See {@link watchWrites}. */
+    private readonly writeWatches = new Set<WriteWatch>();
     /**
      * Documents with a write whose answer was lost: the version the replica had before it imported
      * that write. See {@link applyUpdate}.
@@ -228,10 +231,22 @@ export class CrdtService {
         containerId: string,
         kind: DocKind,
         payload: Uint8Array,
-        peer: string | undefined
+        peer: string | undefined,
+        writer?: string
     ): Promise<AppliedUpdate> {
         const entry = await this.entry(containerId, kind);
-        return this.withLock(entry, () => this.append(entry, payload, peer));
+        return this.withLock(entry, () => this.append(entry, payload, peer, writer));
+    }
+
+    /**
+     * Reads a value off every write of one document kind, and reports to `watch` each write that
+     * changed it, with the writer (see {@link WriteWatch}). `writer` is only ever what
+     * {@link applyUpdate}'s caller vouched for — the sync socket's signed-in person — and undefined
+     * for every other write, the server's own {@link mutate} included. Returns the unregister.
+     */
+    watchWrites(watch: WriteWatch): () => void {
+        this.writeWatches.add(watch);
+        return () => this.writeWatches.delete(watch);
     }
 
     /**
@@ -259,8 +274,14 @@ export class CrdtService {
     }
 
     /** Applies and persists one update, inside the entry's lock — {@link applyUpdate} and {@link begin}. */
-    private async append(entry: Entry, payload: Uint8Array, peer: string | undefined): Promise<AppliedUpdate> {
+    private async append(
+        entry: Entry,
+        payload: Uint8Array,
+        peer: string | undefined,
+        writer?: string
+    ): Promise<AppliedUpdate> {
         const before = entry.doc.oplogVersion();
+        const watched = readWatches(this.writeWatches, entry.kind, entry.doc);
         const status = entry.doc.import(payload);
         entry.view = undefined;
 
@@ -291,6 +312,7 @@ export class CrdtService {
             throw error;
         }
         this.watchPending(entry, status);
+        await reportWatches(watched, entry.doc, entry.containerId, writer, this.log);
 
         entry.throughSeq = row!.seq;
         entry.updatesSinceSnapshot += 1;
@@ -320,6 +342,7 @@ export class CrdtService {
         const entry = await this.entry(containerId, kind);
         return this.withLock(entry, async () => {
             const before = entry.doc.oplogVersion();
+            const watched = readWatches(this.writeWatches, kind, entry.doc);
             mutation(entry.doc);
             entry.doc.commit();
             const update = entry.doc.export({ mode: "update", from: before });
@@ -331,6 +354,8 @@ export class CrdtService {
                 .insert(crdtUpdates)
                 .values({ containerId, docKind: kind, peer: "server", payload: update })
                 .returning({ seq: crdtUpdates.seq });
+            // The server's own write: no person to attribute a watched change to.
+            await reportWatches(watched, entry.doc, containerId, undefined, this.log);
 
             entry.throughSeq = row!.seq;
             entry.updatesSinceSnapshot += 1;

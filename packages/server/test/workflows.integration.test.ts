@@ -1,6 +1,7 @@
 import { plan, putEdge, putNode, setEnabled } from "@note/container-model";
 import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ProviderError } from "../src/agent/provider.js";
@@ -107,12 +108,35 @@ async function makeWorkflow(
         for (const edge of edges) {
             putEdge(doc, { id: uuidv7(), ...edge });
         }
-        setEnabled(doc, options.enabled ?? false);
+        setEnabled(doc, false);
     });
+    // Turned on as the sync socket turns it on: a person's update, so the owner is its enabler.
+    if (options.enabled) {
+        await switchAs(container.id, owner.id, true);
+    }
     // The subscriptions are derived on a settle. Tests do not wait for one — they ask for the
     // derivation directly, which is the same call the settle hook makes.
     await app.server.workflows.onSettled(container.id, "content");
     return container.id;
+}
+
+/**
+ * Flips a workflow's `enabled` as a person's update over the sync socket does: built on a peer of the
+ * server's document and applied with the signed-in user as its writer (`SyncHub.update`).
+ */
+async function switchAs(workflowId: string, userId: string, enabled: boolean): Promise<void> {
+    const peer = new LoroDoc();
+    peer.import((await app.server.crdtService.document(workflowId, "content")).export({ mode: "snapshot" }));
+    const from = peer.oplogVersion();
+    setEnabled(peer, enabled);
+    peer.commit();
+    await app.server.crdtService.applyUpdate(
+        workflowId,
+        "content",
+        peer.export({ mode: "update", from }),
+        `${prefix}-peer`,
+        userId
+    );
 }
 
 /** Runs a workflow to completion (or to its park) and answers with the run as the API reports it. */
@@ -583,7 +607,7 @@ describe("subscriptions are derived from the graph", () => {
             .where(sql`workflow_id = ${workflowId}`);
         expect(off).toHaveLength(0);
 
-        await app.server.crdtService.mutate(workflowId, "content", (doc) => setEnabled(doc, true));
+        await switchAs(workflowId, owner.id, true);
         await app.server.workflows.onSettled(workflowId, "content");
         const on = await db
             .select()
@@ -1215,6 +1239,198 @@ describe("a run acts as the person who started it (ADR 0112)", () => {
                 .from(workflowRuns)
                 .where(sql`workflow_id = ${workflowId}`)
         ).toHaveLength(0);
+    });
+});
+
+/**
+ * A triggered run acts as the person who turned the workflow on (ADR 0112, security review 2026-12-14
+ * H5). It acted as the owner, and a container takes its parent's owner, so `edit` on any folder was
+ * enough to make a workflow there, turn it on and have it run with everything the folder's owner can
+ * reach.
+ */
+describe("a triggered run acts as whoever turned the workflow on", () => {
+    /** A folder of the owner's that the stranger may edit, and a workflow the stranger makes in it. */
+    async function grantedWorkflow(nodes: WorkflowNode[]): Promise<{ folderId: string; workflowId: string }> {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-shared`
+        });
+        await app.server.aclService.replaceGrants(folder.id, owner.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "edit" }
+        ]);
+        const workflow = await containers.create(stranger.id, {
+            type: "workflow",
+            parentId: folder.id,
+            title: "Theirs"
+        });
+        await app.server.crdtService.mutate(workflow.id, "content", (doc) => {
+            for (const entry of nodes) {
+                putNode(doc, entry);
+            }
+        });
+        return { folderId: folder.id, workflowId: workflow.id };
+    }
+
+    async function subscribers(workflowId: string): Promise<string[]> {
+        const rows = await db.select().from(workflowTriggers).where(eq(workflowTriggers.workflowId, workflowId));
+        return rows.map((row) => row.userId);
+    }
+
+    const deliver = (userId: string, containerId: string, key: string) =>
+        app.server.workflows.subscriptions.deliver({
+            triggerId: "mail.received",
+            userId,
+            containerId,
+            payload: { subject: "anything" },
+            dedupeKey: `${prefix}-${key}`
+        });
+
+    async function runsOf(workflowId: string) {
+        await app.server.jobs.idle();
+        return db.select().from(workflowRuns).where(eq(workflowRuns.workflowId, workflowId));
+    }
+
+    it("runs a grantee's workflow in the owner's folder as the grantee, and never as the owner", async () => {
+        const { folderId, workflowId } = await grantedWorkflow([node("t", "trigger", { trigger: "mail.received" })]);
+        expect((await containers.get(owner.id, workflowId)).ownerId).toBe(owner.id);
+
+        await switchAs(workflowId, stranger.id, true);
+        await app.server.workflows.onSettled(workflowId, "content");
+        expect(await subscribers(workflowId)).toEqual([stranger.id]);
+
+        // The owner's mail is not the grantee's to hear; the grantee's own is.
+        const ownersMail = await containers.create(owner.id, { type: "document", parentId: rootId, title: "o" });
+        await deliver(owner.id, ownersMail.id, "owners-mail");
+        expect(await runsOf(workflowId)).toHaveLength(0);
+        const theirMail = await containers.create(owner.id, { type: "document", parentId: folderId, title: "s" });
+        await deliver(stranger.id, theirMail.id, "their-mail");
+        const runs = await runsOf(workflowId);
+        expect(runs.map((row) => row.userId)).toEqual([stranger.id]);
+
+        // The owner turning it on afresh runs it as the owner: that was the owner's own act.
+        await switchAs(workflowId, owner.id, false);
+        await switchAs(workflowId, owner.id, true);
+        await app.server.workflows.onSettled(workflowId, "content");
+        expect(await subscribers(workflowId)).toEqual([owner.id]);
+    });
+
+    it("subscribes to nothing when no person turned it on", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "mail.received" })], []);
+        // The server's own write — what a plugin service, a copy or an import is — records nobody.
+        await app.server.crdtService.mutate(workflowId, "content", (doc) => setEnabled(doc, true));
+        await app.server.workflows.onSettled(workflowId, "content");
+        expect(await app.server.workflows.enablers.of(workflowId)).toBeUndefined();
+        expect(await subscribers(workflowId)).toEqual([]);
+    });
+
+    it("stops when its enabler loses edit, without waiting for the graph to change", async () => {
+        const { folderId, workflowId } = await grantedWorkflow([node("t", "trigger", { trigger: "mail.received" })]);
+        await switchAs(workflowId, stranger.id, true);
+        await app.server.workflows.onSettled(workflowId, "content");
+        const mail = await containers.create(owner.id, { type: "document", parentId: folderId, title: "m" });
+
+        await app.server.aclService.replaceGrants(folderId, owner.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "view" }
+        ]);
+        // The row is still there — a revoke changes no graph — and delivery asks again.
+        expect(await subscribers(workflowId)).toEqual([stranger.id]);
+        await deliver(stranger.id, mail.id, "after-revoke");
+        expect(await runsOf(workflowId)).toHaveLength(0);
+        // And the next settle drops it, rather than handing it to the owner.
+        await app.server.workflows.onSettled(workflowId, "content");
+        expect(await subscribers(workflowId)).toEqual([]);
+    });
+
+    it("stops when its enabler's account is disabled", async () => {
+        const gone = { id: uuidv7(), email: `${prefix}-disabled@example.test` };
+        await createUser(gone);
+        const theirRoot = (await containers.ensureUserRoot(gone.id)).id;
+        const workflow = await containers.create(gone.id, { type: "workflow", parentId: theirRoot, title: "Mine" });
+        await app.server.crdtService.mutate(workflow.id, "content", (doc) =>
+            putNode(doc, node("t", "trigger", { trigger: "mail.received" }))
+        );
+        await switchAs(workflow.id, gone.id, true);
+        await app.server.workflows.onSettled(workflow.id, "content");
+        expect(await subscribers(workflow.id)).toEqual([gone.id]);
+        const mail = await containers.create(gone.id, { type: "document", parentId: theirRoot, title: "m" });
+
+        await db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, gone.id));
+        await deliver(gone.id, mail.id, "disabled");
+        expect(await runsOf(workflow.id)).toHaveLength(0);
+    });
+
+    it("copies a workflow switched off, with nobody to run it as (M12)", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "mail.received" })], [], {
+            enabled: true
+        });
+        const copy = await containers.copy(owner.id, workflowId, { parentId: rootId });
+        await app.server.workflows.onSettled(copy.id, "content");
+        expect((await app.server.workflows.runner.graphOf(copy.id)).enabled).toBe(false);
+        expect(await app.server.workflows.enablers.of(copy.id)).toBeUndefined();
+        expect(await subscribers(copy.id)).toEqual([]);
+        // The source is untouched.
+        expect(await subscribers(workflowId)).toEqual([owner.id]);
+    });
+
+    it("shows what a run read only to the person it acted as", async () => {
+        const secret = await containers.create(owner.id, {
+            type: "document",
+            parentId: rootId,
+            title: `${prefix}-diary`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }, 0),
+                node("c", "container", { container: secret.id }, 1),
+                node("r", "read", {}, 2)
+            ],
+            [
+                { from: "c", fromPort: "container", to: "r", toPort: "container" },
+                { from: "t", fromPort: "time", to: "r", toPort: "after" }
+            ]
+        );
+        const ran = await run(workflowId, { note: "private" });
+        expect(ran.nodes.find((entry) => entry.nodeId === "r")?.outputs.title).toBe(`${prefix}-diary`);
+
+        await app.server.aclService.replaceGrants(workflowId, owner.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "view" }
+        ]);
+        for (const url of [`/api/workflows/${workflowId}/runs`, `/api/workflows/${workflowId}/runs/${ran.id}`]) {
+            const response = await app.server.inject({ method: "GET", url, headers: auth(stranger.token) });
+            expect(response.statusCode).toBe(200);
+            const body = JSON.stringify(response.json());
+            // That it ran and how each step ended, and nothing it read or was handed.
+            expect(body).toContain('"state":"done"');
+            expect(body).not.toContain("diary");
+            expect(body).not.toContain("private");
+        }
+    });
+});
+
+/**
+ * An `operate` step runs `confirm` with nobody asked, so a `confirm` that reaches a system outside
+ * this one is refused there (security review 2026-12-14 M15): a plugin's capability or action — an
+ * app's slash command run on a RocketChat server was one. The platform's own `confirm` still runs
+ * (see "a confirm operation runs rather than asking").
+ */
+describe("an operate step leans on no outside system unasked", () => {
+    it("refuses a plugin capability classed confirm", async () => {
+        const document = await containers.create(owner.id, { type: "document", parentId: rootId, title: "d" });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("c", "operate", {
+                    operation: "invoke_capability",
+                    bindings: { containerId: document.id, capability: "rocketchat.formSteps" }
+                })
+            ],
+            [{ from: "t", fromPort: "done", to: "c", toPort: "after" }]
+        );
+        const outcome = await run(workflowId);
+        const step = outcome.nodes.find((entry) => entry.nodeId === "c") as unknown as { state: string; error: string };
+        expect(step.state).toBe("error");
+        expect(step.error).toContain("reaches a system outside this one");
     });
 });
 

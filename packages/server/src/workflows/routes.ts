@@ -29,9 +29,8 @@ const idParam = z.object({ id: idSchema });
  * plugin service knocks on when something it watches happens.
  *
  * Every route resolves permission through the one guard (`requirePermission` behind `AclService`), on
- * the **workflow container**, exactly as a document's routes do. Reading a run needs `view`; starting
- * one needs `edit`, because a run acts with the owner's authority and pressing Run is asking for that
- * to happen.
+ * the **workflow container**, exactly as a document's routes do. Reading a run needs `view`, and what
+ * it read and wrote is shown only to the person it acted as (`toRun`); starting one needs `edit`.
  */
 export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void> {
     registerCatalogueRoute(app);
@@ -121,7 +120,7 @@ function registerRunHistoryRoute(app: FastifyInstance): void {
                 page.map((row) => row.id)
             );
             return {
-                runs: page.map((row) => toRun(row, nodes.get(row.id) ?? [])),
+                runs: page.map((row) => toRun(row, nodes.get(row.id) ?? [], userId)),
                 nextCursor: rows.length > request.query.limit ? (page.at(-1)?.id ?? null) : null
             };
         }
@@ -154,7 +153,7 @@ function registerRunRoute(app: FastifyInstance): void {
                 throw notFound("There is no such run.");
             }
             const nodes = await nodesFor(app, [row.id]);
-            return toRun(row, nodes.get(row.id) ?? []);
+            return toRun(row, nodes.get(row.id) ?? [], userId);
         }
     );
 }
@@ -166,10 +165,9 @@ function registerStartRunRoute(app: FastifyInstance): void {
     /**
      * Run it now.
      *
-     * `edit`, not `view`: a run acts with the **owner's** authority — it can write into containers the
-     * person pressing the button may never have seen — so pressing it has to be at least as strong as
-     * changing what the graph does. Somebody with `view` on a shared workflow can watch its history
-     * and cannot set it going.
+     * `edit`, not `view`: pressing Run is at least as strong as changing what the graph does. The run
+     * acts as the presser (below), so it reaches only what they can. Somebody with `view` on a shared
+     * workflow can watch its history and cannot set it going.
      *
      * Answers 202 with the run id. Everything a workflow does is background work by definition, and
      * holding the request open while a model thinks would make the button feel broken.
@@ -205,7 +203,8 @@ function registerStartRunRoute(app: FastifyInstance): void {
                 // write everything its owner could: edit the graph to name any of their containers,
                 // press Run, read the outputs. A run now acts with exactly the authority of whoever
                 // started it, which is the same rule the agent has always followed. A triggered run
-                // still acts as the owner, because nobody pressed anything; see `subscriptions.ts`.
+                // acts as the person who turned the workflow on, for the same reason; see
+                // `subscriptions.ts` and `enablers.ts`.
                 userId,
                 trigger: {
                     id: "manual",
@@ -289,8 +288,38 @@ async function nodesFor(
     return byRun;
 }
 
-/** A run row and its nodes as the wire's `WorkflowRun`, tolerating a trigger stored loosely typed. */
-function toRun(row: typeof workflowRuns.$inferSelect, nodes: (typeof workflowRunNodes.$inferSelect)[]): WorkflowRun {
+/** What a reader who is not a run's own user sees in place of its error (see {@link toRun}). */
+const notYourRun = "This run acted as somebody else, so only they can see what it read, wrote and why it failed.";
+
+/**
+ * A run row and its nodes as the wire's `WorkflowRun`, tolerating a trigger stored loosely typed —
+ * and, for a `viewer` who is not the person the run acted as, without what it read and wrote.
+ *
+ * A run's outputs hold whatever its user could read, and the history is readable at `view` on the
+ * workflow (ADR 0112 left that open; security review 2026-12-14 H5 and the 2026-09-07 M10): so the
+ * outputs, the trigger's payload, each step's summary and error, and the run's error are the run's own
+ * user's. Anybody else sees that it ran, when, from which trigger, and how each step ended — the
+ * canvas falls back to the step's state where a summary is missing.
+ */
+function toRun(
+    row: typeof workflowRuns.$inferSelect,
+    nodes: (typeof workflowRunNodes.$inferSelect)[],
+    viewer: string
+): WorkflowRun {
+    const run = wireRun(row, nodes);
+    if (row.userId === viewer) {
+        return run;
+    }
+    return {
+        ...run,
+        trigger: { ...run.trigger, payload: {} },
+        nodes: run.nodes.map((node) => ({ ...node, summary: "", outputs: {}, error: null })),
+        error: run.error === null ? null : notYourRun
+    };
+}
+
+/** A run row and its nodes as the wire's `WorkflowRun`, in full. */
+function wireRun(row: typeof workflowRuns.$inferSelect, nodes: (typeof workflowRunNodes.$inferSelect)[]): WorkflowRun {
     const trigger = row.trigger;
     return {
         id: row.id,

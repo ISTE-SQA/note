@@ -1,3 +1,4 @@
+import { encodeBinaryFrame } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import type { AclService } from "../src/containers/acl.js";
 import type { ContainerChangeEvent } from "../src/containers/service.js";
@@ -5,7 +6,7 @@ import type { ContainerTypeRegistry } from "../src/containers/registry.js";
 import type { CrdtService } from "../src/crdt/service.js";
 import type { Logger } from "../src/logger.js";
 import type { BusListener, BusMessage } from "../src/ws/bus.js";
-import type { ConnectionRegistry } from "../src/ws/gateway.js";
+import type { Connection, ConnectionRegistry } from "../src/ws/gateway.js";
 import { SyncHub } from "../src/ws/sync.js";
 
 /**
@@ -182,5 +183,43 @@ describe("a container that was destroyed", () => {
         const { sync, sent } = connectedHub(new Set([parentId]));
         await sync.announceContainerChange({ containerId, parentId, change: "updated" });
         expect(sent).toEqual([]);
+    });
+});
+
+describe("an update over the socket", () => {
+    it("is applied with the signed-in person as its writer, which is who turning a workflow on records", async () => {
+        // ADR 0112, security review 2026-12-14 H5: a triggered run acts as whoever flipped `enabled`, and
+        // the hub is the one place that knows a write was a person's and whose.
+        const containerId = "019f0000-0000-7000-8000-0000000000dd";
+        const userId = "019f0000-0000-7000-8000-0000000000ee";
+        const applied: unknown[][] = [];
+        const sync = new SyncHub(
+            registry,
+            {
+                onRepaired: () => () => undefined,
+                applyUpdate: async (...args: unknown[]) => {
+                    applied.push(args);
+                    return { seq: 1n, payload: new Uint8Array([1]) };
+                }
+            } as unknown as CrdtService,
+            { require: async () => "edit" } as unknown as AclService,
+            { serverAuthored: async () => false } as unknown as ContainerTypeRegistry,
+            new RemoteBus(),
+            log
+        );
+        const connection = {
+            principal: { userId },
+            clientId: "client-1",
+            subscriptions: new Set([`${containerId}|content`]),
+            send: () => undefined
+        };
+        const frame = encodeBinaryFrame(
+            { channel: "sync", type: "update", containerId, kind: "content" },
+            new Uint8Array([1])
+        );
+
+        await sync.update(connection as unknown as Connection, frame);
+
+        expect(applied).toEqual([[containerId, "content", new Uint8Array([1]), "client-1", userId]]);
     });
 });

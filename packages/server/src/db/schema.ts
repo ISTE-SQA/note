@@ -1530,9 +1530,9 @@ export const workflowTriggers = pgTable(
         /** `mail.received`, `container.changed`, `schedule`, `workflow.finished`. */
         triggerId: text("trigger_id").notNull(),
         /**
-         * Whose authority the run carries. The workflow's **owner**, resolved when the subscription is
-         * derived — not whoever's edit caused the settle, which would let somebody with `edit` on a
-         * shared graph re-point it at their own reach.
+         * Whose authority the run carries: the person who turned the workflow on (`workflow_enabler`),
+         * resolved when the subscription is derived — not whoever's edit caused the settle, and no
+         * longer the owner (ADR 0112, security review 2026-12-14 H5).
          */
         userId: uuid("user_id")
             .notNull()
@@ -1555,6 +1555,27 @@ export const workflowTriggers = pgTable(
 );
 
 export type WorkflowTriggerRow = typeof workflowTriggers.$inferSelect;
+
+/**
+ * Who turned a workflow on, and therefore whose authority its triggered runs carry (ADR 0112,
+ * security review 2026-12-14 H5).
+ *
+ * Written at the moment a person's update over the sync socket flips the graph's `enabled` to true
+ * (`workflows/enablers.ts`, through `CrdtService.watchWrites`), and deleted when anything turns it off
+ * or when a write that is not a person's turns it on. No row means no subscriptions: a workflow that
+ * is on with nobody recorded runs on no trigger, which is the closed answer. `enabled` itself stays in
+ * the graph, so the switch is still one value with one write path; this row is only who wrote it.
+ */
+export const workflowEnablers = pgTable("workflow_enabler", {
+    workflowId: uuid("workflow_id")
+        .primaryKey()
+        .references(() => containers.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+        .notNull()
+        .references(() => users.id, { onDelete: "cascade" }),
+    /** When they turned it on. */
+    enabledAt: timestamp("enabled_at", { withTimezone: true }).notNull().defaultNow()
+});
 
 /**
  * One execution (ADR 0037: "runs store inputs, per-node outcomes, operation calls and errors").

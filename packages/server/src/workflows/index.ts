@@ -1,6 +1,7 @@
 import { readGraph } from "@note/container-model";
 import type { WorkflowContainerType, WorkflowNodeTemplate } from "@note/protocol";
 import { buildCatalogue, buildContainerTypes } from "./catalogue.js";
+import { WorkflowEnablers } from "./enablers.js";
 import { WorkflowRunner, type WorkflowRunnerDeps } from "./runner.js";
 import { WorkflowSubscriptions } from "./subscriptions.js";
 import { buildRegistry } from "../agent/operations/index.js";
@@ -11,6 +12,7 @@ import { startTick } from "../jobs/queue.js";
 import { sql } from "drizzle-orm";
 
 export { WorkflowRunner } from "./runner.js";
+export { WorkflowEnablers } from "./enablers.js";
 export { WorkflowSubscriptions, nextDue } from "./subscriptions.js";
 export { registerWorkflowRoutes } from "./routes.js";
 
@@ -41,12 +43,18 @@ export interface WorkflowsDeps extends WorkflowRunnerDeps {
 export class Workflows {
     readonly runner: WorkflowRunner;
     readonly subscriptions: WorkflowSubscriptions;
+    /** Who turned each workflow on, and so whom its triggered runs act as (ADR 0112). */
+    readonly enablers: WorkflowEnablers;
 
     constructor(private readonly deps: WorkflowsDeps) {
         this.runner = new WorkflowRunner(deps);
+        this.enablers = new WorkflowEnablers({ db: deps.db, acl: deps.acl });
+        // Every content write, so the person whose update turns a workflow on is the one recorded.
+        deps.crdt.watchWrites(this.enablers.watch);
         this.subscriptions = new WorkflowSubscriptions({
             db: deps.db,
             acl: deps.acl,
+            enablers: this.enablers,
             plugins: deps.operations.plugins,
             runner: this.runner,
             log: deps.log

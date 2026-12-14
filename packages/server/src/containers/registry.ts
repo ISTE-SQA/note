@@ -338,8 +338,10 @@ const builtIn: ContainerTypeDescriptor[] = [
         offered: true,
         referencable: true,
         // Copying one is a reasonable thing to want — a graph is a starting point for the next graph —
-        // and the copy arrives with its own document and therefore its own (empty) subscriptions,
-        // because those are derived from a settle rather than copied with the row.
+        // and the copy arrives **switched off**: the source's document is imported whole, `enabled`
+        // included, so the copy hook sets it back to false (`switchOffCopy`, security review
+        // 2026-12-14 M12). It has no enabler either, because an import is not a person turning it on,
+        // so it subscribes to nothing until somebody does — and then it runs as them (ADR 0112).
         copyable: true,
         requiresConfiguration: false,
         secrets: [],

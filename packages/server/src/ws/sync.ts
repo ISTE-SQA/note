@@ -391,7 +391,10 @@ export class SyncHub {
         }
 
         try {
-            const applied = await this.crdt.applyUpdate(containerId, kind, frame.payload, connection.clientId);
+            // The signed-in person is the writer a watched change is attributed to: turning a workflow
+            // on here is what makes its triggered runs act as them (ADR 0112).
+            const { clientId, principal } = connection;
+            const applied = await this.crdt.applyUpdate(containerId, kind, frame.payload, clientId, principal.userId);
             this.fanOutUpdate(containerId, kind, applied.payload, this.bus.instanceId, connection);
             this.bus.publish(topics.update, { containerId, kind, origin: connection.clientId }, applied.payload);
         } catch (error) {

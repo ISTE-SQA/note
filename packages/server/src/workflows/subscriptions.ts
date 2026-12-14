@@ -1,5 +1,6 @@
 import type { WorkflowGraph } from "@note/protocol";
 import { and, eq, inArray, isNotNull, isNull, lt, lte, notInArray } from "drizzle-orm";
+import type { WorkflowEnablers } from "./enablers.js";
 import { allTriggers, payloadMatches, type TriggerDefinition } from "./triggers.js";
 import type { StartOptions, WorkflowRunner } from "./runner.js";
 import type { AclService } from "../containers/acl.js";
@@ -23,11 +24,23 @@ import type { PluginRegistry } from "../plugins/registry.js";
  * ### A delivery is matched, permitted, deduplicated, then run
  *
  * In that order, and each step is refusing something different. **Matched**: every filter the person
- * configured has to hold. **Permitted**: the workflow's owner has to be able to read the container it
- * is about — a plugin service reports a mail for a user, and a graph belonging to somebody else must
- * not see it because they happen to subscribe to the same trigger. **Deduplicated**: a mirror that
- * re-reports the same message after a reconnect is one occurrence, not two runs. Only then is a run
- * started, and from there `runner.ts` owns it.
+ * configured has to hold. **Permitted**: the person the run acts as has to be able to read the
+ * container it is about — a plugin service reports a mail for a user, and a graph belonging to
+ * somebody else must not see it because they happen to subscribe to the same trigger — and must still
+ * be the workflow's enabler, with `edit` on it and an account that is not disabled. **Deduplicated**: a
+ * mirror that re-reports the same message after a reconnect is one occurrence, not two runs. Only then
+ * is a run started, and from there `runner.ts` owns it.
+ *
+ * ### A triggered run acts as the person who turned the workflow on
+ *
+ * Not as its owner (ADR 0112, security review 2026-12-14 H5). The owner was the answer while
+ * `enabled` lived in a graph any `edit` grantee could write, and a created container takes its
+ * parent's owner — so `edit` on any folder was enough to make a workflow there, turn it on and have it
+ * run with everything the folder's owner could reach. `enablers.ts` records the person whose update
+ * flipped `enabled`, and a subscription carries them. An owner who turns on a graph a grantee drew has
+ * chosen to run it as themselves; a grantee who turns on one in the owner's folder runs it with their
+ * own reach. When the enabler loses `edit` or their account is disabled, the workflow stops: nobody
+ * else's authority stands in.
  */
 
 /** How long a delivery key is remembered. Long enough to outlive a mirror's reconnect loop. */
@@ -54,6 +67,7 @@ export interface DeliveryRequest {
 export interface SubscriptionsDeps {
     db: Database;
     acl: AclService;
+    enablers: WorkflowEnablers;
     plugins: PluginRegistry;
     runner: WorkflowRunner;
     log: Logger;
@@ -67,8 +81,10 @@ export class WorkflowSubscriptions {
      * Rewrites one workflow's subscriptions from its graph.
      *
      * Called on every settle of a `workflow` document, and on a container change that could make the
-     * workflow unreachable (a delete, a move into the trash). A workflow that is disabled, trashed or
-     * ownerless ends up with no rows at all, which is the same state as never having had any.
+     * workflow unreachable (a delete, a move into the trash). A workflow that is disabled, trashed,
+     * ownerless, or on with no enabler who may still run it ends up with no rows at all, which is the
+     * same state as never having had any. A disabled one also forgets its enabler, so whoever turns it
+     * on next is the one recorded, whichever path wrote the `false`.
      */
     async sync(workflowId: string, graph: WorkflowGraph): Promise<number> {
         const [container] = await this.deps.db
@@ -77,8 +93,12 @@ export class WorkflowSubscriptions {
             .where(eq(containers.id, workflowId))
             .limit(1);
 
+        if (container?.type === "workflow" && !graph.enabled) {
+            await this.deps.enablers.clear(workflowId);
+        }
         const live = container && container.type === "workflow" && !container.deletedAt && container.ownerId;
-        const wanted = live && graph.enabled ? graph.nodes.filter((node) => node.kind === "trigger") : [];
+        const enabler = live && graph.enabled ? await this.deps.enablers.active(workflowId) : undefined;
+        const wanted = enabler ? graph.nodes.filter((node) => node.kind === "trigger") : [];
 
         const now = new Date();
         const definitions = await allTriggers(this.deps.plugins);
@@ -94,7 +114,7 @@ export class WorkflowSubscriptions {
                     workflowId,
                     nodeId: node.id,
                     triggerId,
-                    userId: container!.ownerId!,
+                    userId: enabler!,
                     config
                 }
             ];
@@ -143,6 +163,9 @@ export class WorkflowSubscriptions {
             if (!(await this.permitted(subscription.userId, subscription.config, request.containerId ?? null))) {
                 continue;
             }
+            if (!(await this.actsAsEnabler(subscription))) {
+                continue;
+            }
             try {
                 await this.deps.runner.start(deliveredStart(subscription, request, definition));
                 started += 1;
@@ -177,10 +200,20 @@ export class WorkflowSubscriptions {
     }
 
     /**
+     * Whether a subscription's user is still the one its workflow may act as: still its recorded
+     * enabler, still holding `edit` on it, account not disabled. Asked at the moment of starting, as
+     * {@link liveWorkflows} is, because a revoke, a disabled account or a flip whose settle has not
+     * come yet changes no row here.
+     */
+    private async actsAsEnabler(subscription: Subscription): Promise<boolean> {
+        return (await this.deps.enablers.active(subscription.workflowId)) === subscription.userId;
+    }
+
+    /**
      * Whether this subscription may hear about this container.
      *
-     * Two questions, and both are the owner's rather than the emitter's. The **ACL** one is the guard
-     * every read goes through: a workflow may only be told about a container its owner can see, so a
+     * Two questions, and both are the enabler's rather than the emitter's. The **ACL** one is the guard
+     * every read goes through: a workflow may only be told about a container its enabler can see, so a
      * plugin service reporting a mail for one user cannot start another user's graph. The
      * **`parentId`** one is the filter the person configured — "only things inside this folder" — and
      * it is answered here rather than in `payloadMatches` because it needs the containment tree.
@@ -243,7 +276,8 @@ export class WorkflowSubscriptions {
      * A container changed, so `container.created` and `container.changed` fire.
      *
      * Addressed to the container's **owner**, which is how a per-user trigger is derived from an event
-     * the platform raises for everybody. Somebody else's workflow watching a folder they share still
+     * the platform raises for everybody, and heard by the workflows that owner turned on. Somebody
+     * else's workflow watching a folder they share — a grantee's, even one in the owner's folder — still
      * hears nothing, and that is the conservative answer: a graph acting on a document because a
      * colleague edited it is a surprise, and the trigger to build for that case is one that says so.
      */
@@ -345,7 +379,7 @@ export class WorkflowSubscriptions {
                     )
                 );
             // Moved on all the same, so a workflow taken back out of the trash is not owed a backlog.
-            if (!live.has(subscription.workflowId)) {
+            if (!live.has(subscription.workflowId) || !(await this.actsAsEnabler(subscription))) {
                 continue;
             }
             try {

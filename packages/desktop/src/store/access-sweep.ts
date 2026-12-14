@@ -14,7 +14,7 @@ import type { Logger } from "../logger.js";
  *
  * ### What this does
  *
- * On a connection being welcomed, in every mode that keeps rows — and at the end of a walk pass while
+ * On a connection being welcomed, in every mode — and at the end of a walk pass while
  * there is no socket, which is the only time a machine behind a proxy that refuses WebSockets reaches
  * the server at all: the share reconcile, and then every held row this account does not own is asked
  * about through the same batched, ACL-filtered read the permission refresh uses. What the answer
@@ -28,7 +28,8 @@ import type { Logger } from "../logger.js";
  * read budget the window uses. An account's own rows are never asked about, and they are nearly
  * always most of a copy. It runs **at most once per connection and at most every
  * {@link defaultIntervalMs}**, so a flapping network that reconnects every few seconds costs one
- * sweep, not one per reconnect. That is the price of a revoke made while this machine was away not
+ * sweep, not one per reconnect — and a connection inside the interval is owed one sweep when it ends,
+ * not none, because a revoke made during the blip is pushed to nobody. That is the price of a revoke made while this machine was away not
  * staying readable on it indefinitely, and it is paid only when the machine comes back, which is
  * exactly when such a revoke can have happened unseen.
  *
@@ -67,8 +68,11 @@ const defaultOwnIntervalMs = 7 * 24 * 60 * 60_000;
 export const ownCheckedKey = "accessSweep.ownCheckedAt";
 
 export interface AccessSweepOptions {
-    /** Whether this copy keeps rows at all. "Nothing" has nothing to sweep. */
-    wanted(): boolean;
+    /**
+     * Whether to sweep at all. Absent means always: every mode, "Nothing" included, holds pushed rows
+     * the window reads (2026-12-14, M10), so every mode is swept.
+     */
+    wanted?(): boolean;
     /** Whether the socket is up now. `SyncGateway.online`. Without it, {@link AccessSweep.walked} always sweeps. */
     online?(): boolean;
     /** The walk's share reconcile. `Backfill.reconcileSharesNow`; resolves once it has run or stood down. */
@@ -103,12 +107,26 @@ export class AccessSweep {
     private downSince: number | undefined;
     /** When {@link answered} last started a sweep, whether or not it got an answer. */
     private triedAt: number | undefined;
+    /** The one sweep put off until the interval has passed. See {@link defer}. */
+    private deferred: ReturnType<typeof setTimeout> | undefined;
+    /** A connection arrived while a sweep was running, so one more is owed once it ends. */
+    private owedAfterRun = false;
+    /** Set by {@link stop}: the copy is closing, and nothing is started or put off any more. */
+    private stopped = false;
 
     constructor(private readonly options: AccessSweepOptions) {}
 
+    /** The copy is closing: drops a sweep that was put off, and starts none after this. */
+    stop(): void {
+        this.stopped = true;
+        clearTimeout(this.deferred);
+        this.deferred = undefined;
+    }
+
     /**
      * A connection was welcomed. Called once per welcome, which is what "once per connection" rests on;
-     * the interval is what keeps a network that flaps from turning that into once every few seconds.
+     * the interval is what keeps a network that flaps from turning that into once every few seconds,
+     * and a welcome inside it is swept when it has passed.
      */
     connected(): Promise<void> {
         return this.run();
@@ -159,20 +177,54 @@ export class AccessSweep {
         return this.run();
     }
 
-    /** One sweep, unless one is running, the copy keeps nothing, or one was answered within the interval. */
+    /**
+     * One sweep, unless the copy keeps nothing — and, when one is running or one was answered within
+     * the interval, **put off rather than dropped** (2026-12-14, M10).
+     *
+     * A connection inside the interval used to be ignored. A share withdrawn during a thirty-second
+     * blip two minutes after a sweep was then pushed to nobody and asked about by nobody until some
+     * later welcome — which on a stable connection can be days. So the sweep that would have run is
+     * owed: one timer for when the interval has passed, however many connections arrive meanwhile,
+     * and one more run after a sweep that was already going when the connection arrived.
+     */
     private run(): Promise<void> {
         const now = (this.options.now ?? Date.now)();
         const interval = this.options.intervalMs ?? defaultIntervalMs;
-        if (this.running || !this.options.wanted()) {
+        if (this.stopped || !(this.options.wanted?.() ?? true)) {
+            return Promise.resolve();
+        }
+        if (this.running) {
+            this.owedAfterRun = true;
             return Promise.resolve();
         }
         if (this.sweptAt !== undefined && now - this.sweptAt < interval) {
+            this.defer(this.sweptAt + interval - now);
             return Promise.resolve();
         }
+        clearTimeout(this.deferred);
+        this.deferred = undefined;
         this.running = true;
         return this.sweep(now).finally(() => {
             this.running = false;
+            if (this.owedAfterRun) {
+                this.owedAfterRun = false;
+                void this.run();
+            }
         });
+    }
+
+    /** Runs a sweep in `ms`, unless one is already put off; a later connection does not add another. */
+    private defer(ms: number): void {
+        if (this.deferred !== undefined) {
+            return;
+        }
+        this.deferred = setTimeout(() => {
+            this.deferred = undefined;
+            void this.run().catch((error: unknown) => {
+                this.options.log.warn({ err: error }, "could not run the access sweep that was put off");
+            });
+        }, ms);
+        this.deferred.unref?.();
     }
 
     private async sweep(startedAt: number): Promise<void> {

@@ -298,6 +298,8 @@ export function closeCopy(): Promise<void> | undefined {
     copy.backfilling = undefined;
     copy.copyingPlugins = undefined;
     copy.backfill?.stop("The copy was closed.");
+    // A sweep put off until its interval passes must not run against the next account's copy.
+    copy.accessSweep?.stop();
     copy.courier?.stop();
     copy.outbox?.close();
     // Anything typed in the last few seconds, before the copy goes. The debounce that keeps a
@@ -319,8 +321,9 @@ export function closeCopy(): Promise<void> | undefined {
     copy.courier = undefined;
     copy.backfill = undefined;
     copy.pluginAssets = undefined;
-    // Neither runs on a timer of its own — the gateway closed above drove both — but the offline
-    // report reads the file copy's progress, and a closed copy's count is not this account's.
+    // The file copy runs on no timer of its own — the gateway closed above drove it — and the sweep's
+    // one timer was stopped above; but the offline report reads the file copy's progress, and a closed
+    // copy's count is not this account's.
     copy.blobCopy = undefined;
     copy.accessSweep = undefined;
     copy.copyAccount = undefined;

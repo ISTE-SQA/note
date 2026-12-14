@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { AccessSweep } from "../src/store/access-sweep.js";
 
@@ -53,6 +53,52 @@ describe("a connection being welcomed", () => {
         clock += 60_000;
         await sweep.connected();
         expect(calls.verified).toHaveLength(2);
+    });
+
+    /*
+     * M10 (the 14 December review): a reconnect inside the interval used to be dropped, so a share
+     * withdrawn during a short blip just after a sweep stayed readable until some later welcome.
+     */
+    describe("inside the interval", () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("is swept once the interval has passed, rather than not at all", async () => {
+            const { sweep, calls } = sweeper({ now: () => Date.now() });
+            await sweep.connected();
+            await vi.advanceTimersByTimeAsync(20_000);
+            await sweep.connected();
+            expect(calls.verified).toHaveLength(1);
+            await vi.advanceTimersByTimeAsync(39_000);
+            expect(calls.verified).toHaveLength(1);
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(calls.verified).toHaveLength(2);
+        });
+
+        it("owes one sweep however many times it reconnects meanwhile", async () => {
+            const { sweep, calls } = sweeper({ now: () => Date.now() });
+            await sweep.connected();
+            for (let blip = 0; blip < 10; blip += 1) {
+                await vi.advanceTimersByTimeAsync(1_000);
+                await sweep.connected();
+            }
+            await vi.advanceTimersByTimeAsync(5 * 60_000);
+            expect(calls.verified).toHaveLength(2);
+        });
+
+        it("owes nothing once the copy has closed", async () => {
+            const { sweep, calls } = sweeper({ now: () => Date.now() });
+            await sweep.connected();
+            await vi.advanceTimersByTimeAsync(1_000);
+            await sweep.connected();
+            sweep.stop();
+            await vi.advanceTimersByTimeAsync(5 * 60_000);
+            expect(calls.verified).toHaveLength(1);
+        });
     });
 
     it("tries again on the next connection when the server could not be reached", async () => {

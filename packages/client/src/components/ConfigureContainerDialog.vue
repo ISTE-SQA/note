@@ -134,7 +134,10 @@ async function submit(): Promise<void> {
 
 <template>
     <Dialog v-model:open="open">
-        <DialogContent class="flex max-h-[80vh] flex-col gap-4 sm:max-w-lg" data-slot="configure-container">
+        <!-- `data-testid`, not `data-slot`: a slot of its own replaced `dialog-content`, which is what the
+             phone's full-screen rule in `@note/ui/base.css` (ADR 0234) matches, so this one dialog
+             stayed a centred box on a phone with its footer cut off at the bottom. -->
+        <DialogContent class="flex max-h-[80vh] flex-col gap-4 sm:max-w-lg" data-testid="configure-container">
             <DialogHeader>
                 <DialogTitle>
                     {{ request?.existing ? `Configure ${request.existing.title}` : `New ${descriptor?.label}` }}
@@ -165,7 +168,9 @@ async function submit(): Promise<void> {
                   content's — the failure `base.css` describes beside `.scroll-area-bounded`, where the
                   box ends up exactly as tall as the thing it was meant to scroll. 80vh less the header,
                   the footer and the dialog's own padding, floored so that a very short window leaves a
-                  small box rather than an invalid negative maximum.
+                  small box rather than an invalid negative maximum. On a phone that bound is lifted
+                  (ADR 0234) and the viewport gives up its height as a `flex-1 min-h-0` child instead,
+                  inside a box that is now the screen and has a definite height.
 
                 The footer and the failure line are outside it, which they were not before: buttons that
                 scroll away from a long form are buttons somebody has to go looking for, and an error
@@ -174,7 +179,7 @@ async function submit(): Promise<void> {
             -->
             <form class="flex min-h-0 flex-col gap-4" @submit.prevent="submit">
                 <ScrollArea
-                    class="scroll-area-bounded -mx-1 [&>[data-slot=scroll-area-viewport]]:scroll-p-1"
+                    class="scroll-area-bounded -mx-1 flex min-h-0 flex-col [&>[data-slot=scroll-area-viewport]]:min-h-0 [&>[data-slot=scroll-area-viewport]]:flex-1 [&>[data-slot=scroll-area-viewport]]:scroll-p-1"
                     style="--scroll-area-bound: max(8rem, calc(80vh - 11rem))"
                 >
                     <div class="flex flex-col gap-4 px-1 py-1">

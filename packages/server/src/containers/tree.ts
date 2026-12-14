@@ -1,5 +1,5 @@
 import { ContainerTree, unorderedSortKey, type ContainerPlacement } from "@note/container-model";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 import { containers } from "../db/schema.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -170,6 +170,49 @@ export class TreeService {
      * being written waits, and that whole queue is one catch-up, one write and one log entry.
      */
     private readonly queued = new Map<string, QueuedPlacement[]>();
+
+    /** Containers a server write is between the document and the columns for, and how many writes deep. */
+    private readonly held = new Map<string, number>();
+    /** A held container a settle left alone, and the document to settle again once it is let go. */
+    private readonly deferred = new Map<string, string>();
+
+    /**
+     * Runs `write` — a server write that puts a container's place or trash state into the document and
+     * then into the columns ({@link relocate}, {@link setDeleted}) — with the container **held**.
+     *
+     * The document goes first on purpose (see the class comment), so a settle landing between the two
+     * halves finds them disagreeing, and {@link reconcile} believed the document: it wrote what the
+     * server was about to write, and announced it too. A restore was then two `restored` events and
+     * two workflow runs, a move two `moved`. A held container is left alone by the settle, which runs
+     * once more when the write lets go of it, finding the two agreeing. Per process: a settle on another
+     * instance can still land in between, and then costs an event twice, never a wrong row.
+     */
+    async hold<T>(containerId: string, write: () => Promise<T>): Promise<T> {
+        this.held.set(containerId, (this.held.get(containerId) ?? 0) + 1);
+        try {
+            return await write();
+        } finally {
+            const left = this.held.get(containerId)! - 1;
+            if (left > 0) {
+                this.held.set(containerId, left);
+            } else {
+                this.held.delete(containerId);
+                this.settleDeferred(containerId);
+            }
+        }
+    }
+
+    /** The settle {@link reconcile} put off for a container {@link hold} has just let go of, if any. */
+    private settleDeferred(containerId: string): void {
+        const docId = this.deferred.get(containerId);
+        if (docId === undefined) {
+            return;
+        }
+        this.deferred.delete(containerId);
+        this.deps.crdt.settleNow(docId, "tree").catch((error: unknown) => {
+            this.deps.log.warn({ err: error, docId }, "could not settle a tree document after a write let go");
+        });
+    }
     private readonly draining = new Set<string>();
 
     private async drain(docId: string): Promise<void> {
@@ -457,6 +500,11 @@ export class TreeService {
                 // The document's own root is placed by whatever holds *it*, not by this document.
                 continue;
             }
+            if (this.held.has(placement.containerId)) {
+                // A server write is between the document and the columns for it (`hold`).
+                this.deferred.set(placement.containerId, docId);
+                continue;
+            }
             const row = rows.get(placement.containerId);
             if (!row) {
                 await this.noteUnheld(docId, placement.containerId, strays);
@@ -504,17 +552,17 @@ export class TreeService {
     }
 
     /**
-     * Brings a row's trash state in line with its node's delete flag, marking the subtree, and answers
-     * the changes it made: the subject's, then its collateral's (`service/trashing.ts`) — the links
-     * elsewhere and the separately shared rows a reader of the subject alone would not hear about.
-     * Empty when the two agree or the difference carries no information.
-     */
-    /**
      * Writes a placement {@link reconcile} accepted into the columns, and answers its events: `moved`
      * when the parent or the key changed, then whatever the deletion flag says. A move that only
      * re-keyed the row among the same siblings is a `reorder`, and one that comes with the row's own
      * restore is a step of that restore (`ContainerChangeEvent.incidental`), so a workflow trigger
      * hears one action.
+     *
+     * The write is a compare-and-set against the place {@link reconcile} read. The document was read
+     * before the region, so a row whose columns moved since (a REST move, which writes the document
+     * and then the columns; the projection re-homing a section before it arranges the document) is
+     * one this placement is older than: writing it put the old parent back, and announced it as a
+     * `moved`, until the next settle undid both. Such a row is left for that settle to compare.
      */
     private async applyPlacement(
         placement: ContainerPlacement,
@@ -523,10 +571,21 @@ export class TreeService {
     ): Promise<ContainerChangeEvent[]> {
         const moves = row.parentId !== placement.parentId || row.sortKey !== placement.sortKey;
         if (moves) {
-            await this.deps.db
+            const written = await this.deps.db
                 .update(containers)
                 .set({ parentId: placement.parentId, sortKey: placement.sortKey, updatedAt: new Date() })
-                .where(eq(containers.id, placement.containerId));
+                .where(
+                    and(
+                        eq(containers.id, placement.containerId),
+                        row.parentId === null ? isNull(containers.parentId) : eq(containers.parentId, row.parentId),
+                        eq(containers.sortKey, row.sortKey)
+                    )
+                )
+                .returning({ id: containers.id });
+            if (written.length === 0) {
+                this.deps.log.debug({ containerId: row.id }, "a row moved while the tree settled; left to the next");
+                return [];
+            }
         }
         const deletion = await this.reconcileDeletion(placement, row, parent);
         if (!moves) {
@@ -545,6 +604,12 @@ export class TreeService {
         return [moved, ...deletion];
     }
 
+    /**
+     * Brings a row's trash state in line with its node's delete flag, marking the subtree, and answers
+     * the changes it made: the subject's, then its collateral's (`service/trashing.ts`) — the links
+     * elsewhere and the separately shared rows a reader of the subject alone would not hear about.
+     * Empty when the two agree or the difference carries no information.
+     */
     private async reconcileDeletion(
         placement: ContainerPlacement,
         row: RegionRow,

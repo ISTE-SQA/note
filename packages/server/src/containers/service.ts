@@ -554,56 +554,73 @@ export class ContainerService {
         // have the transaction waiting on a second connection from the same pool.
         await this.types.ready();
 
-        const moved = await this.db.transaction(async (tx) => {
-            const [container] = await tx.select().from(containers).where(eq(containers.id, containerId)).limit(1);
-            if (!container) {
-                throw notFound("No such container");
-            }
-            const [parent] = await tx.select().from(containers).where(eq(containers.id, request.parentId!)).limit(1);
-            if (!parent) {
-                throw notFound("No such parent");
-            }
+        // Held from the document to the columns, so a tree settle in between leaves it alone (`TreeService.hold`).
+        const moved = await this.holdingTree(containerId, () =>
+            this.db.transaction(async (tx) => {
+                const { container, parent } = await this.moveEnds(tx, containerId, request.parentId!);
 
-            if (parent.id === container.id) {
-                throw badRequest("A container cannot contain itself");
-            }
-            /*
-             * **Into the trash is not a move.** `create` has always refused a trashed parent and the
-             * tree reconciler refuses a peer's placement under one ("the parent is in the trash"), but
-             * this did not — so the one remaining way to put a live container inside a deleted one was
-             * to drag it there. What that produces is a row nothing lists and the sweep eventually
-             * finds: invisible in the sidebar, still findable by search, and on a timer.
-             */
-            if (parent.deletedAt !== null) {
-                throw conflict("That folder is in the trash. Restore it first.");
-            }
-            await assertNotInOwnSubtree(tx, container.id, parent.id);
+                // The document first: it is what decides where the container ends up, and a move it
+                // refuses (because it would swallow the mover) must not reach the columns. If the
+                // transaction below then fails, the reconciler brings SQL back to what the document says
+                // — which is the right direction for the two to disagree in.
+                const sortKey = this.attached.tree
+                    ? await this.attached.tree.relocate(containerId, parent.id, request.index)
+                    : await positionKey(tx, parent.id, request.index, container.id);
+                const [row] = await tx
+                    .update(containers)
+                    .set({ parentId: parent.id, rootId: parent.rootId, sortKey, updatedAt: new Date() })
+                    .where(eq(containers.id, containerId))
+                    .returning();
 
-            await this.types.assertCreatableIn(container.type, parent.type);
-
-            // The document first: it is what decides where the container ends up, and a move it
-            // refuses (because it would swallow the mover) must not reach the columns. If the
-            // transaction below then fails, the reconciler brings SQL back to what the document says
-            // — which is the right direction for the two to disagree in.
-            const sortKey = this.attached.tree
-                ? await this.attached.tree.relocate(containerId, parent.id, request.index)
-                : await positionKey(tx, parent.id, request.index, container.id);
-            const [row] = await tx
-                .update(containers)
-                .set({ parentId: parent.id, rootId: parent.rootId, sortKey, updatedAt: new Date() })
-                .where(eq(containers.id, containerId))
-                .returning();
-
-            // The subtree follows its new root, otherwise subtree queries would answer wrongly.
-            if (row!.rootId !== container.rootId) {
-                await rerootSubtree(tx, containerId, row!.rootId);
-            }
-            return { ...row!, from: container.parentId };
-        });
+                // The subtree follows its new root, otherwise subtree queries would answer wrongly.
+                if (row!.rootId !== container.rootId) {
+                    await rerootSubtree(tx, containerId, row!.rootId);
+                }
+                return { ...row!, from: container.parentId };
+            })
+        );
 
         const incidental = within ?? (moved.from === moved.parentId ? "reorder" : undefined);
         this.emit({ containerId, parentId: moved.parentId, change: "moved", ...(incidental && { incidental }) });
         return toDto(moved, permission, await this.hasChildren(containerId));
+    }
+
+    /**
+     * The container a move takes and the parent it goes under, read inside the move's transaction,
+     * after every check a move must pass: both exist, the parent is not the container, not in the
+     * trash, not inside the container, and may hold its type.
+     */
+    private async moveEnds(
+        tx: Transaction,
+        containerId: string,
+        parentId: string
+    ): Promise<{ container: typeof containers.$inferSelect; parent: typeof containers.$inferSelect }> {
+        const [container] = await tx.select().from(containers).where(eq(containers.id, containerId)).limit(1);
+        if (!container) {
+            throw notFound("No such container");
+        }
+        const [parent] = await tx.select().from(containers).where(eq(containers.id, parentId)).limit(1);
+        if (!parent) {
+            throw notFound("No such parent");
+        }
+
+        if (parent.id === container.id) {
+            throw badRequest("A container cannot contain itself");
+        }
+        /*
+         * **Into the trash is not a move.** `create` has always refused a trashed parent and the
+         * tree reconciler refuses a peer's placement under one ("the parent is in the trash"), but
+         * this did not — so the one remaining way to put a live container inside a deleted one was
+         * to drag it there. What that produces is a row nothing lists and the sweep eventually
+         * finds: invisible in the sidebar, still findable by search, and on a timer.
+         */
+        if (parent.deletedAt !== null) {
+            throw conflict("That folder is in the trash. Restore it first.");
+        }
+        await assertNotInOwnSubtree(tx, container.id, parent.id);
+
+        await this.types.assertCreatableIn(container.type, parent.type);
+        return { container, parent };
     }
 
     /**
@@ -755,10 +772,12 @@ export class ContainerService {
         }
 
         const deletedAt = row.deletedAt ?? new Date();
-        await this.attached.tree?.setDeleted(containerId, deletedAt);
         // The subtree and the links into it; what comes back is what a reader of the subject alone
-        // would never hear about (see `service/trashing.ts`).
-        const collateral = await trashSubtree(this.db, this.log, containerId, deletedAt);
+        // would never hear about (see `service/trashing.ts`). Held from the document to the columns.
+        const collateral = await this.holdingTree(containerId, async () => {
+            await this.attached.tree?.setDeleted(containerId, deletedAt);
+            return trashSubtree(this.db, this.log, containerId, deletedAt);
+        });
 
         // **The subject, and only the subject.** `deleted_by` is what makes the trash a list of
         // deletes rather than a list of rows: trashing a folder of five hundred things is one entry,
@@ -823,8 +842,11 @@ export class ContainerService {
             await this.types.assertCreatableIn(before.type, parent.type);
         }
 
-        await this.attached.tree?.setDeleted(containerId, null);
-        const collateral = await restoreSubtree(this.db, this.log, containerId, before.deletedAt);
+        const stamp = before.deletedAt;
+        const collateral = await this.holdingTree(containerId, async () => {
+            await this.attached.tree?.setDeleted(containerId, null);
+            return restoreSubtree(this.db, this.log, containerId, stamp);
+        });
 
         if (home !== null && home !== before.parentId) {
             this.log.info(
@@ -1086,6 +1108,15 @@ export class ContainerService {
      * placed is a container the tree document has never heard of, and the next create underneath it
      * pays for that as a whole-region rebuild.
      */
+    /**
+     * Runs a write that puts a container's place or trash state into the tree document and then into
+     * the columns, with the container held against a tree settle landing in between
+     * (`TreeService.hold`). Without a tree attached (the unit suites) it simply runs.
+     */
+    private async holdingTree<T>(containerId: string, write: () => Promise<T>): Promise<T> {
+        return this.attached.tree ? this.attached.tree.hold(containerId, write) : write();
+    }
+
     async placeOnInsert(containerId: string, parentId: string): Promise<string> {
         return this.attached.tree
             ? await this.attached.tree.place(containerId, parentId)

@@ -125,3 +125,21 @@ it("a settle between a restore's flag and its SQL brings back only that delete's
     expect(await deletedAt(together.id)).toBeNull();
     expect(await deletedAt(earlier.id)).not.toBeNull();
 });
+
+/**
+ * And a settle in between leaves the container to the write altogether (`TreeService.hold`): it used
+ * to write and announce what the server was about to, so a restore fired its workflow trigger twice.
+ */
+it("leaves a container a server write holds to that write", async () => {
+    const root = await service.ensureUserRoot(owner.id);
+    const held = await folder(root.id, "held by a restore");
+    await service.remove(owner.id, held.id);
+
+    const events = await tree.hold(held.id, async () => {
+        await tree.setDeleted(held.id, null);
+        return tree.reconcile(root.id);
+    });
+
+    expect(events.filter((event) => event.containerId === held.id)).toEqual([]);
+    expect(await deletedAt(held.id)).not.toBeNull();
+});

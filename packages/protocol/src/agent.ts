@@ -196,6 +196,14 @@ export const chatNodeSchema = z.object({
      * Null while a turn is still running, and for a message from before this existed.
      */
     containerId: idSchema.nullable().default(null),
+    /**
+     * Who wrote a `user` node (security review 2026-12-14 M13). A chat can be shared, and a turn runs
+     * as the person who prompted it: a message somebody else wrote reaches the model as quoted data,
+     * not as that person's own instruction. Null on an answer, and on a message from before it was
+     * recorded — which is read as the prompting person's own, as it always was. Optional on the wire
+     * so a reader built before it still parses the node.
+     */
+    authorId: idSchema.nullable().optional(),
     createdAt: z.iso.datetime()
 });
 
@@ -216,7 +224,12 @@ export const chatSchema = z.object({
     model: z.string().max(200).nullable(),
     /** The chat's own mode, or null to follow `UserSettings.defaultAgentMode`. */
     mode: z.enum(agentModes).nullable(),
-    /** What that resolves to right now, so the UI does not have to know the fallback rule. */
+    /**
+     * What that resolves to right now **for the person asking**, so the UI does not have to know the
+     * fallback rule. Per person since the security review of 2026-12-14 (M13): a chat's `auto` applies
+     * to the turns of whoever chose it, and anybody else's turns in a shared chat run in `ask` until
+     * they choose `auto` themselves.
+     */
     effectiveMode: z.enum(agentModes),
     /** The root of the active path. Null until the first turn. */
     activeChildId: idSchema.nullable(),

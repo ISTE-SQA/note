@@ -30,9 +30,9 @@ import { entries, record, str, type AnyMap } from "./plain-map.js";
  * ### The layout
  *
  * ```
- * nodes : LoroMap<nodeId, { parentId, activeChildId, role, content, status, model, error, context, containerId, createdAt }>
+ * nodes : LoroMap<nodeId, { parentId, activeChildId, role, content, status, model, error, context, containerId, authorId, createdAt }>
  * steps : LoroMap<`${nodeId}.${index}`, ChatStep>
- * meta  : LoroMap        { activeChildId, model, mode, forkOfContainerId, forkAtNodeId, summary, summaryThroughNodeId, createdAt }
+ * meta  : LoroMap        { activeChildId, model, mode, modeSetBy, forkOfContainerId, forkAtNodeId, summary, summaryThroughNodeId, createdAt }
  * ```
  *
  * Maps keyed by id, plain values, reading is total — the three properties `workflow@1` already has,
@@ -106,6 +106,11 @@ export interface ChatNodeInput {
     error: string | null;
     context: string[];
     containerId: string | null;
+    /**
+     * Who wrote a `user` node (security review 2026-12-14 M13). Absent leaves what the document holds,
+     * so a writer that only patches a node — the projection, an agent round — cannot erase it.
+     */
+    authorId?: string | null;
     createdAt: string;
 }
 
@@ -114,6 +119,11 @@ export interface ChatMeta {
     activeChildId: string | null;
     model: string | null;
     mode: AgentMode | null;
+    /**
+     * Who chose {@link mode} (security review 2026-12-14 M13): an `auto` applies to that person's turns
+     * only. Null on a chat whose mode was set before this was recorded.
+     */
+    modeSetBy: string | null;
     forkOfContainerId: string | null;
     forkAtNodeId: string | null;
     summary: string | null;
@@ -174,6 +184,7 @@ export function readChatMeta(doc: LoroDoc): ChatMeta {
         activeChildId: strOrNull(meta.activeChildId),
         model: strOrNull(meta.model),
         mode: mode === "auto" || mode === "ask" ? mode : null,
+        modeSetBy: strOrNull(meta.modeSetBy),
         forkOfContainerId: strOrNull(meta.forkOfContainerId),
         forkAtNodeId: strOrNull(meta.forkAtNodeId),
         summary: typeof meta.summary === "string" ? meta.summary : null,
@@ -203,6 +214,7 @@ export function readChatTranscript(doc: LoroDoc, chatId: string): ChatTranscript
             error: typeof data.error === "string" && data.error.length > 0 ? data.error : null,
             context: ids(data.context),
             containerId: strOrNull(data.containerId),
+            authorId: strOrNull(data.authorId),
             createdAt: str(data.createdAt) ?? new Date(0).toISOString()
         });
         if (parsed.success) {
@@ -268,6 +280,7 @@ export function writeChatNode(doc: LoroDoc, node: ChatNodeInput): void {
         error: node.error,
         context: node.context,
         containerId: node.containerId,
+        authorId: node.authorId !== undefined ? node.authorId : strOrNull(existing?.authorId),
         createdAt: node.createdAt
     });
 }

@@ -1,5 +1,5 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
-import type { Database, Queryable } from "../../db/index.js";
+import type { Database, Queryable, Transaction } from "../../db/index.js";
 import { containers } from "../../db/schema.js";
 import { badRequest } from "../../http/errors.js";
 import type { Logger } from "../../logger.js";
@@ -142,6 +142,24 @@ export async function discardedRegion(
     return doomed;
 }
 
+/** A link elsewhere that points into a destroyed region, with the tree document its node is in. */
+interface DoomedLink {
+    id: string;
+    parentId: string | null;
+    rootId: string;
+}
+
+/**
+ * What {@link destroyWithin} did inside a transaction somebody else owns, for
+ * {@link announceDestroyedWithin} to say once that transaction has committed.
+ */
+export interface Demolition {
+    /** The links into the destroyed rows, which went with them. */
+    links: readonly DoomedLink[];
+    /** Who held a notification about what went, by user (see {@link DoomedNotifications}). */
+    notified: ReadonlyMap<string, readonly string[]> | undefined;
+}
+
 /**
  * Destroys rows, with the links that point at them — **the only place a container row is
  * destroyed**, which is what ADR 0103's promise rests on.
@@ -152,6 +170,10 @@ export async function discardedRegion(
  * need the same five things done in the same order — the links collected, the tree documents told,
  * the blobs dereferenced, the tombstones written inside the delete's own transaction, and the
  * events emitted afterwards — and a second copy of that list is a second chance to leave one out.
+ *
+ * A caller that must destroy inside a transaction of its own — the document projection, whose
+ * sections are removed in the same transaction that rewrites the rest of the outline — uses
+ * {@link destroyWithin} and {@link announceDestroyedWithin}, the same steps split at the commit.
  */
 export async function destroyRows(context: DestroyContext, doomed: DoomedRow[]): Promise<number> {
     const { db, attached } = context;
@@ -163,36 +185,99 @@ export async function destroyRows(context: DestroyContext, doomed: DoomedRow[]):
     // would be deleted by the database whether or not they were named here — collecting them is
     // what lets them be detached from **their** documents and announced to their own owners.
     const doomedIds = doomed.map((row) => row.id);
-    const links = await db
-        .select({ id: containers.id, parentId: containers.parentId })
-        .from(containers)
-        .where(and(inArray(containers.linkTargetId, doomedIds), notInArray(containers.id, doomedIds)));
+    const links = await linksInto(db, doomedIds);
 
     const ids = [...doomedIds, ...links.map((link) => link.id)];
     await attached.tree?.forgetMany(ids);
-    const notified = await db.transaction(async (tx) => {
-        await attached.dereferenceBlobs?.(tx, ids);
-        // Asked here and not after: the delete below cascades to them, and a person whose centre
-        // lists one is owed a frame saying it went.
-        const about = await attached.notifications?.about(tx, ids);
-        // The tombstones are the `container_removed` trigger's, in this same transaction (ADR 0103,
-        // `drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`): a copy that has read the
-        // removals up to `rev` has been told about every container that has ever gone.
-        await tx.delete(containers).where(inArray(containers.id, ids));
-        return about;
-    });
+    const notified = await db.transaction((tx) => deleteRows(tx, attached, ids));
 
-    if (notified && notified.size > 0) {
-        // Committed: a failure to tell is logged, never a failure of the destroy.
-        await attached.notifications?.announceGone(notified).catch((error: unknown) => {
-            context.log.error({ err: error }, "could not announce the notifications a delete took with it");
-        });
-    }
+    await announceNotified(context, notified);
     for (const row of doomed) {
         context.emit({ containerId: row.id, parentId: row.parent_id, change: "deleted" });
     }
+    emitLinks(context, links);
+    return ids.length;
+}
+
+/**
+ * {@link destroyRows}'s steps inside the caller's transaction, for rows the caller has already
+ * detached from the tree document and will announce itself (the projection's `forgotten` and
+ * `changed`): the links into them collected and destroyed with them, the blobs dereferenced, the
+ * notifications found, the delete. What is left to say is in the {@link Demolition}, for
+ * {@link announceDestroyedWithin} once the transaction has committed — not before, or a reader told
+ * would read the rows as they were.
+ */
+export async function destroyWithin(
+    tx: Transaction,
+    attached: ServiceAttachments,
+    doomedIds: readonly string[]
+): Promise<Demolition> {
+    if (doomedIds.length === 0) {
+        return { links: [], notified: undefined };
+    }
+    const links = await linksInto(tx, doomedIds);
+    const notified = await deleteRows(tx, attached, [...doomedIds, ...links.map((link) => link.id)]);
+    return { links, notified };
+}
+
+/**
+ * The half of {@link destroyWithin} that waits for the commit: the links' nodes detached from their
+ * own documents (their rows are gone, so by the document each was in), the notifications announced
+ * as gone, and a `deleted` event for each link. The destroyed rows' own events are the caller's.
+ */
+export async function announceDestroyedWithin(context: DestroyContext, demolition: Demolition): Promise<void> {
+    if (demolition.links.length > 0) {
+        await context.attached.tree?.forgetPlaced(demolition.links).catch((error: unknown) => {
+            context.log.error({ err: error }, "could not detach the links a delete took with it");
+        });
+    }
+    await announceNotified(context, demolition.notified);
+    emitLinks(context, demolition.links);
+}
+
+/** The links outside `doomedIds` that point at one of them, read through `db` (a transaction or not). */
+async function linksInto(db: Queryable, doomedIds: readonly string[]): Promise<DoomedLink[]> {
+    return db
+        .select({ id: containers.id, parentId: containers.parentId, rootId: containers.rootId })
+        .from(containers)
+        .where(and(inArray(containers.linkTargetId, [...doomedIds]), notInArray(containers.id, [...doomedIds])));
+}
+
+/**
+ * Deletes `ids` inside `tx`: the blobs dereferenced first, then who holds a notification about them
+ * asked, then the rows. Resolves to those holders, for {@link announceNotified} after the commit.
+ */
+async function deleteRows(
+    tx: Transaction,
+    attached: ServiceAttachments,
+    ids: readonly string[]
+): Promise<ReadonlyMap<string, readonly string[]> | undefined> {
+    await attached.dereferenceBlobs?.(tx, ids);
+    // Asked here and not after: the delete below cascades to them, and a person whose centre
+    // lists one is owed a frame saying it went.
+    const about = await attached.notifications?.about(tx, ids);
+    // The tombstones are the `container_removed` trigger's, in this same transaction (ADR 0103,
+    // `drizzle/0011_every_hard_delete_leaves_a_tombstone.sql`): a copy that has read the
+    // removals up to `rev` has been told about every container that has ever gone.
+    await tx.delete(containers).where(inArray(containers.id, [...ids]));
+    return about;
+}
+
+/** Tells the holders of notifications a committed destroy took with it; a failure is logged, never thrown. */
+async function announceNotified(
+    context: DestroyContext,
+    notified: ReadonlyMap<string, readonly string[]> | undefined
+): Promise<void> {
+    if (notified && notified.size > 0) {
+        await context.attached.notifications?.announceGone(notified).catch((error: unknown) => {
+            context.log.error({ err: error }, "could not announce the notifications a delete took with it");
+        });
+    }
+}
+
+/** A `deleted` event for each link a destroy took with it, under the link's own parent. */
+function emitLinks(context: DestroyContext, links: readonly DoomedLink[]): void {
     for (const link of links) {
         context.emit({ containerId: link.id, parentId: link.parentId, change: "deleted" });
     }
-    return ids.length;
 }

@@ -309,6 +309,29 @@ export class TreeService {
             held.push(containerId);
             byDocument.set(docId, held);
         }
+        await this.detachByDocument(byDocument);
+    }
+
+    /**
+     * {@link forgetMany} for rows whose document the caller already knows — read before a delete it
+     * could not detach ahead of, as a destroy inside the projection's transaction (`destroyWithin`).
+     * A row with no parent is a root and has no node in anybody's document — it *is* the document.
+     */
+    async forgetPlaced(rows: readonly { id: string; parentId: string | null; rootId: string }[]): Promise<void> {
+        const byDocument = new Map<string, string[]>();
+        for (const row of rows) {
+            if (row.parentId === null) {
+                continue;
+            }
+            const held = byDocument.get(row.rootId) ?? [];
+            held.push(row.id);
+            byDocument.set(row.rootId, held);
+        }
+        await this.detachByDocument(byDocument);
+    }
+
+    /** Detaches each document's ids from it, in one write per document. */
+    private async detachByDocument(byDocument: ReadonlyMap<string, readonly string[]>): Promise<void> {
         for (const [docId, ids] of byDocument) {
             await this.write(docId, (tree) => {
                 for (const id of ids) {

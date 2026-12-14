@@ -21,9 +21,11 @@ import { codeType, sectionType } from "./projection/section-pairing.js";
 import {
     containedByDocument,
     reconcileSectionLevel,
+    type Removal,
     type SectionLevel,
     type Transaction
 } from "./projection/sections.js";
+import type { Demolition } from "./service/demolition.js";
 
 /**
  * What the server derives from a container's CRDT document without a browser in the loop:
@@ -548,7 +550,16 @@ export class DocumentProjection {
         // the text puts them in, and the ids the text no longer has.
         const levels: SectionLevel[] = [];
         const forgotten: string[] = [];
+        // What destroying the rows the text no longer has left to say once this commits: the links
+        // into them, and the notifications about them (`ContainerService.destroyWithin`).
+        const demolitions: Demolition[] = [];
         await this.db.transaction(async (tx) => {
+            const removal: Removal = {
+                forgotten,
+                destroy: async (ids) => {
+                    demolitions.push(await this.containers.destroyWithin(tx, ids));
+                }
+            };
             // Where the containers this document holds are sitting now. An embed is a *reference*,
             // so only what already lives inside this document may be re-homed by it: a table kept in
             // a folder and merely shown here belongs to that folder, and moving it under a heading
@@ -580,7 +591,7 @@ export class DocumentProjection {
                 code,
                 changed,
                 levels,
-                forgotten
+                removal
             );
         });
         const keys = await this.arrangeSections(document, levels, forgotten);
@@ -588,6 +599,9 @@ export class DocumentProjection {
         // cannot read it mid-rewrite and draw a document with half its sections.
         for (const event of [...changed, ...reordered(levels, keys, changed)]) {
             this.containers.emit(event);
+        }
+        for (const demolition of demolitions) {
+            await this.containers.announceDestroyed(demolition);
         }
     }
 

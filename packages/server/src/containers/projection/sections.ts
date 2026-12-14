@@ -57,6 +57,18 @@ interface EmbeddedPlacement {
     inside: ReadonlyMap<string, { parentId: string; sortKey: string }>;
 }
 
+/**
+ * What the reconciliation does with the rows the text no longer has. Each is detached from the tree
+ * document after the commit (`forgotten`, handed to `TreeService.arrange`) and destroyed inside this
+ * transaction by `destroy` — `ContainerService.destroyWithin`, so a section typed away takes its
+ * links, blob references and notifications the way any other destroyed container does, and its
+ * caller announces what went once the transaction has committed.
+ */
+export interface Removal {
+    forgotten: string[];
+    destroy: (ids: readonly string[]) => Promise<void>;
+}
+
 /** What every write to one level of the reconciliation shares. */
 interface LevelWrite {
     tx: Transaction;
@@ -64,7 +76,7 @@ interface LevelWrite {
     parentId: string;
     level: SectionLevel;
     changed: ContainerChangeEvent[];
-    forgotten: string[];
+    removal: Removal;
 }
 
 /** The live children of one level of a document, every type, in sort-key order. */
@@ -86,7 +98,7 @@ async function levelRows(tx: Transaction, parentId: string): Promise<LevelRow[]>
  * Reconciles one level of a document's tree under `parentId` — its sections, its fenced blocks and
  * the containers embedded directly under it — with what the text in `range` says, then recurses into
  * each wanted section. Writes through `tx` only; the events go to `changed`, the level's order to
- * `levels` and the ids that are gone to `forgotten`, all for the caller to act on after the commit.
+ * `levels` and the rows that are gone to `removal`, all for the caller to act on after the commit.
  */
 export async function reconcileSectionLevel(
     tx: Transaction,
@@ -99,7 +111,7 @@ export async function reconcileSectionLevel(
     code: readonly IndexedCodeBlock[],
     changed: ContainerChangeEvent[],
     levels: SectionLevel[],
-    forgotten: string[]
+    removal: Removal
 ): Promise<void> {
     // The whole level, not only its sections: the embedded containers written under this heading
     // are siblings of the subsections, and ordering the two independently is what let a table and
@@ -139,7 +151,7 @@ export async function reconcileSectionLevel(
         before: new Map(children.map((row) => [row.id, row.sortKey]))
     };
     levels.push(level);
-    const write: LevelWrite = { tx, document, parentId, level, changed, forgotten };
+    const write: LevelWrite = { tx, document, parentId, level, changed, removal };
     await placeEmbedsAndStrays(write, slots, strays, keys, embedded.inside);
 
     // The fenced blocks of this level, written before the sections so that the recursion below
@@ -153,12 +165,8 @@ export async function reconcileSectionLevel(
     const dead = existing.filter((row) => !taken.has(row.id));
     if (dead.length > 0) {
         await removeSections(
-            tx,
-            dead.map((row) => row.id),
-            parentId,
-            changed,
-            level,
-            forgotten
+            write,
+            dead.map((row) => row.id)
         );
     }
 }
@@ -241,18 +249,13 @@ async function deleteDeadCode(
     existingCode: readonly LevelRow[],
     takenCode: ReadonlySet<string>
 ): Promise<void> {
-    const { tx, parentId, changed, forgotten } = write;
+    const { parentId, changed, removal } = write;
     // Whatever nothing matched is a fence that is gone. Deleted outright rather than trashed, and
     // with no subtree to walk: a code block holds characters, so it can have no children.
     const deadCode = existingCode.filter((row) => !takenCode.has(row.id));
-    forgotten.push(...deadCode.map((row) => row.id));
     if (deadCode.length > 0) {
-        await tx.delete(containers).where(
-            inArray(
-                containers.id,
-                deadCode.map((row) => row.id)
-            )
-        );
+        removal.forgotten.push(...deadCode.map((row) => row.id));
+        await removal.destroy(deadCode.map((row) => row.id));
         for (const row of deadCode) {
             changed.push({ containerId: row.id, parentId, change: "deleted" });
         }
@@ -273,7 +276,7 @@ async function reconcileWantedSections(
     code: readonly IndexedCodeBlock[],
     levels: SectionLevel[]
 ): Promise<void> {
-    const { tx, document, level, changed, forgotten } = write;
+    const { tx, document, level, changed, removal } = write;
     for (const [index, section] of wanted.entries()) {
         const childPath = [...path, index];
         const match = paired.get(index);
@@ -305,7 +308,7 @@ async function reconcileWantedSections(
             code,
             changed,
             levels,
-            forgotten
+            removal
         );
     }
 }
@@ -420,14 +423,8 @@ export async function containedByDocument(
  * reparented to where the dead section was, which is where it would have been had the heading
  * never existed.
  */
-async function removeSections(
-    tx: Transaction,
-    ids: readonly string[],
-    rescueTo: string,
-    changed: ContainerChangeEvent[],
-    level: SectionLevel,
-    forgotten: string[]
-): Promise<void> {
+async function removeSections(write: LevelWrite, ids: readonly string[]): Promise<void> {
+    const { tx, parentId: rescueTo, changed, level, removal } = write;
     const doomed: { id: string; parentId: string | null }[] = [];
     let frontier = [...ids];
 
@@ -462,13 +459,8 @@ async function removeSections(
         frontier = children.filter((row) => row.type === sectionType).map((row) => row.id);
     }
 
-    await tx.delete(containers).where(
-        inArray(
-            containers.id,
-            doomed.map((row) => row.id)
-        )
-    );
-    forgotten.push(...doomed.map((row) => row.id));
+    removal.forgotten.push(...doomed.map((row) => row.id));
+    await removal.destroy(doomed.map((row) => row.id));
     for (const row of doomed) {
         changed.push({ containerId: row.id, parentId: rescueTo, change: "deleted" });
     }

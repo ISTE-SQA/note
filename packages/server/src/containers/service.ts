@@ -13,7 +13,7 @@ import type {
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
-import type { Database, Queryable } from "../db/index.js";
+import type { Database, Queryable, Transaction } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -31,7 +31,10 @@ import {
 } from "./service/creation.js";
 import { assertMayConfigure, forgetSecrets, writeSecrets } from "./service/credentials.js";
 import {
+    announceDestroyedWithin,
     destroyRows,
+    destroyWithin,
+    type Demolition,
     discardedRegion,
     purgeRegion,
     type DoomedNotifications,
@@ -931,8 +934,27 @@ export class ContainerService {
 
     /** Destroys rows through {@link destroyRows}, with this service's database, attachments and events. */
     private async destroy(doomed: DoomedRow[]): Promise<number> {
-        const context = { db: this.db, log: this.log, attached: this.attached, emit: this.emit.bind(this) };
-        return destroyRows(context, doomed);
+        return destroyRows(this.destroyContext(), doomed);
+    }
+
+    /**
+     * Destroys rows inside the caller's transaction — the sections and code blocks a document's settle
+     * removes (`DocumentProjection`) — with everything a destroy does inside one: the links into them,
+     * the blobs, the notifications (see `destroyWithin`). The caller detaches the rows from the tree
+     * document and announces them, and hands the answer to {@link announceDestroyed} once committed.
+     */
+    async destroyWithin(tx: Transaction, ids: readonly string[]): Promise<Demolition> {
+        return destroyWithin(tx, this.attached, ids);
+    }
+
+    /** Says what a {@link destroyWithin} left to say, once the caller's transaction has committed. */
+    async announceDestroyed(demolition: Demolition): Promise<void> {
+        return announceDestroyedWithin(this.destroyContext(), demolition);
+    }
+
+    /** What the demolition module needs of this service: its database, attachments and events. */
+    private destroyContext(): Parameters<typeof destroyRows>[0] {
+        return { db: this.db, log: this.log, attached: this.attached, emit: this.emit.bind(this) };
     }
 
     /**

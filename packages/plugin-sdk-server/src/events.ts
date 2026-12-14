@@ -4,18 +4,26 @@ import {
     type ContainerChanged,
     type PluginIdentity,
     type ServerMessage,
+    type ServiceChanges,
     type ServiceHello
 } from "@note/protocol";
 import { backoffDelay, defaultBackoff, type BackoffOptions } from "./backoff.js";
+import { FeedPositions } from "./catch-up.js";
 import { PluginApiError } from "./errors.js";
 import { silentLogger, type Logger } from "./logger.js";
 
 /**
  * The push half of a plugin service: one authenticated WebSocket to the platform's `/api/ws`,
  * carrying the events the plugin's manifest declared, already filtered to the container types its
- * token owns. A service is stateless and may be restarted at any moment, so this class holds no
- * cursor and makes no delivery promise — a reconnect is a gap, and the plugin reconciles through the
- * REST client if it cares.
+ * token owns. A service is stateless and may be restarted at any moment, so this class keeps no
+ * cursor across a restart: the first connection of a process is a gap, and the plugin reconciles
+ * through the REST client if it cares (`onReady`).
+ *
+ * **A reconnect within a process is not a gap** (2026-12-14): the platform tells the socket the
+ * change feed's position, and the next socket asks for what happened past it (`catch-up.ts`). The
+ * answer arrives as ordinary `containerChanged` events, marked `replayed` — at least once, so a
+ * change the old socket heard may be heard again. A socket the platform closes with `resync`, because
+ * its instances lost frames between them, reconnects at once and catches up the same way.
  *
  * Reconnection is exponential backoff with jitter, as in the browser client's `Connection`. The one
  * behavioural difference is authentication: the browser can refresh an expired access token, whereas
@@ -41,6 +49,9 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
 /** `WebSocket.OPEN`, spelled out so the class never depends on the global constructor. */
 const socketOpen = 1;
 
+/** The longest a socket asked to catch up waits before it reconnects: the platform spreads them already. */
+const resyncJitterMs = 250;
+
 export interface PluginEventStreamOptions {
     /** Platform origin. `http`/`https` are rewritten to `ws`/`wss`; `ws`/`wss` are used as given. */
     baseUrl: string;
@@ -60,7 +71,13 @@ export interface PluginEventStreamOptions {
 }
 
 type MessageListener = (message: ServerMessage) => void;
-type ContainerListener = (event: ContainerChanged) => void;
+/** What a container listener is told besides the event. */
+export interface ContainerChangedMeta {
+    /** Replayed by a catch-up after a reconnect rather than pushed as it happened. */
+    replayed: boolean;
+}
+
+type ContainerListener = (event: ContainerChanged, meta: ContainerChangedMeta) => void;
 type StateListener = (state: EventStreamState) => void;
 
 /**
@@ -86,6 +103,7 @@ export class PluginEventStream {
     private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     private closedByUs = false;
     private currentIdentity: PluginIdentity | undefined;
+    private readonly positions = new FeedPositions();
 
     private readonly messageListeners = new Set<MessageListener>();
     private readonly containerListeners = new Set<ContainerListener>();
@@ -195,28 +213,37 @@ export class PluginEventStream {
             this.receive(event.data);
         });
 
-        socket.addEventListener("close", (event: { code?: number; reason?: string }) => {
-            this.socket = undefined;
-            this.clearTimers();
-            if (this.closedByUs) {
-                this.setState("closed");
-                return;
-            }
-            if (event.code === wsCloseCodes.unauthorized || event.code === wsCloseCodes.handshakeFailed) {
-                // Static credential: retrying cannot help, and a service that spins on a rejected
-                // token is indistinguishable from an attack from the platform's side.
-                this.logger.error(`event stream rejected (${event.code}); not reconnecting`);
-                this.setState("closed");
-                this.rejectWaiters(new PluginApiError("unauthorized", "Service token rejected by the platform", 401));
-                return;
-            }
-            this.scheduleReconnect();
-        });
+        socket.addEventListener("close", (event: { code?: number; reason?: string }) => this.onClose(event));
 
         socket.addEventListener("error", () => {
             // `close` always follows, and reconnection lives there so it happens exactly once.
             this.logger.debug("event stream socket error");
         });
+    }
+
+    /** The socket closed: reconnect, at once for a `resync`, or give up for a rejected token. */
+    private onClose(event: { code?: number; reason?: string }): void {
+        this.socket = undefined;
+        this.clearTimers();
+        if (this.closedByUs) {
+            this.setState("closed");
+            return;
+        }
+        if (event.code === wsCloseCodes.resync) {
+            this.positions.closed(event.reason ?? "");
+            this.reconnectSoon();
+            return;
+        }
+        this.positions.closed();
+        if (event.code === wsCloseCodes.unauthorized || event.code === wsCloseCodes.handshakeFailed) {
+            // Static credential: retrying cannot help, and a service that spins on a rejected
+            // token is indistinguishable from an attack from the platform's side.
+            this.logger.error(`event stream rejected (${event.code}); not reconnecting`);
+            this.setState("closed");
+            this.rejectWaiters(new PluginApiError("unauthorized", "Service token rejected by the platform", 401));
+            return;
+        }
+        this.scheduleReconnect();
     }
 
     private receive(data: unknown): void {
@@ -244,19 +271,16 @@ export class PluginEventStream {
         if (message.channel === "system") {
             switch (message.type) {
                 case "serviceWelcome":
-                    this.attempt = 0;
-                    clearTimeout(this.handshakeTimer);
-                    this.handshakeTimer = undefined;
-                    this.currentIdentity = { pluginId: message.pluginId, containerTypes: message.containerTypes };
-                    this.setState("open");
-                    this.startHeartbeat();
-                    this.resolveWaiters(this.currentIdentity);
-                    this.logger.info(`event stream ready for ${message.pluginId}`);
+                    this.welcomed(message);
+                    break;
+                case "pong":
+                    this.positions.heard(message.position);
                     break;
                 case "containerChanged":
-                    for (const listener of this.containerListeners) {
-                        this.dispatch(() => listener(message));
-                    }
+                    this.emitChange(message, false);
+                    break;
+                case "serviceChanges":
+                    this.replay(message);
                     break;
                 case "error":
                     this.logger.warn("platform error frame", message.code, message.message);
@@ -268,6 +292,45 @@ export class PluginEventStream {
 
         for (const listener of this.messageListeners) {
             this.dispatch(() => listener(message));
+        }
+    }
+
+    /**
+     * `serviceWelcome`: the socket is open. Asks for what the previous socket may have missed, from
+     * the position it last heard, before taking the new one.
+     */
+    private welcomed(message: Extract<ServerMessage, { type: "serviceWelcome" }>): void {
+        this.attempt = 0;
+        clearTimeout(this.handshakeTimer);
+        this.handshakeTimer = undefined;
+        this.currentIdentity = { pluginId: message.pluginId, containerTypes: message.containerTypes };
+        // An older platform names no position, and is never asked: it would not understand.
+        const owed = message.position === undefined ? undefined : this.positions.request();
+        if (owed) {
+            this.sendNow({ channel: "system", type: "serviceCatchUp", ...owed });
+        }
+        this.positions.heard(message.position);
+        this.setState("open");
+        this.startHeartbeat();
+        this.resolveWaiters(this.currentIdentity);
+        this.logger.info(`event stream ready for ${message.pluginId}`);
+    }
+
+    /** A catch-up's answer, handed to the container listeners as replayed events. */
+    private replay(message: ServiceChanges): void {
+        this.positions.answered();
+        this.logger.info(`event stream caught up: ${message.changes.length} change(s) replayed`);
+        if (message.truncated) {
+            this.logger.warn("the catch-up was truncated; the rest is left to onReady's reconcile");
+        }
+        for (const change of message.changes) {
+            this.emitChange({ channel: "system", type: "containerChanged", ...change }, true);
+        }
+    }
+
+    private emitChange(event: ContainerChanged, replayed: boolean): void {
+        for (const listener of this.containerListeners) {
+            this.dispatch(() => listener(event, { replayed }));
         }
     }
 
@@ -303,6 +366,17 @@ export class PluginEventStream {
         this.logger.debug(`event stream reconnecting in ${Math.round(delay)}ms (attempt ${this.attempt})`);
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = setTimeout(() => this.connect(), delay);
+    }
+
+    /**
+     * Reconnects in a moment, not on the backoff's ladder: the platform asked for it and is up, so
+     * this is no failure to count.
+     */
+    private reconnectSoon(): void {
+        this.logger.info("the platform asked the event stream to reconnect and catch up");
+        this.setState("reconnecting");
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => this.connect(), Math.random() * resyncJitterMs);
     }
 
     private clearTimers(): void {

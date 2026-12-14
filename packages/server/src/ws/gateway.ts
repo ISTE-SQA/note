@@ -9,6 +9,7 @@ import type { BlobPush } from "./blobs.js";
 import type { ContainerPush } from "./containers.js";
 import { overfull, pingsOf } from "./pacing.js";
 import { SocketRequests } from "./requests.js";
+import { serviceChangesSince } from "./service-catch-up.js";
 
 /**
  * The single multiplexed socket. One authenticated connection carries `system`, `sync`,
@@ -137,11 +138,15 @@ export class ConnectionRegistry {
      * closing, so it counts the wait as well.
      *
      * Not a render token's socket: it may not ask for a catch-up, and its documents are resynced on
-     * this side already. Not a plugin service's either: it has no catch-up to make, so a reconnect
-     * would cost it its subscriptions and give it nothing back. Returns how many were asked.
+     * this side already. A plugin service's is asked too: its SDK reconnects and asks
+     * `serviceCatchUp` for the `containerChanged` frames it missed (`service-catch-up.ts`), and an SDK
+     * too old to ask still reconciles in its `onReady` (2026-12-14). Returns how many were asked.
      */
     resyncAll(since: number | undefined, spreadMs = resyncSpreadMs): number {
-        const asked = this.all().filter((connection) => !connection.principal.scope);
+        const asked: { socket: WebSocket; close(code: number, reason: string): void }[] = [
+            ...this.all().filter((connection) => !connection.principal.scope),
+            ...this.services()
+        ];
         for (const connection of asked) {
             const timer = setTimeout(() => {
                 if (connection.socket.readyState === connection.socket.OPEN) {
@@ -249,6 +254,8 @@ interface SocketSession {
     handshake?: Promise<void>;
     /** Closes a socket that has not said hello in time; cleared by the hello that does. */
     handshakeTimer?: ReturnType<typeof setTimeout>;
+    /** A service socket has asked its one `serviceCatchUp`. */
+    serviceCaughtUp?: boolean;
     /** Queues work on the socket's ordered sync chain (see {@link openSession}). */
     inOrder(work: () => Promise<void> | void): void;
     sendRaw(message: unknown): void;
@@ -429,18 +436,7 @@ async function handleMessage(deps: GatewayDeps, session: SocketSession, message:
     }
 
     if (session.service) {
-        // A service is not a user: subscribing, presence and reauth are all user
-        // concerns, and none of them has a meaning for a principal with no ACL.
-        if (message.type === "ping") {
-            session.service.sendRaw({ channel: "system", type: "pong" });
-            return;
-        }
-        session.sendRaw({
-            channel: "system",
-            type: "error",
-            code: "forbidden",
-            message: "A service connection accepts only ping"
-        });
+        await serviceFrame(deps, session, session.service, message);
         return;
     }
 
@@ -452,6 +448,59 @@ async function handleMessage(deps: GatewayDeps, session: SocketSession, message:
         return;
     }
     await userFrame(deps, session, session.connection, message);
+}
+
+/**
+ * A frame from a plugin service: a ping, answered with the feed's position, or its one
+ * `serviceCatchUp`. A service is not a user: subscribing, presence and reauth are all user concerns,
+ * and none of them has a meaning for a principal with no ACL.
+ */
+async function serviceFrame(
+    deps: GatewayDeps,
+    session: SocketSession,
+    service: ServiceConnection,
+    message: ClientMessage
+): Promise<void> {
+    if (message.type === "ping") {
+        service.sendRaw({ channel: "system", type: "pong", ...(await feedPosition(deps)) });
+        return;
+    }
+    if (message.type === "serviceCatchUp" && !session.serviceCaughtUp) {
+        // Once per socket: a catch-up is a reconnect's, and a socket reconnects once.
+        session.serviceCaughtUp = true;
+        await serviceCatchUp(deps, session, service, message);
+        return;
+    }
+    session.sendRaw({
+        channel: "system",
+        type: "error",
+        code: "forbidden",
+        message: "A service connection accepts only ping and one serviceCatchUp"
+    });
+}
+
+/** Answers a service's `serviceCatchUp` with the changes it missed, or an error frame it can log. */
+async function serviceCatchUp(
+    deps: GatewayDeps,
+    session: SocketSession,
+    service: ServiceConnection,
+    message: Extract<ClientMessage, { type: "serviceCatchUp" }>
+): Promise<void> {
+    try {
+        const answer = await serviceChangesSince(
+            { db: deps.app.db, acl: deps.app.aclService, settleMs: deps.app.config.CHANGE_SETTLE_SECONDS * 1000 },
+            service.service,
+            message
+        );
+        session.log.info(
+            { pluginId: service.service.pluginId, since: message.since, changes: answer.changes.length },
+            "service caught up"
+        );
+        service.sendRaw(answer);
+    } catch (error) {
+        session.log.error({ err: error, pluginId: service.service.pluginId }, "service catch-up failed");
+        session.sendRaw({ channel: "system", type: "error", code: "internal", message: "Catch-up failed" });
+    }
 }
 
 /** The error frame for a second hello on a socket that already has one. */
@@ -496,7 +545,8 @@ async function acceptService(
         type: "serviceWelcome",
         pluginId: principal.pluginId,
         containerTypes: principal.containerTypes,
-        serverTime: new Date().toISOString()
+        serverTime: new Date().toISOString(),
+        ...(await feedPosition(deps))
     });
 }
 
@@ -591,9 +641,11 @@ function fileConnection(
  * none when the feed cannot answer: a missing position is a tab that relists, never a failed frame.
  */
 async function resumePosition(deps: GatewayDeps, connection: Connection): Promise<{ position?: number }> {
-    if (connection.principal.scope) {
-        return {};
-    }
+    return connection.principal.scope ? {} : await feedPosition(deps);
+}
+
+/** The feed's settled position as a field to spread into a frame; none when the feed cannot answer. */
+async function feedPosition(deps: GatewayDeps): Promise<{ position?: number }> {
     try {
         return { position: await deps.containers.position() };
     } catch {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { permissionLevels } from "./containers.js";
 import { idSchema } from "./ids.js";
 import { riskSchema } from "./risk.js";
+import { containerChangedSchema } from "./sync.js";
 
 /**
  * The plugin manifest and the registry DTOs around it.
@@ -954,11 +955,53 @@ export const serviceWelcomeSchema = z.object({
     type: z.literal("serviceWelcome"),
     pluginId: z.string(),
     containerTypes: z.array(z.string()),
-    serverTime: z.iso.datetime()
+    serverTime: z.iso.datetime(),
+    /**
+     * Where the change feed stands, settled (ADR 0135 §6), as a person's `welcome` says it: every
+     * change past it is either pushed to this socket live or is younger than the settle window. The
+     * service's `pong` repeats it. A service whose socket was closed asks `serviceCatchUp` from the
+     * last one it heard (2026-12-14). Optional: an older server sends none, and its services
+     * reconcile in `onReady` as they always did.
+     */
+    position: z.number().int().nonnegative().optional()
+});
+
+/**
+ * **What did I miss**, from a plugin service that is back on a new socket (2026-12-14): the
+ * `containerChanged` frames it would have been pushed since `since`, a position a `serviceWelcome` or
+ * `pong` told its previous socket. Answered once per socket, with one {@link serviceChangesSchema}.
+ *
+ * `ageMs` is how long ago that position was told, on the service's own clock — a duration, because
+ * the two clocks need not agree. A row made since then (with the settle window's margin) is replayed
+ * as `created` rather than `updated`, which a row alone cannot say.
+ */
+export const serviceCatchUpSchema = z.object({
+    channel: z.literal("system"),
+    type: z.literal("serviceCatchUp"),
+    since: z.number().int().nonnegative(),
+    ageMs: z.number().int().nonnegative()
+});
+
+/**
+ * The answer to {@link serviceCatchUpSchema}: one `containerChanged` per container of the service's
+ * types (the same rule as its live frames) changed past `since`, oldest change first. A row's latest
+ * state decides its kind — `deleted` in the trash, `created` if it is young enough, `updated` for
+ * anything else — so a move or a restore is an `updated`, and a container destroyed outright is not
+ * here (nor is it pushed live: it has no row to say whose type it was). At-least-once: a change the
+ * old socket was pushed may be here again. `truncated` says there were more than one answer carries;
+ * those are left to the service's `onReady` reconcile.
+ */
+export const serviceChangesSchema = z.object({
+    channel: z.literal("system"),
+    type: z.literal("serviceChanges"),
+    changes: z.array(containerChangedSchema.pick({ containerId: true, parentId: true, change: true })),
+    truncated: z.boolean()
 });
 
 export type ServiceHello = z.infer<typeof serviceHelloSchema>;
 export type ServiceWelcome = z.infer<typeof serviceWelcomeSchema>;
+export type ServiceCatchUp = z.infer<typeof serviceCatchUpSchema>;
+export type ServiceChanges = z.infer<typeof serviceChangesSchema>;
 
 /**
  * What a service token resolves to — `GET /api/plugins/me`. A service checks this at boot so a token

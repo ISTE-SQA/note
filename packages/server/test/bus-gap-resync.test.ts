@@ -123,14 +123,12 @@ describe("a gap in the bus", () => {
         sync.stop();
     });
 
-    it("leaves a render token's socket and a plugin service's alone: neither has a catch-up to make", async () => {
+    it("leaves a render token's socket alone: it may not ask for a catch-up", async () => {
         const registry = new ConnectionRegistry();
         const closed: Closed[] = [];
         registry.add(
             userSocket("019f0000-0000-7000-8000-0000000000a1", closed, "019f0000-0000-7000-8000-0000000000c1")
         );
-        const serviceClosed = vi.fn();
-        registry.addService({ socket: {}, close: serviceClosed } as unknown as ServiceConnection);
         const bus = new GappyBus();
         const sync = hub(registry, bus);
         sync.start();
@@ -139,7 +137,27 @@ describe("a gap in the bus", () => {
         await vi.advanceTimersByTimeAsync(5_000);
 
         expect(closed).toEqual([]);
-        expect(serviceClosed).not.toHaveBeenCalled();
+        sync.stop();
+    });
+
+    it("asks a plugin service's socket too: its SDK catches up with serviceCatchUp", async () => {
+        const registry = new ConnectionRegistry();
+        const closed: Closed[] = [];
+        const socket = { readyState: 1, OPEN: 1 };
+        registry.addService({
+            socket,
+            close: (code: number, reason: string) => closed.push({ code, reason })
+        } as unknown as ServiceConnection);
+        const bus = new GappyBus();
+        const sync = hub(registry, bus);
+        sync.start();
+
+        bus.gap({ since: Date.now() - 2_000 });
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(closed).toHaveLength(1);
+        expect(closed[0]!.code).toBe(wsCloseCodes.resync);
+        expect(Number(closed[0]!.reason)).toBeGreaterThanOrEqual(2_000);
         sync.stop();
     });
 

@@ -17,7 +17,13 @@ import {
     notificationsClearedEventSchema,
     notificationsReadEventSchema
 } from "./notifications.js";
-import { pluginChangedSchema, serviceHelloSchema, serviceWelcomeSchema } from "./plugins.js";
+import {
+    pluginChangedSchema,
+    serviceCatchUpSchema,
+    serviceChangesSchema,
+    serviceHelloSchema,
+    serviceWelcomeSchema
+} from "./plugins.js";
 import {
     containerChangedSchema,
     presenceLeftSchema,
@@ -292,6 +298,7 @@ export const serverResponsePartSchema = z.object({
 export const clientMessageSchema = z.discriminatedUnion("type", [
     clientHelloSchema,
     serviceHelloSchema,
+    serviceCatchUpSchema,
     clientReauthSchema,
     clientPingSchema,
     clientRequestSchema,
@@ -311,6 +318,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
 export const serverMessageSchema = z.discriminatedUnion("type", [
     serverWelcomeSchema,
     serviceWelcomeSchema,
+    serviceChangesSchema,
     serverReauthRequiredSchema,
     serverErrorSchema,
     serverPongSchema,
@@ -364,6 +372,9 @@ export const wsCloseCodes = {
      * The reason, when it is digits, is **how many milliseconds ago frames may first have gone
      * missing**: a client resumes from a position it was told at least that long ago, rather than from
      * the last one, which may already count changes it never received. Empty when nobody can say.
+     *
+     * Plugin services' sockets are closed with it too: the SDK reconnects at once and asks
+     * `serviceCatchUp` (`plugins.ts`) from the position it rewound to.
      */
     resync: 4005
 } as const;

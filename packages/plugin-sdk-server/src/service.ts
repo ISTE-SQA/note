@@ -19,6 +19,12 @@ export interface PluginServiceOptions
      * stateless service reconciles here, because a dropped socket means it missed events.
      */
     onReady?: (identity: PluginIdentity, client: PluginServiceClient) => void | Promise<void>;
+    /**
+     * A container of the plugin's types changed. Live events run as they arrive. After a reconnect
+     * the platform replays what the old socket missed (`events.ts`), and those run **one at a time**,
+     * so a catch-up of a thousand rows is not a thousand concurrent API calls. At least once: a
+     * handler must tolerate hearing a change twice.
+     */
     onContainerChanged?: (event: ContainerChanged, client: PluginServiceClient) => void | Promise<void>;
     /**
      * Close cleanly on SIGINT/SIGTERM. On by default because a container runtime sends one on every
@@ -64,12 +70,19 @@ export function definePluginService(options: PluginServiceOptions): PluginServic
 
     if (options.onContainerChanged) {
         const handler = options.onContainerChanged;
-        events.onContainerChanged((event) => {
+        let replays: Promise<void> = Promise.resolve();
+        events.onContainerChanged((event, meta) => {
             // The handler is the plugin's code and may reject; a rejected promise here would be an
             // unhandled rejection, which on Node kills the process by default.
-            void Promise.resolve(handler(event, client)).catch((error: unknown) => {
-                logger.error("onContainerChanged failed", error);
-            });
+            const run = (): Promise<void> =>
+                Promise.resolve(handler(event, client)).catch((error: unknown) => {
+                    logger.error("onContainerChanged failed", error);
+                });
+            if (meta.replayed) {
+                replays = replays.then(run);
+            } else {
+                void run();
+            }
         });
     }
 

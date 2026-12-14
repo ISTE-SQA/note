@@ -35,6 +35,7 @@ export { BulkJobs, JobAlreadyRunning, type BulkJobOptions, type JobControl } fro
 export {
     PluginEventStream,
     toWebSocketUrl,
+    type ContainerChangedMeta,
     type EventStreamState,
     type PluginEventStreamOptions,
     type WebSocketFactory,

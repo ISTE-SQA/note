@@ -641,3 +641,116 @@ describe("a service discarding the children it is about to import again", () => 
         expect(await rowCount(messageId)).toBe(1);
     });
 });
+
+/**
+ * A service's socket catches up after a reconnect (2026-12-14): the platform names the feed's
+ * position in `serviceWelcome`, and a new socket's `serviceCatchUp` from an older one is answered with
+ * the `containerChanged` frames the service would have been pushed meanwhile — its own types, and the
+ * child types both manifests name, never another plugin's.
+ */
+describe("a service catching up over its socket", () => {
+    type Frame = { type: string; [key: string]: any };
+
+    /** A service socket, welcomed; `next` waits for the first frame of a type. */
+    async function serviceSocket(): Promise<{
+        welcome: Frame;
+        send: (frame: unknown) => void;
+        next: (type: string) => Promise<Frame>;
+        close: () => void;
+    }> {
+        const address = app.server.server.address() as AddressInfo;
+        const socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/ws`);
+        const frames: Frame[] = [];
+        const waiters: (() => void)[] = [];
+        socket.addEventListener("message", (event: MessageEvent) => {
+            frames.push(JSON.parse(String(event.data)) as Frame);
+            waiters.splice(0).forEach((wake) => wake());
+        });
+        const next = async (type: string): Promise<Frame> => {
+            for (let round = 0; round < 50; round += 1) {
+                const found = frames.find((frame) => frame.type === type);
+                if (found) {
+                    return found;
+                }
+                await new Promise<void>((resolve) => {
+                    waiters.push(resolve);
+                    setTimeout(resolve, 200);
+                });
+            }
+            throw new Error(`no ${type} frame`);
+        };
+        await new Promise<void>((resolve) => socket.addEventListener("open", () => resolve()));
+        const send = (frame: unknown): void => socket.send(JSON.stringify(frame));
+        send({ channel: "system", type: "serviceHello", serviceToken, clientId: `svc-${uuidv7()}` });
+        return { welcome: await next("serviceWelcome"), send, next, close: () => socket.close() };
+    }
+
+    beforeAll(async () => {
+        await app.server.listen({ port: 0, host: "127.0.0.1" });
+    });
+
+    it("names the feed's position, and answers a catch-up with what changed past one", async () => {
+        const [{ before }] = (await db.execute(sql`select coalesce(max(rev), 0)::int as before from container`)) as {
+            before: number;
+        }[];
+
+        const made = await createAsService({ type: "stest-message", parentId: accountId, title: "Missed" });
+        expect(made.statusCode).toBe(201);
+        const messageId = made.json().id as string;
+        const note = await createAsService({ type: "stest-note", parentId: messageId, title: "Attached" });
+        expect(note.statusCode).toBe(201);
+        const widget = await createAsUser(member.token, {
+            type: "stest-widget",
+            parentId: accountId,
+            title: "Foreign"
+        });
+        const trashed = await createAsService({ type: "stest-message", parentId: accountId, title: "Gone" });
+        const trashedId = trashed.json().id as string;
+        const removed = await app.server.inject({
+            method: "DELETE",
+            url: `/api/containers/${trashedId}`,
+            headers: auth(serviceToken)
+        });
+        expect(removed.statusCode).toBe(204);
+
+        const service = await serviceSocket();
+        expect(typeof service.welcome.position).toBe("number");
+        service.send({ channel: "system", type: "serviceCatchUp", since: before, ageMs: 0 });
+        const answer = await service.next("serviceChanges");
+        const changes = new Map(
+            (answer.changes as { containerId: string; change: string }[]).map((c) => [c.containerId, c.change])
+        );
+        expect(changes.get(messageId)).toBe("created");
+        expect(changes.get(note.json().id as string)).toBe("created");
+        expect(changes.get(trashedId)).toBe("deleted");
+        expect(changes.has(widget.id as string)).toBe(false);
+        expect(answer.truncated).toBe(false);
+
+        // Once per socket.
+        service.send({ channel: "system", type: "serviceCatchUp", since: before, ageMs: 0 });
+        expect((await service.next("error")).code).toBe("forbidden");
+        service.close();
+    });
+
+    it("says updated for a row made before the window the service may have missed", async () => {
+        const made = await createAsService({ type: "stest-message", parentId: accountId, title: "Old" });
+        const id = made.json().id as string;
+        await db.execute(sql`update container set created_at = now() - interval '1 day' where id = ${id}`);
+        const [{ before }] = (await db.execute(sql`select coalesce(max(rev), 0)::int as before from container`)) as {
+            before: number;
+        }[];
+        const renamed = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${id}`,
+            headers: auth(serviceToken),
+            payload: { title: "Renamed" }
+        });
+        expect(renamed.statusCode).toBe(200);
+
+        const service = await serviceSocket();
+        service.send({ channel: "system", type: "serviceCatchUp", since: before, ageMs: 1_000 });
+        const answer = await service.next("serviceChanges");
+        expect(answer.changes).toContainEqual({ containerId: id, parentId: accountId, change: "updated" });
+        service.close();
+    });
+});

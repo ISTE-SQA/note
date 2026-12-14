@@ -145,6 +145,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private var bridge: ScriptHandler? = null
     private var bridgeOrigin: String? = null
+    /**
+     * What every call into [NativeBridge] must carry. `NoteAndroid` is in every frame of every origin
+     * the WebView loads — `addJavascriptInterface` cannot be narrowed — but the script that holds this
+     * is injected for the app's own origin only ([bridgeScript]), so the office sandbox or a page on
+     * another port sees the interface and cannot use it (audit 2026-12-14, L41).
+     */
+    private val bridgeToken = java.util.UUID.randomUUID().toString()
     private var loaded: String? = null
     private var pendingActivation: JSONObject? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
@@ -201,7 +208,7 @@ class MainActivity : ComponentActivity() {
 
         window.decorView.postDelayed({ holdingSplash = false }, SPLASH_AT_MOST)
 
-        web.addJavascriptInterface(ThemeBridge(), "NoteAndroid")
+        web.addJavascriptInterface(NativeBridge(), "NoteAndroid")
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, userAgent, disposition, mime, _ -> download(url, userAgent, disposition, mime) }
@@ -390,11 +397,30 @@ class MainActivity : ComponentActivity() {
         maybeAskForNotifications()
     }
 
+    /**
+     * `bridge.js`, with this phone's clock, inside a scope that holds [bridgeToken] and hands it to
+     * [NativeBridge] on every call. The bridge's `window.NoteAndroid` is read as that scope's bound
+     * copy: the token never sits on `window`, where every script on the page could read it, and a
+     * bridge that stopped naming `window.NoteAndroid` would reach the raw interface and be refused
+     * rather than let through.
+     */
     private fun bridgeScript(): String {
         val clock = JSONObject()
             .put("locale", Locale.getDefault().toLanguageTag())
             .put("hourCycle", if (DateFormat.is24HourFormat(this)) "h23" else "h12")
-        return assets.open("bridge.js").bufferedReader().readText().replace("__NOTE_CLOCK__", clock.toString())
+        val bridge = assets.open("bridge.js").bufferedReader().readText()
+            .replace("__NOTE_CLOCK__", clock.toString())
+            .replace("window.NoteAndroid", "boundNoteAndroid")
+        return "(() => {\n" +
+            "const nativeNoteAndroid = window.NoteAndroid;\n" +
+            "const bridgeToken = ${JSONObject.quote(bridgeToken)};\n" +
+            "const boundNoteAndroid = nativeNoteAndroid && Object.freeze({\n" +
+            "    setFormattable: (value) => nativeNoteAndroid.setFormattable(bridgeToken, Boolean(value)),\n" +
+            "    saveFile: (name, mime, text) => nativeNoteAndroid.saveFile(bridgeToken, String(name), String(mime), String(text)),\n" +
+            "    setTheme: (dark) => nativeNoteAndroid.setTheme(bridgeToken, Boolean(dark))\n" +
+            "});\n" +
+            bridge +
+            "\n})();\n"
     }
 
     /** A tapped notification, handed to the shell once it is there to receive it. */
@@ -686,12 +712,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** `note.setTheme`, which the shell calls whenever its theme changes: the bars follow it. */
-    private inner class ThemeBridge {
+    /**
+     * `NoteAndroid`: what the shell's bridge asks of the app that a request to the origin cannot do —
+     * the toolbar's formatting, a file into Downloads, the bars' colours.
+     *
+     * Every method takes [bridgeToken] first and does nothing without it (audit 2026-12-14, L41). The
+     * interface itself is in every frame of every origin; only the app's own origin is handed the
+     * token ([bridgeScript]). Not `WebViewCompat.addWebMessageListener`, which can be narrowed to an
+     * origin and the main frame: its messages are asynchronous, and `note.saveFile` answers at once
+     * with the stored name.
+     */
+    private inner class NativeBridge {
+        /** Whether a call carried [bridgeToken], compared in time that does not depend on the guess. */
+        private fun admitted(token: String?): Boolean =
+            token != null &&
+                java.security.MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), bridgeToken.toByteArray(Charsets.UTF_8))
+
         /** `note.selectionFormats`: the toolbar gains or loses the formatting entries while it is up. */
         @JavascriptInterface
-        fun setFormattable(value: Boolean) {
-            if (formattable == value) {
+        fun setFormattable(token: String?, value: Boolean) {
+            if (!admitted(token) || formattable == value) {
                 return
             }
             formattable = value
@@ -700,13 +740,21 @@ class MainActivity : ComponentActivity() {
 
         /** `note.saveFile`: text the shell built, into Downloads (`TextDownload`). The stored name, or null. */
         @JavascriptInterface
-        fun saveFile(name: String, mime: String, text: String): String? =
-            runCatching { TextDownload.save(this@MainActivity, name, mime, text) }
+        fun saveFile(token: String?, name: String, mime: String, text: String): String? {
+            if (!admitted(token)) {
+                return null
+            }
+            return runCatching { TextDownload.save(this@MainActivity, name, mime, text) }
                 .onFailure { android.util.Log.w("Note", "could not save $name", it) }
                 .getOrNull()
+        }
 
+        /** `note.setTheme`, which the shell calls whenever its theme changes: the bars follow it. */
         @JavascriptInterface
-        fun setTheme(dark: Boolean) {
+        fun setTheme(token: String?, dark: Boolean) {
+            if (!admitted(token)) {
+                return
+            }
             runOnUiThread {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !dark

@@ -664,7 +664,7 @@ const options = [
     {
         mode: "nothing" as const,
         title: "Nothing",
-        detail: "Behaves like the web app: everything comes from the server, and none of it stays here."
+        detail: "Nothing is kept for working offline: what you open comes from the server. The list of items and its search index still stay here, encrypted, so the app can draw and search them."
     },
     {
         mode: "recent" as const,

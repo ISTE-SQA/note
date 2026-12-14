@@ -50,10 +50,16 @@ export function startBackground(
     });
     /*
      * And what no frame can carry: a share withdrawn, or a container moved out of one, while this
-     * machine was not connected (ADR 0103). In every mode that keeps rows, because every one of them
-     * now keeps pushed rows — "Everything" is about bodies, not about who may read what.
+     * machine was not connected (ADR 0103). In every mode, because every one of them keeps pushed
+     * rows — "Everything" is about bodies, not about who may read what.
+     *
+     * "Nothing" included (2026-12-14, M10). It keeps no answers, but the push still fills the rows and
+     * the search index, and the window reads them while connected (ADR 0135): the window's own
+     * catch-up after a reconnect is this process's `containersSince`, applied to the copy and then
+     * forwarded (`sync/gateway.ts`), so a window in "Nothing" cannot do without the rows. Unswept, a
+     * withdrawn share stayed in exactly the mode whose settings line says nothing stays.
      */
-    copy.accessSweep = newAccessSweep(held, openedStore, permissionRefresh);
+    copy.accessSweep = newAccessSweep(openedStore, permissionRefresh);
     const consider = (): void => {
         if (held.policy().mode !== "all" || !backgroundAllowed()) {
             return;
@@ -171,9 +177,8 @@ function newBackfill(
 }
 
 /** The reconnect's access sweep over what this copy holds (ADR 0103). See `store/access-sweep.ts`. */
-function newAccessSweep(held: Session, openedStore: LocalStore, permissionRefresh: PermissionRefresh): AccessSweep {
+function newAccessSweep(openedStore: LocalStore, permissionRefresh: PermissionRefresh): AccessSweep {
     return new AccessSweep({
-        wanted: () => held.policy().mode !== "nothing",
         online: () => copy.gateway?.online ?? false,
         shares: async () => copy.backfill?.reconcileSharesNow(),
         held: async () => (copy.copyAccount ? ((await copy.model?.notOwnedBy(copy.copyAccount.id)) ?? []) : []),

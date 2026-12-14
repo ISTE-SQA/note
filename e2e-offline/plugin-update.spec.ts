@@ -2,6 +2,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { signOrWarn } from "../scripts/lib/plugin-signing.mjs";
 import {
     adminEmail,
     adminPassword,
@@ -118,6 +119,10 @@ test("a plugin rebuilt while everything runs reaches both windows and the offlin
     const token = await adminToken();
 
     const original = await readFile(join(dist, "plugin.json"), "utf8");
+    // Since plugins are signed (ADR 0233, 2026-12-03), a manifest written without a new
+    // signature is refused as "plugin.sig.json was made for another plugin.json", and the platform
+    // never adopts the rebuild. Signed as the build signs it, and the original put back afterwards.
+    const originalSignature = await readFile(join(dist, "plugin.sig.json")).catch(() => undefined);
     const before = JSON.parse(original) as Manifest;
     const beforeEntry = await readFile(join(dist, before.frontend.entry));
 
@@ -161,6 +166,7 @@ test("a plugin rebuilt while everything runs reaches both windows and the offlin
         await writeFile(join(dist, entry), rebuilt);
         await rm(join(dist, before.frontend.entry));
         await writeFile(join(dist, "plugin.json"), `${JSON.stringify(after, null, 2)}\n`);
+        await signOrWarn(dist, pluginId);
 
         // 1. The platform adopts it, on its own clock.
         await until(
@@ -206,6 +212,11 @@ test("a plugin rebuilt while everything runs reaches both windows and the offlin
         // spec to load this plugin is not racing the clock for a file this one deleted.
         await writeFile(join(dist, before.frontend.entry), beforeEntry);
         await writeFile(join(dist, "plugin.json"), original);
+        if (originalSignature) {
+            await writeFile(join(dist, "plugin.sig.json"), originalSignature);
+        } else {
+            await rm(join(dist, "plugin.sig.json"), { force: true });
+        }
         await rm(join(dist, entry), { force: true });
         // Not an assertion: the spec has already said what it is about, and a slow adoption here is
         // covered by the next suite's own wait for the stack to be in step (`e2e/global-setup.ts`).

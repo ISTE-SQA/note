@@ -9,12 +9,13 @@ import {
     updateBlobRequestSchema,
     uploadTicketSchema
 } from "@note/protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { registerRawBodyScope } from "../http/raw-body.js";
 import { behindAppProxy } from "../http/transport.js";
 import { actorOf } from "../auth/principal.js";
+import type { BlobContent, BlobContentHead } from "./service.js";
 
 /**
  * Upload, download and safety-flag routes (ADR 0005). An upload is two steps — ask, then
@@ -99,7 +100,10 @@ async function registerUploadRoutes(app: FastifyInstance): Promise<void> {
     });
 }
 
-/** `GET /api/blobs/:id/content`: the bytes streamed out, with ranges, ETags and a sandboxing CSP. */
+/**
+ * `GET /api/blobs/:id/content`: the bytes streamed out, with ranges, ETags and a sandboxing CSP — and
+ * `HEAD` beside it, answered from the row.
+ */
 function registerDownloadRoute(app: FastifyInstance): void {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const blobs = app.blobService;
@@ -110,63 +114,81 @@ function registerDownloadRoute(app: FastifyInstance): void {
      * A `Range` header is passed through, so a media element can seek and an interrupted download can
      * resume without this route learning how either works. `private` caching, because the answer
      * depends on who asked — the same URL is a 404 for the next person.
+     *
+     * **`HEAD` is registered here rather than left to Fastify** (security review 2026-12-14, L20).
+     * Fastify's own HEAD route runs the GET handler and `resume()`s whatever stream it sent, so a HEAD
+     * read the whole object out of the store to throw it away. Naming `HEAD` in the methods turns that
+     * route off; the handler answers it from the row (`BlobService.headContent`) and opens nothing.
      */
-    routes.get(
-        "/api/blobs/:id/content",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["blobs"],
-                params: paramsSchema,
-                querystring: blobContentQuerySchema
-                // No `response` schema, deliberately. What this route sends is a stream, which Fastify
-                // pipes rather than serialises, and declaring a shape for it would only teach the type
-                // provider to reject the two statuses that are the point of the route (200 and 206).
-                // Errors still go through the one error handler, in the one shape, as everywhere else.
-            }
+    routes.route({
+        method: ["GET", "HEAD"],
+        url: "/api/blobs/:id/content",
+        preHandler: app.requireUserOrService,
+        schema: {
+            tags: ["blobs"],
+            params: paramsSchema,
+            querystring: blobContentQuerySchema
+            // No `response` schema, deliberately. What this route sends is a stream, which Fastify
+            // pipes rather than serialises, and declaring a shape for it would only teach the type
+            // provider to reject the two statuses that are the point of the route (200 and 206).
+            // Errors still go through the one error handler, in the one shape, as everywhere else.
         },
-        async (request, reply) => {
-            const content = await blobs.openContent(actorOf(request), request.params.id, request.query.containerId, {
+        handler: async (request, reply) => {
+            const asked = {
                 download: request.query.download,
-                ...(request.headers.range && { range: request.headers.range }),
                 // Not for an installed app's window: see `behindAppProxy`.
                 ...(request.headers["if-none-match"] &&
                     !behindAppProxy(request.headers) && { ifNoneMatch: request.headers["if-none-match"] })
-            });
-            if (content.status === 304) {
-                return reply
-                    .status(304)
-                    .header("etag", content.etag)
-                    .header("cache-control", "private, max-age=0, must-revalidate")
-                    .send();
-            }
-            reply
-                .status(content.status)
-                .header("content-type", content.contentType)
-                .header("content-disposition", content.disposition)
-                .header("accept-ranges", "bytes")
-                // Bytes somebody uploaded, served from the platform's own origin. `sandbox` puts them
-                // in an opaque origin with no scripts, so the one type that has to stay renderable and
-                // can carry code — an SVG opened directly rather than through an `<img>` — cannot run
-                // any. `default-src 'none'` stops anything that does render from fetching more.
-                // The API sets no CSP of its own (helmet is registered with it off), so this is the
-                // only policy these responses will ever carry.
-                .header("content-security-policy", "sandbox; default-src 'none'")
-                .header("x-content-type-options", "nosniff")
-                .header("cache-control", "private, max-age=0, must-revalidate")
-                .header("etag", content.etag);
-            if (behindAppProxy(request.headers)) {
-                reply.removeHeader("etag");
-            }
-            if (content.contentLength !== undefined) {
-                reply.header("content-length", String(content.contentLength));
-            }
-            if (content.contentRange) {
-                reply.header("content-range", content.contentRange);
-            }
-            return reply.send(content.body);
+            };
+            const { id } = request.params;
+            const { containerId } = request.query;
+            const content =
+                request.method === "HEAD"
+                    ? await blobs.headContent(actorOf(request), id, containerId, asked)
+                    : await blobs.openContent(actorOf(request), id, containerId, {
+                          ...asked,
+                          ...(request.headers.range && { range: request.headers.range })
+                      });
+            return sendContent(reply, behindAppProxy(request.headers), content);
         }
-    );
+    });
+}
+
+/** Writes what `openContent` or `headContent` answered: the headers, and the body when there is one. */
+function sendContent(reply: FastifyReply, appProxy: boolean, content: BlobContent | BlobContentHead): FastifyReply {
+    if (content.status === 304) {
+        return reply
+            .status(304)
+            .header("etag", content.etag)
+            .header("cache-control", "private, max-age=0, must-revalidate")
+            .send();
+    }
+    reply
+        .status(content.status)
+        .header("content-type", content.contentType)
+        .header("content-disposition", content.disposition)
+        .header("accept-ranges", "bytes")
+        // Bytes somebody uploaded, served from the platform's own origin. `sandbox` puts them in an
+        // opaque origin with no scripts, so the one type that has to stay renderable and can carry
+        // code — an SVG opened directly rather than through an `<img>` — cannot run any.
+        // `default-src 'none'` stops anything that does render from fetching more. The API sets no
+        // CSP of its own (helmet is registered with it off), so this is the only policy these
+        // responses will ever carry.
+        .header("content-security-policy", "sandbox; default-src 'none'")
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "private, max-age=0, must-revalidate")
+        .header("etag", content.etag);
+    if (appProxy) {
+        reply.removeHeader("etag");
+    }
+    if (content.contentLength !== undefined) {
+        reply.header("content-length", String(content.contentLength));
+    }
+    if ("contentRange" in content && content.contentRange) {
+        reply.header("content-range", content.contentRange);
+    }
+    // A HEAD sends nothing, and Fastify leaves the content-length above as it is for one.
+    return reply.send("body" in content ? content.body : undefined);
 }
 
 /** A blob's source container, its metadata, and setting its safety flag. */

@@ -296,6 +296,66 @@ export class BlobService {
         containerId: string,
         options: { download: boolean; range?: string; ifNoneMatch?: string; stored?: boolean }
     ): Promise<BlobContent> {
+        const described = await this.describeContent(actor, blobId, containerId, options);
+        if (!("row" in described)) {
+            return described;
+        }
+        const { row, common } = described;
+
+        // The object as the bucket holds it, for a caller that keeps it compressed (the desktop copy's
+        // file push). Never with a range: a window into a zstd frame is not a window into the file.
+        if (options.stored && !options.range && row.encoding === "zstd") {
+            const object = await this.storage.read(row.storageKey);
+            return {
+                ...common,
+                body: object.body,
+                status: 200,
+                encoding: "zstd",
+                ...(object.contentLength !== undefined && { contentLength: object.contentLength })
+            };
+        }
+
+        const object = await this.objects.openStored(row, options.range);
+        return {
+            ...common,
+            body: object.body,
+            status: object.contentRange ? 206 : 200,
+            ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
+            ...(object.contentRange !== undefined && { contentRange: object.contentRange }),
+            ...(options.stored && row.encoding === "identity" && row.compactedAt && { encoding: "identity" as const })
+        };
+    }
+
+    /**
+     * What a `GET` of the content would say about the file, from the row alone: the answer to a `HEAD`
+     * (security review 2026-12-14, L20). The object is never opened — Fastify's own HEAD route ran the
+     * GET handler and drained the whole stream to throw it away, so a HEAD cost the bytes of a GET.
+     * No range: a server may answer a `HEAD` with the whole file's headers.
+     */
+    async headContent(
+        actor: Actor,
+        blobId: string,
+        containerId: string,
+        options: { download: boolean; ifNoneMatch?: string }
+    ): Promise<BlobContentHead> {
+        const described = await this.describeContent(actor, blobId, containerId, options);
+        if (!("row" in described)) {
+            return described;
+        }
+        return { ...described.common, status: 200, contentLength: described.row.size };
+    }
+
+    /**
+     * The guard, the validator and the headers every answer about a blob's content shares, or the 304
+     * when the caller already holds the bytes. Throws `notFound` for a blob the caller cannot reach or
+     * whose bytes are not verified.
+     */
+    private async describeContent(
+        actor: Actor,
+        blobId: string,
+        containerId: string,
+        options: { download: boolean; range?: string; ifNoneMatch?: string }
+    ): Promise<{ row: BlobRow; common: BlobContentHeaders } | { status: 304; etag: string }> {
         const row = await this.reachable(actor, await this.ledger.canonical(blobId), containerId, "view");
         if (row.status !== "ready") {
             // Unverified bytes are not served at all, to anyone, for any reason.
@@ -344,29 +404,7 @@ export class BlobService {
             etag,
             fileLength: row.size
         };
-
-        // The object as the bucket holds it, for a caller that keeps it compressed (the desktop copy's
-        // file push). Never with a range: a window into a zstd frame is not a window into the file.
-        if (options.stored && !options.range && row.encoding === "zstd") {
-            const object = await this.storage.read(row.storageKey);
-            return {
-                ...common,
-                body: object.body,
-                status: 200,
-                encoding: "zstd",
-                ...(object.contentLength !== undefined && { contentLength: object.contentLength })
-            };
-        }
-
-        const object = await this.objects.openStored(row, options.range);
-        return {
-            ...common,
-            body: object.body,
-            status: object.contentRange ? 206 : 200,
-            ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
-            ...(object.contentRange !== undefined && { contentRange: object.contentRange }),
-            ...(options.stored && row.encoding === "identity" && row.compactedAt && { encoding: "identity" as const })
-        };
+        return { row, common };
     }
 
     /** The `safe`/`unsafe` override. */
@@ -875,6 +913,20 @@ export class BlobService {
         this.ledger.attachChanged(announce);
     }
 }
+
+/** What every answer about a blob's content says, whether or not the bytes follow. */
+type BlobContentHeaders = {
+    contentType: string;
+    disposition: string;
+    etag: string;
+    /** The file's own length, whatever a body carries. */
+    fileLength: number;
+};
+
+/** What `headContent` answers: the headers of a `GET` without its body, or a 304. */
+export type BlobContentHead =
+    | (BlobContentHeaders & { status: 200; contentLength: number })
+    | { status: 304; etag: string };
 
 /** What `openContent` answers: the bytes with what the response says about them, or a 304. */
 export type BlobContent =

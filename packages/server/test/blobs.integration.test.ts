@@ -903,6 +903,39 @@ describe("GET /api/blobs/:id/content", () => {
         expect(stranged.statusCode).toBe(404);
     });
 
+    /**
+     * Fastify's own HEAD route ran the GET handler and drained the stream it sent, so a HEAD read the
+     * whole object out of the store (security review 2026-12-14, L20).
+     */
+    it("answers HEAD from the row, without reading the object", async () => {
+        const bytes = tinyPdf(`Headed ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf");
+        const read = vi.spyOn(app.server.blobStorage, "read");
+        try {
+            const response = await app.server.inject({
+                method: "HEAD",
+                url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+                headers: auth(viewer.token)
+            });
+            expect(response.statusCode).toBe(200);
+            expect(response.headers["content-length"]).toBe(String(bytes.byteLength));
+            expect(response.headers["content-type"]).toBe("application/pdf");
+            expect(response.headers.etag).toBe(`W/"${blob.sha256}"`);
+            expect(response.rawPayload.length).toBe(0);
+            expect(read).not.toHaveBeenCalled();
+
+            // Still a read: refused to somebody who may not see the file.
+            const stranged = await app.server.inject({
+                method: "HEAD",
+                url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+                headers: auth(stranger.token)
+            });
+            expect(stranged.statusCode).toBe(404);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
     it("answers a range request with 206 and only those bytes", async () => {
         const bytes = tinyPdf(`Seekable ${prefix}`);
         const blob = await upload(owner.token, folderA, bytes, "application/pdf");

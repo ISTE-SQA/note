@@ -81,6 +81,18 @@ const windowChars = 4 * pieceChars;
  */
 const immediateChars = 8 * 1024;
 
+/**
+ * How much answer text one socket may hold waiting for its window before a new call is refused `busy`.
+ *
+ * The window paces what is *sent*; what is waiting to be sent is held here in full, body and text. The
+ * in-flight cap counted only running operations, so a finished answer left its slot and kept its
+ * memory, and a hundred large batched reads on a slow link were the pod's heap (security review
+ * 2026-12-14, M7). The slot is now held until the answer has gone, and past this many characters
+ * queued nothing new is admitted. The desktop walk's dozen batched reads fit with room; what it is
+ * refused it asks again, as it does any `busy`.
+ */
+const queuedCharsLimit = 16 * 1024 * 1024;
+
 /** How long a piece waits for an acknowledgement before carrying on; a slow peer still gets its answer. */
 const ackTimeoutMs = 10_000;
 
@@ -176,6 +188,8 @@ export class SocketRequests {
     private inFlight = 0;
     /** Answer text sent on this socket that the peer has not yet acknowledged. See {@link windowChars}. */
     private unacknowledged = 0;
+    /** Answer text serialised and not yet all sent — what waits on the window. See {@link queuedCharsLimit}. */
+    private queuedChars = 0;
     /** Frames waiting for room in the window, oldest first. */
     private readonly waiting: (() => void)[] = [];
 
@@ -247,8 +261,6 @@ export class SocketRequests {
             if (answer.status >= 500) {
                 this.log.error({ err: error, op: message.op }, "a socket request failed");
             }
-        } finally {
-            this.inFlight -= 1;
         }
 
         try {
@@ -257,6 +269,9 @@ export class SocketRequests {
             }
             await this.answer(message, answer, read, rate);
         } finally {
+            // The slot is held until the answer has gone, not only while the operation runs: a
+            // finished answer waiting for the window holds its whole body (review 2026-12-14, M7).
+            this.inFlight -= 1;
             this.cancelled.delete(message.id);
             // The line Fastify writes for every request, so a socket call shows up where an HTTP one
             // did — in the same log, with a status and a time.
@@ -278,7 +293,7 @@ export class SocketRequests {
      * undefined when it refuses.
      */
     private admit(message: ClientRequest, read: boolean): { who: AuthPrincipal; rate: SocketRate } | undefined {
-        if (this.inFlight >= inFlightLimit) {
+        if (this.inFlight >= inFlightLimit || this.queuedChars >= queuedCharsLimit) {
             this.refuse(message.id, "busy", "Too many calls are already open on this connection");
             return undefined;
         }
@@ -391,6 +406,23 @@ export class SocketRequests {
             this.sink.send({ channel: "system", type: "response", replyTo, status: 304, etag, rate });
             return;
         }
+        this.queuedChars += text.length;
+        try {
+            await this.send(message, answer, text, rate, etag);
+        } finally {
+            this.queuedChars -= text.length;
+        }
+    }
+
+    /** Sends an answer's text: at once when it is small, otherwise in pieces paced by the window. */
+    private async send(
+        message: ClientRequest,
+        answer: Answer,
+        text: string,
+        rate: SocketRate,
+        etag: string | undefined
+    ): Promise<void> {
+        const replyTo = message.id;
         if (text.length <= immediateChars) {
             this.sink.send({
                 channel: "system",
@@ -433,9 +465,14 @@ export class SocketRequests {
     }
 
     /**
-     * Waits until `chars` more fits in the socket's window, answering false if the socket went.
+     * Waits until `chars` more fits in the socket's window and **reserves it**, answering false (and
+     * reserving nothing) if the socket went. The caller sends the frame and then calls {@link sent}.
      *
      * A frame always fits an empty window, so one larger than the window still goes — on its own.
+     *
+     * Reserved in the same step as the check, not when the frame is sent: an `await` stands between
+     * the two, and every answer that finished in the same tick used to pass the check against the
+     * same empty window — sixty-four first pieces, four megabytes, past a 256 KiB window.
      */
     private async room(chars: number): Promise<boolean> {
         const socket = this.sink.socket;
@@ -446,12 +483,15 @@ export class SocketRequests {
         ) {
             await new Promise<void>((resolve) => this.waiting.push(resolve));
         }
-        return socket.readyState === socket.OPEN;
+        if (socket.readyState !== socket.OPEN) {
+            return false;
+        }
+        this.unacknowledged += chars;
+        return true;
     }
 
-    /** Counts a frame into the window and asks the peer to say when it has read it. */
+    /** Asks the peer to say when it has read a frame {@link room} reserved, and frees it then. */
     private sent(chars: number): void {
-        this.unacknowledged += chars;
         let released = false;
         const release = () => {
             if (released) {

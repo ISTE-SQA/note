@@ -2,6 +2,16 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-14, latest — a security review of everything since 17 September. Nothing was changed.**
+
+`docs/security-review-2026-12-14.md`: 1,089 commits read in ten areas, in parallel, de-duplicated
+against the four earlier reports. No critical, five highs, nineteen mediums. The highs: an outsider
+can stall the server with small compressed frames on the socket before signing in; on the phone one
+tapped loopback link hands the launch secret to another app; a grantee on one shared RocketChat room
+reaches the owner's other rooms; a mirror's upstream address lives in `config`, which an `edit`
+grantee may rewrite (RocketChat, mail and the wiki); and "a triggered run acts as the owner" (ADR 0112) needs only `edit` on any folder, not a shared workflow. Invariant 1 holds; invariant 3 is
+where the findings are. The report ends with the order to fix them in.
+
 **2026-12-14, night — four of the open points that cost nothing to close.** Three agents, then a
 fix for a spec they found broken.
 

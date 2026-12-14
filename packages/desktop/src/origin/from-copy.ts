@@ -4,7 +4,7 @@ import { isContentHashed, launchReads, match, type RouteName } from "@note/proto
 import type { LocalStore } from "../store/store.js";
 import { answerFromStore } from "./answers.js";
 import type { OriginContext } from "./context.js";
-import { downloadName } from "./download-names.js";
+import { downloadName, withoutDownload } from "./download-names.js";
 import { copyFirstHeader } from "./headers.js";
 import { answerRefreshOffline, carriesThisSession } from "./held-session.js";
 import { answerBatched, answerFromModel, sourceStillHeld } from "./model-reads.js";
@@ -124,7 +124,12 @@ export async function answerHeldBytes(
     if (immutableBlob(url)) {
         // Opened and decompressed off this thread when it is large: this is the read that serves
         // a PDF or a photo, and doing it here held every window while it happened.
-        const held = await store.getAsync(path);
+        // A save asks with `&download=1`, which the copy is not keyed by: the picture or PDF the window
+        // drew was stored under the plain URL, and without this the image viewer's Download button
+        // fetched every file it showed over the network a second time. The offline path already
+        // did this (`answerDownloadFromPlain`); ahead of the network is where it matters.
+        const plain = withoutDownload(url);
+        const held = (await store.getAsync(path)) ?? (plain ? await store.getAsync(plain) : undefined);
         if (held) {
             // Early, unless this proxy has evidence the server is not there — in which case the
             // honest word for the same bytes is "offline", and the shell shows it. A blob read is
@@ -134,7 +139,7 @@ export async function answerHeldBytes(
                 path,
                 response,
                 held,
-                await downloadName(ctx, url),
+                await downloadName(ctx, url, held.contentType),
                 !ctx.reach.seemsOffline(),
                 rangeOf(request)
             );

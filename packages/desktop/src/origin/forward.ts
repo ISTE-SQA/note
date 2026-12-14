@@ -389,7 +389,7 @@ async function answerUnchanged(
     response.writeHead(200, {
         // A 304 carries no `content-disposition`, and a download replayed without one is
         // nameless (`downloadName`).
-        ...(await downloadName(ctx, url)),
+        ...(await downloadName(ctx, url, heldBefore.contentType)),
         ...unchanged,
         "content-type": heldBefore.contentType,
         etag: revalidate,

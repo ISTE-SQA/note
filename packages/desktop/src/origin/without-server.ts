@@ -77,7 +77,8 @@ export async function answerWithoutServer(
     }
     if (held) {
         ctx.options.log.debug({ path }, "answered from the local copy");
-        answerFromStore(ctx, path, response, held, await downloadName(ctx, url), false, rangeOf(request));
+        const named = await downloadName(ctx, url, held.contentType);
+        answerFromStore(ctx, path, response, held, named, false, rangeOf(request));
         return;
     }
 
@@ -149,7 +150,15 @@ async function answerDownloadFromPlain(
     }
     if (bytes) {
         ctx.options.log.debug({ path }, "answered a download from the copy's own bytes");
-        answerFromStore(ctx, plain, response, bytes, await savedAs(ctx, url), false, rangeOf(request));
+        answerFromStore(
+            ctx,
+            plain,
+            response,
+            bytes,
+            await savedAs(ctx, url, bytes.contentType),
+            false,
+            rangeOf(request)
+        );
         return true;
     }
     return false;

@@ -38,7 +38,7 @@ export function withoutDownload(url: URL): string | undefined {
  * file as `content.bin` (reported 2026-10-06). The blob id is the server's own fallback for a
  * container with no title, and is this one's for a container the copy does not hold.
  */
-export async function savedAs(ctx: OriginContext, url: URL): Promise<Record<string, string>> {
+export async function savedAs(ctx: OriginContext, url: URL, contentType?: string): Promise<Record<string, string>> {
     const blobId = /^\/api\/blobs\/([^/]+)\/content$/.exec(url.pathname)?.[1] ?? "download";
     const containerId = url.searchParams.get("containerId");
     let title: string | undefined;
@@ -49,7 +49,7 @@ export async function savedAs(ctx: OriginContext, url: URL): Promise<Record<stri
     } catch (error) {
         ctx.options.log.warn({ err: error, containerId }, "the local copy could not name a download");
     }
-    return { "content-disposition": blobContentDisposition(title, decodeURIComponent(blobId), true) };
+    return { "content-disposition": blobContentDisposition(title, decodeURIComponent(blobId), true, contentType) };
 }
 
 /**
@@ -62,6 +62,10 @@ export async function savedAs(ctx: OriginContext, url: URL): Promise<Record<stri
  * Android WebView saved it as `content.bin` again (reported 2026-10-07, after `savedAs` had
  * named only the one download nothing had stored).
  */
-export async function downloadName(ctx: OriginContext, url: URL): Promise<Record<string, string>> {
-    return withoutDownload(url) ? savedAs(ctx, url) : {};
+export async function downloadName(
+    ctx: OriginContext,
+    url: URL,
+    contentType?: string
+): Promise<Record<string, string>> {
+    return withoutDownload(url) ? savedAs(ctx, url, contentType) : {};
 }

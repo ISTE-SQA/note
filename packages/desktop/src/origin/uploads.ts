@@ -180,7 +180,8 @@ export async function answerWaitingUpload(
     if (!held) {
         return false;
     }
-    const download = route === "blobContent" && url.searchParams.has("download") ? await savedAs(ctx, url) : {};
+    const download =
+        route === "blobContent" && url.searchParams.has("download") ? await savedAs(ctx, url, held.contentType) : {};
     answerFromStore(ctx, url.pathname + url.search, response, held, download, "whole", request.headers.range);
     return true;
 }

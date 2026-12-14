@@ -119,7 +119,7 @@ beforeEach(async () => {
         if (request.url === `/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`) {
             response.writeHead(200, {
                 "content-type": "application/pdf",
-                "content-disposition": `attachment; filename="Bread"; filename*=UTF-8''Bread`
+                "content-disposition": `attachment; filename="Bread.pdf"; filename*=UTF-8''Bread.pdf`
             });
             response.end("%PDF-1.7 a paper");
             return;
@@ -498,9 +498,10 @@ describe("a file the copy holds", () => {
 
         const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${parent}&download=1`);
         expect(download.status).toBe(200);
-        // The level itself is not a row this copy holds, so the name is the server's own fallback.
+        // The level itself is not a row this copy holds, so the name is the server's own fallback, with
+        // the extension the type says.
         expect(download.headers.get("content-disposition")).toBe(
-            `attachment; filename="${paperPdf.id}"; filename*=UTF-8''${paperPdf.id}`
+            `attachment; filename="${paperPdf.id}.pdf"; filename*=UTF-8''${paperPdf.id}.pdf`
         );
         expect(await download.text()).toContain("%PDF");
     });
@@ -519,7 +520,7 @@ describe("a file the copy holds", () => {
         const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`);
         expect(download.status).toBe(200);
         expect(download.headers.get("content-disposition")).toBe(
-            `attachment; filename="Bread"; filename*=UTF-8''Bread`
+            `attachment; filename="Bread.pdf"; filename*=UTF-8''Bread.pdf`
         );
     });
 
@@ -530,7 +531,7 @@ describe("a file the copy holds", () => {
     it("names a download it answers out of what it stored from the first one", async () => {
         expect((await ask(`/api/containers/${parent}/children?limit=200`)).status).toBe(200);
         const url = `/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`;
-        const named = `attachment; filename="Bread"; filename*=UTF-8''Bread`;
+        const named = `attachment; filename="Bread.pdf"; filename*=UTF-8''Bread.pdf`;
         const first = await ask(url);
         expect(first.headers.get("content-disposition")).toBe(named);
         await first.text();
@@ -545,6 +546,30 @@ describe("a file the copy holds", () => {
         const offline = await ask(url);
         expect(offline.status).toBe(200);
         expect(offline.headers.get("content-disposition")).toBe(named);
+    });
+
+    /**
+     * **Saving a file the window has already drawn costs no transfer** (2026-12-14). The image
+     * viewer's Download button and the file view's ask with `&download=1`; the copy holds the bytes
+     * under the plain URL the window drew them from, and online that lookup missed, so every save
+     * fetched the whole file from the server again. Answered from the copy, named, with the
+     * extension its type says.
+     */
+    it("answers a download of bytes it already drew from the copy, online, without the server", async () => {
+        expect((await ask(`/api/containers/${parent}/children?limit=200`)).status).toBe(200);
+        const drawn = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${id(1)}`);
+        expect(await drawn.text()).toContain("%PDF");
+        await projection.flush();
+        asked = [];
+
+        const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${id(1)}&download=1`);
+        expect(download.status).toBe(200);
+        expect(download.headers.get(fromCopyHeader)).toBe("1");
+        expect(download.headers.get("content-disposition")).toBe(
+            `attachment; filename="Bread.pdf"; filename*=UTF-8''Bread.pdf`
+        );
+        expect(await download.text()).toContain("%PDF");
+        expect(asked.filter((url) => url.includes("/content"))).toEqual([]);
     });
 
     /** A blob this machine has genuinely never been told about is still an honest refusal. */

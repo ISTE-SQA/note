@@ -19,10 +19,10 @@ import { watermarkKey } from "./backfill.js";
  * Offline search did not find the container and its attachments did not draw, on a machine whose copy
  * said it was complete. Nothing failed; the pass was told there was nothing to do.
  *
- * So the push keeps its own line, and reads the walk's only as a **floor**: a machine that filled its
- * copy over HTTP and then connects should not be sent all of it again, which was the good half of
- * sharing the key. The cost is that the walk re-fetches rows the push already delivered — idempotent,
- * bounded, and much cheaper than the alternative.
+ * So the push keeps its own line, and reads the walk's only as a **floor**, and only for a push that
+ * has never stood anywhere: a machine that filled its copy over HTTP and then connects should not be
+ * sent all of it again, which was the good half of sharing the key. The cost is that the walk re-fetches
+ * rows the push already delivered — idempotent, bounded, and much cheaper than the alternative.
  */
 
 /** The push's own line. Kept apart from the walk's; see the module comment. */
@@ -39,13 +39,25 @@ function read(store: Meta, key: string): number {
 }
 
 /**
- * Where the push should resume: its own mark, or the walk's when that is further on.
+ * Where the push should resume: its own mark, and the walk's only when it has none.
  *
- * The higher of the two, because both are claims that everything below them is already here — the
- * walk's is simply the stronger claim, and a copy filled over HTTP has no reason to be sent again.
+ * A copy filled over HTTP has no reason to be sent again, so a push that has never stood anywhere
+ * starts where the walk got to.
+ *
+ * **Never the walk's mark over a mark of its own** (2026-12-14), although the walk's is the stronger
+ * claim about the *copy*. The catch-up this answers is also how the **windows** hear what happened
+ * while the socket was down: every row in it is applied to their stores and nudges the plugins
+ * (`catchUpNudges`). The walk tells them nothing; it writes rows into the copy and moves its line.
+ * The walk runs over HTTP, so it can run while the socket is still on its backoff, which is what
+ * waking a laptop does. Floored by the walk's mark, the catch-up then started past every change the
+ * walk had taken. The copy was right, but a mail read in the browser overnight stayed bold in the
+ * open folder. So did a mail that arrived. The price of the lower mark is rows the walk already
+ * copied, sent again once per connection. They are upserts, and no more than a push-only copy is
+ * always sent.
  */
 export function pushSince(store: Meta): number {
-    return Math.max(read(store, pushWatermarkKey), read(store, watermarkKey));
+    const own = read(store, pushWatermarkKey);
+    return own > 0 ? own : read(store, watermarkKey);
 }
 
 /**

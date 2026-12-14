@@ -45,6 +45,13 @@ describe("the copy's two watermarks", () => {
         expect(pushSince(store({ [watermarkKey]: "100", [pushWatermarkKey]: "900" }))).toBe(900);
     });
 
+    it("resumes from its own mark when a walk has run past it, because the windows are told by the push", () => {
+        // A laptop wakes: the walk's tick runs over HTTP while the socket is still on its backoff, and
+        // copies the mail somebody read in the browser overnight. Resuming from the walk's mark asked
+        // for nothing after it, so the windows were never sent that row and the mail stayed bold.
+        expect(pushSince(store({ [watermarkKey]: "900", [pushWatermarkKey]: "100" }))).toBe(100);
+    });
+
     it("asks for everything when it holds nothing, and is not fooled by nonsense", () => {
         expect(pushSince(store())).toBe(0);
         // A `meta` line that is not a number at all — an interrupted write, an older build — must read

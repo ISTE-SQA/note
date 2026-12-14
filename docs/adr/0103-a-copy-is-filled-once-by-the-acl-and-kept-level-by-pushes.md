@@ -257,7 +257,10 @@ indefinitely.
 ### 12. The desktop's two lines, and the walk
 
 **The push keeps its own watermark, `push.watermark`**, and reads the walk's `backfill.watermark` only
-as a floor (`pushSince`). The walk's line means "every container up to here is here _in full_" —
+as a floor (`pushSince`), and only while it has no mark of its own (2026-12-14). The push's catch-up
+is how the windows hear what changed while the socket was down, and the walk tells them nothing. A walk
+that ran over HTTP before the socket came back had moved the floor past those changes, so an open
+mail folder kept a mail bold that had been read in the browser. The walk's line means "every container up to here is here _in full_" —
 row, projection, listing, bytes. Sharing one line once let the push advance it past bodies it never
 fetched, and offline search then missed containers on a copy that said it was complete. Each is
 written per batch, after the rows, so a dropped connection costs a repeat rather than a gap.

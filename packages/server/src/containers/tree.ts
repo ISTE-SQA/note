@@ -490,7 +490,7 @@ export class TreeService {
         const placements = new ContainerTree(doc, docId).placements();
         const state: ReconcileState = {
             docId,
-            rows: new Map((await readRegion(this.deps.db, docId)).map((row) => [row.id, row])),
+            rows: new Map((await this.region(docId)).map((row) => [row.id, row])),
             rooted: rootedPlacements(placements, docId),
             changes: [],
             reverts: [],
@@ -796,7 +796,7 @@ export class TreeService {
      * build of a root's document, and the repair when one has drifted.
      */
     async rebuild(docId: string): Promise<void> {
-        const byParent = childrenByParent(await readRegion(this.deps.db, docId), docId);
+        const byParent = childrenByParent(await this.region(docId), docId);
 
         const placed: ContainerPlacement[] = [];
         await this.write(docId, (tree) => {
@@ -825,6 +825,15 @@ export class TreeService {
         });
 
         await this.rewriteSortKeys(docId, placed);
+    }
+
+    /**
+     * The containers one root governs: itself, and every descendant. A method rather than a bare call
+     * to `readRegion` because the race tests interpose on it to land a create between the read and
+     * what follows (`tree-races.integration.test.ts`).
+     */
+    private async region(docId: string): Promise<RegionRow[]> {
+        return readRegion(this.deps.db, docId);
     }
 
     /** Rewrites every sort key (and parent) in the region from the document's placements, in batches. */

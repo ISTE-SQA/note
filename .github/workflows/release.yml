@@ -102,9 +102,9 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.22.1
-      # The chart is packaged from a copy whose values carry the digests: the `digests: {}` line under
-      # `image:` is replaced by one entry per image. Then every image must render pinned, or nothing
-      # is published.
+      # The chart is packaged from a copy stamped with the tag's version and whose values carry the
+      # digests: the `digests: {}` line under `image:` is replaced by one entry per image. Then every
+      # image must render pinned, or nothing is published.
       - name: Publish the Helm chart
         id: chart
         run: |
@@ -113,6 +113,12 @@ jobs:
           chart="$RUNNER_TEMP/chart/note"
           mkdir -p "$RUNNER_TEMP/chart"
           cp -r charts/note "$chart"
+          # The copy is the tag's release before it is rendered, not only once packaged: the chart pins
+          # an image to its digest only at its own appVersion, and Chart.yaml may name another release.
+          sed -i -e "s/^version: .*/version: ${GITHUB_REF_NAME#v}/" \
+            -e "s/^appVersion: .*/appVersion: \"$GITHUB_REF_NAME\"/" "$chart/Chart.yaml"
+          grep -qx "appVersion: \"$GITHUB_REF_NAME\"" "$chart/Chart.yaml" ||
+            { echo "::error::could not set the chart's appVersion to $GITHUB_REF_NAME" >&2; exit 1; }
           awk -v file="$digests" '
             !done && /^  digests: \{\}$/ {
               print "  digests:"

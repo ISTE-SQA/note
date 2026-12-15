@@ -285,10 +285,6 @@ export async function answerCopyFirst(
     const route = match("GET", url.pathname) as RouteName | undefined;
     if (
         copyFirstRoutes.has(route as RouteName) &&
-        // Containers are the copy's, and the copy answers them only to its own session — the rule
-        // `answerFromModel` keeps (security review 2026-12-14, M11). The stored launch reads below
-        // are asked before the shell holds any token, which is what this header was for.
-        carriesThisSession(ctx, request) &&
         ((await answerFromModel(ctx, request, url, response, true)) || answerBatched(ctx, request, url, response, true))
     ) {
         return true;

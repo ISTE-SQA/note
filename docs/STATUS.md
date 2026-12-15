@@ -2,6 +2,47 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-15, early morning — v0.99.5 is on cluster6, with the installers for it.**
+
+The instance runs `v0.99.5` (Helm revision 9): all sixteen Deployments on that tag, 27 pods Running
+with no restarts anywhere including the three Postgres instances, and every bootstrap Job
+`Complete` — migrate in 19 s, which is where 0016, 0017 and 0018 were applied, plugins-sync in 101 s,
+service-tokens in 107 s. Checked through the public address rather than in the cluster: `/` and
+`/api/health` answer 200, and **26 of 26 plugin assets answer 200** (13 content-hashed entries and 13
+stylesheets), which is the check a redeploy exists to pass — a release whose plugins did not re-sync
+serves an entry under the old hash and 404s every asset with nothing else looking wrong.
+
+**Desktop 1.0.42 and Android 1.0.24 are published** (`e5b6dfb09`), so everything the review fixed in
+the main process has now reached the people running it. What was verified, because the command
+exiting is not the check (ADR 0101): the `size` and base64 `sha512` in each `desktop_release` row are
+identical to the bytes on disk (140,679,986 and 99,092,412), `native_contract` is 5 on both and
+matches `shell-source.ts` and `bridge.js`, and the APK's v2 signing certificate is unchanged from
+1.0.23 (`3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`), so it installs over the
+copy on a phone instead of asking for an uninstall. The installer was built with
+`--server https://note.sqa.iste.uni-stuttgart.de` baked in, which only affects the first-run page.
+
+Three things this run established that the next one will want:
+
+- **Publishing from this workstation needs a shim.** `scripts/publish-desktop-release.mjs` imports
+  `@note/protocol` for one constant and there is no `node_modules` here, because npm must not run on
+  this box (§5). A `node_modules/@note/protocol` holding `releasePlatforms` copied verbatim out of
+  `packages/protocol/src/releases.ts` is enough, and it was deleted afterwards. It is gitignored.
+- **Neither release route is readable with a publishing token.** `GET /api/desktop/updates/…` and
+  `GET /api/desktop/releases` are `requireUser`, so a personal access token carrying `releases:write`
+  publishes and then cannot read back what it published — which is deliberate (nothing under
+  `/api/desktop` is public). Both artefacts and `latest.yml` answer **401** through the public
+  address, which proves the route and the proxy, and the `desktop_release` row is where the digest
+  was actually checked. A download end to end still wants a signed-in browser.
+- **`charts/note/Chart.yaml` still reads `1.0.55`** for every release, so `helm list` says
+  `note-1.0.55 / v1.0.55` whatever the tag is. The published chart is stamped from the tag by the
+  release workflow (`794db226`) and the cluster is deployed from the checkout with `image.tag`
+  pinned, so nothing is deployed wrong — but the committed file does not describe the release it is
+  at, which §5 of CLAUDE.md asks it to.
+
+Still not done, and unchanged by any of this: **the APK has not run on a device.** H2, M8's phone
+half and L40 to L42 all want a check there, and 1.0.24 is now the artefact to do it with rather than
+the unpublished 1.0.23 build. `test:offline` and `test:desktop` were not run either.
+
 **2026-12-15, night — every High and Medium of the 14 December review fixed, by eleven agents.**
 
 `docs/security-review-2026-12-14.md` now opens with what was fixed, by commit, and what was left; the

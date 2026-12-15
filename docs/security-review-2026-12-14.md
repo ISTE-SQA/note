@@ -59,7 +59,7 @@ decisions are in the ADRs (`c2a8dfda1`).
 | M6, M7        | `3177cc601` (M6's hunks landed there), `ba5450e9b`, `df7b84080`, `d9b354624` | valid 1 MiB frames are parsed before the per-account budget          |
 | M8, L8        | `9da7d3b8b` (migration 0017), `445bcef9e`; workflows `90d4d2353`             | the push key is not rotated (ADR 0211)                               |
 | M9, L18–L20   | `052bff078`, `ff3927d20`, `d99252b72`, `31816cd21`, `0ca54eb07`              | L19's per-file safety flag (would need a per-reference flag)         |
-| M10, M11      | `df256b664`, `dfd0c84ca`, `7880b227a`                           | "Nothing" keeps the rows and search index, now said in settings      |
+| M10, M11      | `df256b664`, `dfd0c84ca`, `7880b227a`                                        | "Nothing" keeps the rows and search index, now said in settings      |
 | M13, M14, L21 | `eb68cbce5`, `681afbf83` (migration 0018)                                    | the chat view does not show a message's author; no `max_tokens`      |
 | M15           | `792b423c1`, `2129bba4d`                                                     | plugin `confirm` calls (imports, invitations) refused in workflows   |
 | M16           | `8ce1803ab`, `cc18ca73f`                                                     | **GitHub settings**, which only the owner can make                   |

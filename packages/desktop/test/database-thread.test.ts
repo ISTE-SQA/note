@@ -97,8 +97,11 @@ describe("the local database on a thread", () => {
         const [rows] = await read;
         await Promise.all(background);
 
-        expect(order.indexOf("read")).toBeLessThan(10);
-        expect(rows!.count).toBeLessThan(10);
+        // Without going ahead the read would come 201st. The worker starts on the writes while the
+        // rest of the 201 messages are still arriving, so how many run before the read even reaches it
+        // depends on the machine's load: CI once ran exactly 10 (2026-12-15).
+        expect(order.indexOf("read")).toBeLessThan(50);
+        expect(rows!.count).toBeLessThan(50);
         expect(cost.statements).toBe(1);
         expect(cost.db).toBeGreaterThan(0);
         expect(cost.dbRun).toBeGreaterThan(0);

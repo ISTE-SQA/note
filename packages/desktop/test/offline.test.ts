@@ -685,7 +685,7 @@ describe("an offline token", () => {
         expect((await withToken(token)).status).toBe(401);
     });
 
-    /** ADR 0042 and 0175: a launch with no network and a remembered session still reads its copy. */
+    /** ADR 0042 and 0002: a launch with no network and a remembered session still reads its copy. */
     it("still lets a launch with no network in on the session it remembers", async () => {
         expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
         expect((await ask("/api/containers/roots")).status).toBe(200);

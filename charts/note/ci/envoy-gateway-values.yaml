@@ -1,0 +1,37 @@
+# CI only: Note on somebody else's Gateway whose implementation is **not** NGINX Gateway Fabric.
+# The same shape as shared-gateway-values.yaml, with the one difference that decides everything here:
+# `gateway.className` is not `nginx`, so the chart renders no ClientSettingsPolicy and no
+# ProxySettingsPolicy and puts `timeouts.request: 0s` on the API route itself instead.
+#
+# That is the ordinary case rather than a special one. NGF needs those two policies because nginx
+# refuses a body over 1 MB and closes a proxied connection after 60 s of its own accord; an
+# implementation with no body limit, whose idle timer is reset by the sync socket's 30 s pings,
+# needs neither. The values below are Envoy Gateway's shape — another implementation differs only in
+# the class name and in how it labels its data-plane pods.
+#
+# It exists so that a change to the gateway templates is linted and rendered against this path too,
+# which no other values file covers. Placeholder host and e-mail, as in the other CI files.
+config:
+  publicHost: note.example.org
+  podCIDR: 10.233.64.0/18
+seedAdmin:
+  email: admin@example.org
+gateway:
+  create: false
+  name: public
+  namespace: gateway
+  sectionName: note-https
+  # The implementation's GatewayClass. Anything but `nginx` renders no NGF policies.
+  className: eg
+tls:
+  # A certificate this chart does not issue: no clusterIssuer, no caSecretName.
+  secretName: note-tls
+networkPolicy:
+  enabled: true
+  gatewayNamespace: gateway
+  # The data-plane pods, labelled the way this implementation labels them rather than with
+  # `gateway.networking.k8s.io/gateway-name`.
+  gatewayPodSelector:
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+  serviceCIDR: 10.233.0.0/18

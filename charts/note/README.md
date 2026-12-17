@@ -223,6 +223,32 @@ imagePullSecrets: [ghcr-pull]
 `httpPort`, `httpsPort` and `dataPlaneReplicas` do nothing here; the address is the shared Gateway's.
 `ci/shared-gateway-values.yaml` is the same setup, rendered and validated in CI.
 
+### On an implementation that is not NGINX Gateway Fabric
+
+Three values change, and nothing else does (`ci/envoy-gateway-values.yaml`, Envoy Gateway's shape):
+
+```yaml
+gateway:
+  className: eg # the implementation's GatewayClass, and NOT nginx
+  namespace: envoy-gateway-system # wherever it runs the Gateway's data plane
+networkPolicy:
+  gatewayNamespace: envoy-gateway-system
+  gatewayPodSelector: # its own labels, not gateway.networking.k8s.io/gateway-name
+    app.kubernetes.io/name: envoy
+    app.kubernetes.io/component: proxy
+```
+
+`className` is the only switch for the NGF policies, so a class that is not `nginx` renders neither of
+them and puts `timeouts.request: 0s` on the API route instead. **Most implementations need nothing in
+their place**, which is why that is the default and `nginx` the exception: the policies exist because
+nginx refuses a request body over 1 MB and closes a proxied connection after 60 s regardless of
+traffic, where Envoy has no body limit and resets its idle timer on the sync socket's 30-second pings.
+Check both before deciding an implementation needs no policy of its own — an upload over
+`config.maxUploadBytes` and a socket left open for more than a minute are the two tests.
+
+A WebSocket rides its own HTTP/1.1 connection wherever the listener advertises h2, because no Gateway
+API implementation speaks WebSocket over HTTP/2; nothing has to be configured for that.
+
 **Moving an install from its own Gateway to the shared one** (`create: true` → `false`): the upgrade
 deletes the chart's Gateway `note`, its NginxProxy `note-proxy` and the route `note-https-redirect`,
 and with them the Service that holds the public address. The shared Gateway can take the address

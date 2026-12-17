@@ -2,6 +2,138 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-17 — Note runs on cluster4, on its own name, with cluster6's data in it. The move is done.**
+
+`https://note.sqa.iste.uni-stuttgart.de` is served by cluster4, deployed by Flux out of
+`deployment/sqa-gitops-fluxcd` (!458 and !459, both merged). Checked through the public address:
+`/api/health` **200** in 58 ms, the shell 200, plain HTTP a 301, the HARICA certificate the one that
+expires 2027-04-03, and **26 of 26 plugin assets 200** — the check a redeploy exists to pass. The
+`https-note` listener reports `Programmed/Accepted/ResolvedRefs` all true, which is also the proof
+that the chart's `v1beta1` ReferenceGrant is accepted by Gateway API 1.6.1. 22 pods Running with
+**zero restarts**, six bootstrap Jobs Complete.
+
+The data was copied directly between the clusters and compared: **42 tables and 153,964 rows
+identical** (exact counts, not `n_live_tup`), **7,533 objects and 1.023 GiB of blobs identical**
+(`rclone --checksum`). **Cluster6 is up and untouched** (22 pods, 200 on `/api/health` through its
+own address) and is the rollback: point the DNS record back at `129.69.217.251`. Anything written
+here since the cutover would not be there, so that window is short.
+
+Three things the run established, all of them now in the runbook:
+
+- **The mirrors dial two hosts that are this cluster.** `wiki.` and `chat.sqa.iste.uni-stuttgart.de`
+  resolve to cluster4's VIP, kube-proxy DNATs that to an Envoy data-plane pod, and
+  `note-plugin-egress` denies the pod CIDR on purpose — so both mirrors timed out where they had
+  worked on cluster6, whose wiki and chat were another cluster. `pluginEgress.extraRules` opens the
+  gateway's proxy pods on 10443/443 and nothing else. The RocketChat mirror then logged `realtime:
+  connected to RocketChat`, **which is the proof that the carried `SECRETS_KEY` decrypts the stored
+  upstream credentials** — the one thing a row count cannot show.
+- **A changed service token needs its service restarted.** The chart's README is right that a token
+  *arriving* does not (`note-svc-table` logged "a service token arrived … starting", which is the
+  projected-Secret assumption the chart had never seen tested on a real cluster). A token that
+  changes under a running service is different: mail and rocketchat answered `PluginApiError:
+  Invalid service token` until `rollout restart`.
+- **`suspend: false` does not bring the replicas back.** With no `driftDetection` on the HelmRelease,
+  a reconcile of an already-Ready release re-runs no Helm, so whatever was scaled to zero by hand
+  stays at zero until it is scaled back by hand.
+
+Two smaller ones, each of which cost a Job run: the restore has to drop **both** `public` and
+`drizzle` (the migration ledger the migrate Job had just created), and `PGPORT` from the source
+Secret is inherited by every `psql` in the copy Job, so each command that talks to the target has to
+name `-p 5432` itself. And the door between the clusters is a **NodePort with
+`externalTrafficPolicy: Local`**, not a LoadBalancer: cluster6's `internal` MetalLB pool is
+`10.0.106.0/24`, which is not the node subnet, and where it did answer MetalLB had picked a node
+without the pod, so kube-proxy SNAT'd the connection and the NetworkPolicy refused it.
+
+The hand-made `note-plugin-egress-gateway` is gone: the merged values render the same rule inside
+`note-plugin-egress`, and the RocketChat mirror reconnected on the chart's policy alone, so nothing
+undeclared is left in the namespace.
+
+Note leaves cluster6 for **cluster4**, where it is deployed by **Flux**, not by a `helm upgrade` from
+this checkout: the manifests are two commits on `feat/note-cluster4` in
+`git.sqa.iste.uni-stuttgart.de/deployment/sqa-gitops-fluxcd` (a clone in this session's scratchpad,
+nothing pushed). `apps/cluster4/note/` holds the namespace, the HelmRelease and its kustomization;
+`infrastructure/sources-cluster4/note.yaml` is an `OCIRepository` on
+`oci://ghcr.io/iste-sqa/note/charts/note` at `0.99.5`; `docs/apps/note.md` is the operator's page and
+the migration runbook. **The first commit deliberately leaves the gateway listener out, because
+adding it is the cutover** (below).
+
+- **The DNS record has already moved.** `note.sqa.iste.uni-stuttgart.de` resolves to
+  `129.69.217.218` — cluster4's VIP — and has no listener there, so a TLS handshake for that name is
+  reset and **the instance is publicly dark**. Plain HTTP gets cluster4's 301. Cluster6 still serves
+  it perfectly by address: `curl --resolve note.sqa.iste.uni-stuttgart.de:443:129.69.217.251
+  https://note.sqa.iste.uni-stuttgart.de/api/health` answers 200. Two consequences: there is no way
+  to test the new instance under the real name without publishing it, so the data moves first and
+  the listener is last; and the sooner that lands, the sooner the name works again.
+- **Both merge requests are open**, each one commit:
+  [!458](https://git.sqa.iste.uni-stuttgart.de/deployment/sqa-gitops-fluxcd/-/merge_requests/458) is
+  the deployment and
+  [!459](https://git.sqa.iste.uni-stuttgart.de/deployment/sqa-gitops-fluxcd/-/merge_requests/459) is
+  the cutover. They are separate branches on purpose: one merge request would publish the host name
+  with the first merge. GitLab took the commit messages as the descriptions (push options reject
+  newlines, and its API refuses the credential the Windows credential manager holds — git over HTTPS
+  works, `/api/v4/user` is 401, so an MR cannot be created from here any other way).
+- **`sops` is now installed** on the workstation: winget `SecretsOPerationS.SOPS`, 3.13.3, the exact
+  version the repository's files were encrypted with. The private age key stayed where it is — the
+  round-trip check read it out of `sops-age` in cluster4's `flux-system` into `SOPS_AGE_KEY` for the
+  length of one command, which is what `scripts/encrypt-secret-manifests.py` there does too.
+- **Both Secrets are carried and verified.** All eleven `note-app` keys and all three of `note-tls`,
+  each round-tripped through `sops --decrypt` before being written, every `data` value
+  `ENC[AES256_GCM,…]`, and the certificate checked against the live chain rather than against the
+  cluster6 README: leaf `CN=note.sqa.iste.uni-stuttgart.de` under `GEANT TLS ECC 1`, P-256,
+  `notAfter=Apr 3 10:50:55 2027`, SAN exactly that one name, two certificates in `tls.crt`.
+- **The pre-checks that could have failed at install all pass**, now that `kubectl` works again (its
+  Keycloak token expired mid-session and wanted a browser; it recovered on its own): cluster4 serves
+  ReferenceGrant `v1beta1` **and** `v1`, so the chart's `v1beta1` grant applies (Gateway API bundle
+  `v1.6.1`, Envoy Gateway 1.9.2); CloudNativePG is **1.31.0**, which runs the chart's PostgreSQL
+  17.11; namespace `note` does not exist there yet; `kubectl kustomize apps/cluster4` builds with the
+  new directory in it. The one thing not checkable from here is free space on the vSphere datastore —
+  118 GiB of PVCs join 1,819 GiB already provisioned, and a PVC that cannot bind says so at once.
+- **The two Secrets are the whole risk of this move.** `note-app` is carried from cluster6 verbatim
+  (`secrets.existingSecret: note-app`): `SECRETS_KEY` seals every stored mirror credential in the
+  database that moves with it and `AUTH_SECRET` signs the sessions, so a generated pair would leave
+  the restored database intact and unreadable. `note-tls` is the HARICA certificate. Both are
+  GitOps-tracked and SOPS-encrypted, as paper's are. `note-plugin-service-tokens` is deliberately
+  **not** in Git and is copied from cluster6 with the data: the restored rows hold cluster6's hashed
+  tokens.
+- **The data moves between the clusters directly**, as asked: both are on the lab network (cluster6
+  `10.0.7.0/24`, cluster4 `10.0.5.0/24`) and route to each other — proved with a throwaway pod on
+  cluster4 reaching `10.0.7.2:6443`. A temporary LoadBalancer on cluster6's `internal` MetalLB pool
+  (`10.0.106.1-10`) with `loadBalancerSourceRanges: 10.0.5.0/24`, plus one NetworkPolicy (the chart
+  default-denies ingress to Postgres and RustFS, and policies add up), opens the door; two Jobs on
+  cluster4 pull. Nothing is written to disk and nothing crosses this workstation's uplink: the
+  database is `pg_dump -Fc | pg_restore` in one pipe in one pod, the blobs are `rclone copy`. It is
+  **383 MB of database and 1.1 GB of blobs**.
+- **The Job pods must carry `app.kubernetes.io/component: bootstrap`** (with `part-of: note` and
+  `instance: note`), or the chart's own NetworkPolicies refuse them at `note-pg` and `note-rustfs` —
+  which looks exactly like a wrong password.
+- **Two chart findings, both now in the repository.** `charts/note/ci/envoy-gateway-values.yaml`
+  renders and lints the non-NGINX gateway path, which no CI values file covered and which is what
+  cluster4 runs: `gateway.className` is the only switch for the NGF body-size and timeout policies,
+  and Envoy needs neither (no 1 MB body cap; its 5 min stream-idle timer is reset by the socket's
+  30 s pings). `charts/note/README.md` says so under "On Envoy Gateway instead". `scripts/check-chart.sh`
+  is green with the new file.
+- **`server.resources.requests.cpu: 1000m` cannot schedule on cluster4** and is overridden to 300m
+  (render 200m → 100m), because every worker there has 3400m allocatable and sits at 77–90 %
+  requested — no node has a whole core free. Limits are left alone: Helm deep-merges values, so a
+  `limits` block without `cpu` still renders the chart's `cpu: "2"`. The release also patches
+  resources onto the CNPG instances, which the chart leaves unset — three BestEffort Postgres pods on
+  nodes at 61–90 % requested memory are the first thing a kubelet evicts.
+- **Backups get better by moving, but not yet good.** Cluster4's Velero copies every volume in the
+  namespace hourly and daily (`defaultVolumesToFsBackup`), which is a real backup for the blob store
+  and a live file copy for Postgres. The chart's `backup.enabled` needs the Barman Cloud *plugin*,
+  which that cluster does not have; its other six CNPG clusters archive with the operator's in-tree
+  `barmanObjectStore`, and patching that onto `note-pg` is the obvious follow-up.
+- **Done, in this order:** !458 merged and reconciled; five bootstrap Jobs complete; both sides
+  quiesced; cluster6's door opened; database and blobs copied directly between the clusters;
+  `note-plugin-service-tokens` carried; counts compared; door closed; both sides back up; !459 merged,
+  which published the name, added the host to the uptime probe and rendered the mirror-egress rule;
+  the hand-made policy deleted. The runbook with every command and both manifests is
+  `docs/apps/note.md` in the GitOps repository.
+- **Not checked, and worth checking once the name is live:** a sign-in in a browser, a document
+  opening over the sync socket, an upload larger than 1 MB (Envoy should need no policy for it, which
+  is an argument this move has not actually tested), an export through the renderer, and a push to a
+  phone. The desktop and Android apps need nothing: they follow the host name (ADR 0002).
+
 **2026-12-15, early morning — v0.99.5 is on cluster6, with the installers for it.**
 
 The instance runs `v0.99.5` (Helm revision 9): all sixteen Deployments on that tag, 27 pods Running

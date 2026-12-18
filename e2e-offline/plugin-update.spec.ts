@@ -121,8 +121,11 @@ test("a plugin rebuilt while everything runs reaches both windows and the offlin
     const original = await readFile(join(dist, "plugin.json"), "utf8");
     // Since plugins are signed (ADR 0233, 2026-12-03), a manifest written without a new
     // signature is refused as "plugin.sig.json was made for another plugin.json", and the platform
-    // never adopts the rebuild. Signed as the build signs it, and the original put back afterwards.
-    const originalSignature = await readFile(join(dist, "plugin.sig.json")).catch(() => undefined);
+    // never adopts the rebuild. Signed as the build signs it, and the original signed again afterwards.
+    const wasSigned = await readFile(join(dist, "plugin.sig.json")).then(
+        () => true,
+        () => false
+    );
     const before = JSON.parse(original) as Manifest;
     const beforeEntry = await readFile(join(dist, before.frontend.entry));
 
@@ -212,8 +215,12 @@ test("a plugin rebuilt while everything runs reaches both windows and the offlin
         // spec to load this plugin is not racing the clock for a file this one deleted.
         await writeFile(join(dist, before.frontend.entry), beforeEntry);
         await writeFile(join(dist, "plugin.json"), original);
-        if (originalSignature) {
-            await writeFile(join(dist, "plugin.sig.json"), originalSignature);
+        if (wasSigned) {
+            // Signed again, not given its old signature back: that one is older than the rebuild's,
+            // and the platform refuses a build signed before the one it holds (`checkSuccession`).
+            // Restored as it was, the stack stayed on the rebuild — whose entry this block deletes —
+            // and every later run timed out waiting for "the stack to be at the build on disk".
+            await signOrWarn(dist, pluginId);
         } else {
             await rm(join(dist, "plugin.sig.json"), { force: true });
         }

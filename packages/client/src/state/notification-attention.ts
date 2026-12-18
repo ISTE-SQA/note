@@ -19,6 +19,10 @@ import { ref, watch, type Ref } from "vue";
  * **What it is about is on screen when it or its parent is.** A chat message is read in its room, a
  * mail in its thread, and neither is ever a tab of its own: the tab in front shows the room, or — in
  * a chat client — reports the room it is presenting (`ctx.ui.showing`).
+ *
+ * **A folder is not a parent that shows what is in it** (ADR 0235). A folder in front lists its
+ * children by title; nobody has read a document, or the question waiting in an agent chat, by seeing
+ * its row there. So a parent counts unless it is a `directory`.
  */
 
 function isInFront(): boolean {
@@ -55,6 +59,25 @@ async function parentsOf(ids: readonly string[]): Promise<Map<string, string | n
     return new Map(ids.map((id) => [id, containersById.get(id)?.parentId ?? parents.get(id) ?? null]));
 }
 
+/** Types of containers already looked up, for the parents that are on screen. */
+const types = new Map<string, string | null>();
+
+/** Which of these containers are folders. A container nobody can look up is not counted as one. */
+async function foldersAmong(ids: readonly string[]): Promise<Set<string>> {
+    const missing = ids.filter((id) => !types.has(id) && !containersById.has(id));
+    if (missing.length > 0) {
+        try {
+            const found = await api.getContainers(missing);
+            for (const id of missing) {
+                types.set(id, found.get(id)?.type ?? null);
+            }
+        } catch (error) {
+            logger.debug("could not look up the folder a notification is in", error);
+        }
+    }
+    return new Set(ids.filter((id) => (containersById.get(id)?.type ?? types.get(id)) === "directory"));
+}
+
 /** The notifications among these whose container, or its parent, is on screen in a window in front. */
 async function onScreen(candidates: readonly Notification[]): Promise<Notification[]> {
     const about = candidates.filter((notification) => notification.containerId !== null);
@@ -63,9 +86,14 @@ async function onScreen(candidates: readonly Notification[]): Promise<Notificati
     }
     const parentOf = await parentsOf(about.map((notification) => notification.containerId!));
     const shown = onScreenContainerIds.value;
+    const shownParents = [...parentOf.values()].filter(
+        (parent): parent is string => parent !== null && shown.has(parent)
+    );
+    const folders = await foldersAmong([...new Set(shownParents)]);
     return about.filter((notification) => {
-        const parent = parentOf.get(notification.containerId!);
-        return inFront.value && (shown.has(notification.containerId!) || (parent !== null && shown.has(parent!)));
+        const parent = parentOf.get(notification.containerId!) ?? null;
+        const inParent = parent !== null && shown.has(parent) && !folders.has(parent);
+        return inFront.value && (shown.has(notification.containerId!) || inParent);
     });
 }
 

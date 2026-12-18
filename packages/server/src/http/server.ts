@@ -11,6 +11,7 @@ import type { Config } from "../config.js";
 import { loggerOptions } from "../logger.js";
 import type { BuildOptions } from "./app.js";
 import { registerErrorHandler } from "./error-handler.js";
+import { unsupportedMediaType } from "./errors.js";
 
 /*
  * The HTTP stack `buildApp` starts from: the bare Fastify instance, and the plugins every route goes
@@ -46,6 +47,7 @@ export function createServer(config: Config, options: BuildOptions): FastifyInst
 
     server.setValidatorCompiler(validatorCompiler);
     server.setSerializerCompiler(serializerCompiler);
+    acceptEmptyBodies(server);
     registerErrorHandler(server);
 
     if (options.onRoute) {
@@ -53,6 +55,46 @@ export function createServer(config: Config, options: BuildOptions): FastifyInst
         server.addHook("onRoute", options.onRoute);
     }
     return server;
+}
+
+/**
+ * A request that carries **no body** has no media type to be wrong about.
+ *
+ * Fastify refuses a content type it holds no parser for with 415, and a request with no body and no
+ * `content-type` is one of those: `POST /api/auth/refresh` and every bodiless write this API offers
+ * send exactly that. It went unnoticed for as long as an nginx stood in front, because nginx buffers
+ * a request body and forwards it with `Content-Length: 0`, which Fastify reads as "no body" and
+ * routes normally. A proxy that streams instead sends `Transfer-Encoding: chunked` with no content
+ * type, Fastify sees a body it cannot parse, and the route is never reached — a 415 for a request
+ * that is entirely legal. The desktop app forwards the window's requests as streams, so on such a
+ * gateway its session refresh answered 415 for ever, the shell never got a token, and the app sat on
+ * "reconnecting" until somebody signed in again.
+ *
+ * So an empty body parses as no body, whatever the headers say, and a body with bytes in it is a 415
+ * exactly as before. Nothing is buffered to decide: the first byte settles it, and the stream is
+ * dropped there. The parsers registered inside a scope of their own — `raw-body.ts` for uploads, the
+ * export routes for `application/octet-stream` — keep precedence in that scope, because Fastify
+ * resolves parsers per encapsulated instance.
+ */
+export function acceptEmptyBodies(server: FastifyInstance): void {
+    server.addContentTypeParser("*", (request, payload, done) => {
+        let carriedBytes = false;
+        payload.on("data", () => {
+            if (carriedBytes) {
+                return;
+            }
+            carriedBytes = true;
+            payload.destroy();
+            const type = request.headers["content-type"] ?? "no content type";
+            done(unsupportedMediaType(`Unsupported media type: ${type}`));
+        });
+        payload.on("end", () => {
+            if (!carriedBytes) {
+                done(null, undefined);
+            }
+        });
+        payload.on("error", (error: Error) => done(error));
+    });
 }
 
 /**

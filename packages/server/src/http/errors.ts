@@ -59,5 +59,8 @@ export function absentIfNotFound(error: unknown): undefined {
 /** 409: the request contradicts the current state. */
 export const conflict = (message: string): AppError => new AppError("conflict", message);
 
+/** 415: the body is in a format no parser here reads. */
+export const unsupportedMediaType = (message: string): AppError => new AppError("unsupported_media_type", message);
+
 /** 500: our fault. The message is sent; `cause` rides on the error into the log. */
 export const internal = (message: string, cause?: unknown): AppError => new AppError("internal", message, { cause });

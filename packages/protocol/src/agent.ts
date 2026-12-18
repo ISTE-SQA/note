@@ -433,8 +433,12 @@ export const approvalRequestSchema = z.object({
      * without saying it does is not, and this is the only place the sentence could be written from.
      */
     grantsContents: z.boolean().default(false),
-    /** When it lapses unanswered, and is refused. A turn that hangs forever is worse than a no. */
-    expiresAt: z.iso.datetime()
+    /**
+     * When it lapses unanswered and is refused, or null when it waits for its answer however long that
+     * takes — every question asked in a chat (ADR 0235). A workflow's `ask` still lapses. Nothing in
+     * the shell or a plugin reads it, so a window older than the null is not misled by one.
+     */
+    expiresAt: z.iso.datetime().nullable()
 });
 
 export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;

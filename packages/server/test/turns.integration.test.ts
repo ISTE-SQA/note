@@ -541,26 +541,28 @@ describe("a question outlives the process that asked it", () => {
         expect(announced!.kind === "resumed" && announced.node.status).toBe("running");
     });
 
-    it("is refused on the asker's behalf when nobody answers, and the turn says so", async () => {
+    it("waits for its answer however long that takes, and across a restart", async () => {
+        // The reported wish (ADR 0235): "requests from agents in chats to approve should never time
+        // out (even when I only want to answer it a day later)". It used to be refused after ten
+        // minutes by the heartbeat's sweep, and the turn behind it settled as done.
         const chat = await chats.create(owner.id, {});
         await chats.update(owner.id, chat.containerId, { mode: "ask" });
-        const title = `${prefix} expired`;
-        const { turns, approvals, jobs } = instance(
-            new ScriptedProvider([
-                {
-                    calls: [
-                        {
-                            id: "call_1",
-                            name: "create_container",
-                            arguments: JSON.stringify({ parentId: rootId, type: "directory", title })
-                        }
-                    ]
-                },
-                { text: "I could not do that" }
-            ])
-        );
+        const title = `${prefix} a day later`;
+        const script: Script = [
+            {
+                calls: [
+                    {
+                        id: "call_1",
+                        name: "create_container",
+                        arguments: JSON.stringify({ parentId: rootId, type: "directory", title })
+                    }
+                ]
+            },
+            { text: "Made it" }
+        ];
+        const first = instance(new ScriptedProvider(script));
 
-        await turns.send({
+        await first.turns.send({
             userId: owner.id,
             chatId: chat.containerId,
             userNodeId: uuidv7(),
@@ -569,26 +571,51 @@ describe("a question outlives the process that asked it", () => {
             text: "make it",
             context: []
         });
-        await jobs.idle();
+        await first.jobs.idle();
 
         const [parked] = await db.select().from(chatTurns).where(eq(chatTurns.chatId, chat.containerId));
-        // Ten minutes on, without waiting ten minutes.
+        const asked = (await first.approvals.outstanding(owner.id)).find(
+            (request) => request.id === parked!.awaitingApprovalId
+        );
+        expect(asked?.expiresAt, "a chat's question has no expiry").toBeNull();
+
+        // A day on, without waiting a day: the question and the parked turn both look old.
+        const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        await db.update(agentApprovals).set({ createdAt: dayAgo }).where(eq(agentApprovals.id, asked!.id));
+        await db.update(chatTurns).set({ updatedAt: dayAgo }).where(eq(chatTurns.id, parked!.id));
+        const ticked = await first.turns.tick();
+        expect(ticked.settled, "the heartbeat does not give up on a parked turn").toBe(0);
+        const [still] = await db.select().from(chatTurns).where(eq(chatTurns.id, parked!.id));
+        expect(still?.state).toBe("awaiting");
+        expect((await first.approvals.outstanding(owner.id)).map((request) => request.id)).toContain(asked!.id);
+
+        // Answered on another instance that never saw the question: a deploy in between.
+        const second = instance(new ScriptedProvider(script.slice(1)));
+        await second.approvals.answer(owner.id, asked!.id, "approve");
+        await settled(second.jobs, chat.containerId);
+
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === title)).toHaveLength(1);
+        expect((await transcript(chat.containerId)).status).toBe("done");
+    });
+
+    it("still lapses for a workflow's question, which nobody is watching", async () => {
+        const { approvals } = instance(new ScriptedProvider([]));
+        const asked = await approvals.request({
+            userId: owner.id,
+            chatId: null,
+            tool: "workflow.ask",
+            risk: "confirm",
+            question: `${prefix} anybody there?`,
+            args: {}
+        });
+        expect(asked.expiresAt).not.toBeNull();
         await db
             .update(agentApprovals)
             .set({ expiresAt: new Date(Date.now() - 1000) })
-            .where(eq(agentApprovals.id, parked!.awaitingApprovalId!));
+            .where(eq(agentApprovals.id, asked.id));
         expect(await approvals.sweep()).toBeGreaterThan(0);
-        await settled(jobs, chat.containerId);
-
-        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
-        expect(children.items.filter((child) => child.title === title)).toHaveLength(0);
-        const node = await transcript(chat.containerId);
-        expect(node.status).toBe("done");
-        const step = node.steps.find((entry) => entry.kind === "tool");
-        expect(step).toMatchObject({ state: "error" });
-        expect((await approvals.outstanding(owner.id)).map((entry) => entry.id)).not.toContain(
-            parked!.awaitingApprovalId
-        );
+        expect((await approvals.outstanding(owner.id)).map((request) => request.id)).not.toContain(asked.id);
     });
 });
 

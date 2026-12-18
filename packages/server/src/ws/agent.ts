@@ -198,7 +198,8 @@ export class AgentHub {
      * were held in this process and a promise nobody would resolve was a leak. Since ADR 0009 the
      * turn is a job and the question is a row: closing the last window of a conversation that is
      * halfway through an answer should leave the answer to finish, and the question to be there when
-     * somebody comes back. A ten-minute expiry is what ends an unanswered one now.
+     * somebody comes back. A chat's question then waits for its answer however long that takes
+     * (ADR 0235); Stop is what ends one nobody will answer.
      */
     detach(): void {}
 

@@ -134,6 +134,13 @@
       "when": 1797287682949,
       "tag": "0018_agent_consent_per_person",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797570635310,
+      "tag": "0019_chat_approval_waits",
+      "breakpoints": true
     }
   ]
 }

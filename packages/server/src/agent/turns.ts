@@ -108,7 +108,9 @@ export class AgentTurns {
     }
 
     /**
-     * The heartbeat: expire questions nobody answered, and settle turns nothing is carrying any more.
+     * The heartbeat: expire workflow questions nobody answered, and settle turns nothing is carrying
+     * any more. A turn parked on a chat's question is `awaiting`, not `running`, so neither sweep
+     * reaches it: it waits for its answer however long that takes (ADR 0235).
      *
      * A local timer enqueuing a **keyed** job, exactly as the workflow tick is and for the same
      * reason — several instances ticking should produce one sweep rather than one each.

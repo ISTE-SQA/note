@@ -60,7 +60,7 @@ export function answerApproval(requestId: string, answer: ApprovalAnswer): void 
  * One question leaves the queue, and the conversation it stopped is told the turn is moving again.
  *
  * Both halves matter and only the first is obvious. The turn is parked on this question, so the
- * moment it is answered — here, or in another window, or by the ten-minute sweep — the transcript
+ * moment it is answered — here, in another window, or taken back by Stop — the transcript
  * should stop saying it is waiting. The server says so authoritatively a moment later with a
  * `resumed` event; this is what stands between the click and the frame.
  */

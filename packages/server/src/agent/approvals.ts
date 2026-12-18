@@ -1,5 +1,5 @@
 import { approvalAnswers, type ApprovalAnswer, type ApprovalRequest, type Risk } from "@note/protocol";
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Database } from "../db/index.js";
 import { agentApprovals, agentGrants, agentOwned, type AgentApprovalRow } from "../db/schema.js";
@@ -32,8 +32,15 @@ import type { Logger } from "../logger.js";
  * this request id and returns, and the answer brings it back.
  */
 
-/** How long a request waits before it is refused on the asker's behalf. */
-const lifetimeMs = 10 * 60 * 1000;
+/**
+ * How long a **workflow's** request waits before it is refused on the asker's behalf.
+ *
+ * A chat's question has no lifetime (ADR 0235). It is asked of somebody who may answer it the next
+ * morning, and refusing it after ten minutes threw away the turn they came back to. Whatever else ends
+ * it — an answer, Stop, the chat going — still ends it. The `ask` node keeps the lapse: a graph parked
+ * on a person is a run nobody is watching, and its history should say it was not answered.
+ */
+const workflowLifetimeMs = 10 * 60 * 1000;
 
 export interface ApprovalOutcome {
     approved: boolean;
@@ -63,6 +70,13 @@ export interface AskOptions {
 /** Told about every answer, so whoever parked on this request can be started again. */
 export type ApprovalResumer = (approval: AgentApprovalRow, outcome: ApprovalOutcome) => Promise<void>;
 
+/**
+ * Told about a request the moment it is new, or the moment it is no longer pending however that
+ * happened — answered, withdrawn or lapsed. What a workflow trigger and the notifications it made hang
+ * on (ADR 0235).
+ */
+export type ApprovalListener = (approval: AgentApprovalRow) => Promise<void>;
+
 /** The approval rows: asking, answering, outstanding requests, sticky grants and what a chat owns. See the file comment. */
 export class ApprovalService {
     constructor(
@@ -80,6 +94,8 @@ export class ApprovalService {
     onAnswered: (userId: string, requestId: string, outcome: ApprovalAnswer | "expired") => void = () => {};
 
     private readonly resumers: ApprovalResumer[] = [];
+    private readonly askedListeners: ApprovalListener[] = [];
+    private readonly closedListeners: ApprovalListener[] = [];
 
     /**
      * Registers something that may be parked on an approval.
@@ -90,6 +106,38 @@ export class ApprovalService {
      */
     onSettled(resumer: ApprovalResumer): void {
         this.resumers.push(resumer);
+    }
+
+    /**
+     * Registers something told about every request that is new: written now, not a repeat of an id
+     * that already had a row. Once per id, so a trigger fired from here fires once per question.
+     */
+    onAsked(listener: ApprovalListener): void {
+        this.askedListeners.push(listener);
+    }
+
+    /**
+     * Registers something told about every request that stops being pending — answered, withdrawn or
+     * lapsed. Unlike {@link onSettled} it hears a withdrawal, which has nobody to resume.
+     */
+    onClosed(listener: ApprovalListener): void {
+        this.closedListeners.push(listener);
+    }
+
+    /** Whether this person still has a question waiting in this conversation. */
+    async waiting(userId: string, chatId: string): Promise<boolean> {
+        const [row] = await this.db
+            .select({ id: agentApprovals.id })
+            .from(agentApprovals)
+            .where(
+                and(
+                    eq(agentApprovals.userId, userId),
+                    eq(agentApprovals.chatId, chatId),
+                    eq(agentApprovals.state, "pending")
+                )
+            )
+            .limit(1);
+        return row !== undefined;
     }
 
     /**
@@ -155,8 +203,8 @@ export class ApprovalService {
     /** Asks. The row is the question; the caller parks on the id this answers with. */
     async request(options: AskOptions): Promise<ApprovalRequest> {
         const id = options.id ?? uuidv7();
-        const expiresAt = new Date(Date.now() + lifetimeMs);
-        await this.db
+        const expiresAt = options.chatId ? null : new Date(Date.now() + workflowLifetimeMs);
+        const [inserted] = await this.db
             .insert(agentApprovals)
             .values({
                 id,
@@ -169,7 +217,8 @@ export class ApprovalService {
                 grantsContents: options.grantsContents ?? false,
                 expiresAt
             })
-            .onConflictDoNothing();
+            .onConflictDoNothing()
+            .returning();
         const request = describe({
             id,
             chatId: options.chatId,
@@ -181,6 +230,9 @@ export class ApprovalService {
             expiresAt
         });
         this.onRequested(options.userId, request);
+        if (inserted) {
+            await this.tell(this.askedListeners, inserted);
+        }
         return request;
     }
 
@@ -189,8 +241,15 @@ export class ApprovalService {
         const rows = await this.db
             .select()
             .from(agentApprovals)
-            .where(and(eq(agentApprovals.userId, userId), eq(agentApprovals.state, "pending")));
-        return rows.filter((row) => row.expiresAt.getTime() > Date.now()).map((row) => describe(row));
+            .where(
+                and(
+                    eq(agentApprovals.userId, userId),
+                    eq(agentApprovals.state, "pending"),
+                    // A chat's question has no expiry and is outstanding until it is answered.
+                    or(isNull(agentApprovals.expiresAt), gt(agentApprovals.expiresAt, new Date()))
+                )
+            );
+        return rows.map((row) => describe(row));
     }
 
     /** How a parked caller learns what it was told, on the round that resumes it. */
@@ -246,6 +305,7 @@ export class ApprovalService {
 
         this.onAnswered(userId, requestId, answer);
         await this.resume(row, outcomeFor(row));
+        await this.tell(this.closedListeners, row);
     }
 
     /**
@@ -264,15 +324,17 @@ export class ApprovalService {
             .returning();
         if (row) {
             this.onAnswered(row.userId, row.id, "expired");
+            await this.tell(this.closedListeners, row);
         }
     }
 
     /**
-     * Refuses everything that has been waiting too long.
+     * Refuses every workflow question that has been waiting too long.
      *
-     * Ten minutes, and then it comes back as a rejection with a different sentence. The turn or the
-     * run that was parked on it is started again and says what is still waiting — which is a far
-     * better outcome than a conversation that is quietly stuck for ever.
+     * Ten minutes, and then it comes back as a rejection with a different sentence; the run that was
+     * parked on it is started again and its history says nobody answered. A chat's question has no
+     * `expires_at` and is never reached here (ADR 0235): the person it was put to answers it when they
+     * come back, and Stop is how they say they will not.
      *
      * Called from the heartbeat rather than from a per-request timer: a timer dies with the process,
      * and the request no longer does.
@@ -286,8 +348,20 @@ export class ApprovalService {
         for (const row of expired) {
             this.onAnswered(row.userId, row.id, "expired");
             await this.resume(row, outcomeFor(row));
+            await this.tell(this.closedListeners, row);
         }
         return expired.length;
+    }
+
+    /** Hands a row to each listener; one that throws is logged and does not stop the others. */
+    private async tell(listeners: readonly ApprovalListener[], row: AgentApprovalRow): Promise<void> {
+        for (const listener of listeners) {
+            try {
+                await listener(row);
+            } catch (error) {
+                this.log.error({ err: error, approvalId: row.id }, "an approval listener failed");
+            }
+        }
     }
 
     private async resume(row: AgentApprovalRow, outcome: ApprovalOutcome): Promise<void> {
@@ -310,7 +384,7 @@ function describe(row: {
     question: string;
     args: Record<string, unknown>;
     grantsContents: boolean;
-    expiresAt: Date;
+    expiresAt: Date | null;
 }): ApprovalRequest {
     return {
         id: row.id,
@@ -323,7 +397,7 @@ function describe(row: {
         // The one place the two classes differ in what the person is offered. A "stop asking" that
         // reached a `confirm` operation would erase the class in a single click.
         stickable: row.risk === "write",
-        expiresAt: row.expiresAt.toISOString()
+        expiresAt: row.expiresAt?.toISOString() ?? null
     };
 }
 

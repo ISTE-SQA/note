@@ -1431,8 +1431,12 @@ export const agentApprovals = pgTable(
         state: approvalState("state").notNull().default("pending"),
         /** True when the person also said "stop asking about this here" (`write` only). */
         sticky: boolean("sticky").notNull().default(false),
-        /** When the question is presumed refused on the asker's behalf. */
-        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        /**
+         * When the question is presumed refused on the asker's behalf. Null for a chat's question,
+         * which waits until somebody answers it or the turn is stopped (ADR 0235); a workflow's `ask`
+         * still lapses.
+         */
+        expiresAt: timestamp("expires_at", { withTimezone: true }),
         answeredAt: timestamp("answered_at", { withTimezone: true }),
         createdAt,
         updatedAt

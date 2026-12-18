@@ -87,3 +87,8 @@ non-root with a read-only root (L47).
 - 2026-12-03: `plugin-origin` is gone; every first-party plugin is an image of its own, sixteen in all
   (ADR 0233).
 - 2026-12-15: Tags must be on `main`; images pinned by digest and attested; per-component NetworkPolicies; Redis and RustFS non-root (security review 2026-12-14).
+- 2026-12-18: `Chart.yaml`'s `version` and `appVersion` are the tag's alone. They were bumped by hand
+  in the release commit as well, which drifted at once: five releases ran with `1.0.55` committed, so
+  `helm list` named a version that was never built while the published chart was stamped correctly.
+  Committed as `0.0.0` now, which makes a checkout deployed without `image.tag` fail on a tag that
+  does not exist rather than quietly name another release.

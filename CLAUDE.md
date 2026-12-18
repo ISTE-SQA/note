@@ -464,10 +464,11 @@ release tag** (`v1.2.3`, or a GitHub release that creates one) and publishes the
 registry as `ghcr.io/iste-sqa/note/<image>:<tag>`, then publishes the Helm chart in `charts/note` beside
 them as `oci://ghcr.io/iste-sqa/note/charts/note`, versioned as the tag, so the published chart deploys
 exactly those images (`image.tag` overrides it). So a change reaches a cluster by being tagged, and
-`git tag -a v1.2.3 && git push --tags` is the release, never a `git push` on its own. Bump `version`
-and `appVersion` in `charts/note/Chart.yaml` in the release commit, so a checkout deploys the release
-it is at. `scripts/check-chart.sh` (in `check.yml`) checks the chart against the images, and that every
-plugin is installed from a Service the chart has.
+`git tag -a v1.2.3 && git push --tags` is the release, never a `git push` on its own. **Do not touch
+`version` or `appVersion` in `charts/note/Chart.yaml`**: the workflow sets both from the tag and
+checks that it did, so the committed `0.0.0` is a placeholder and deploying a checkout means naming
+the release (`--set image.tag=v1.2.3`). `scripts/check-chart.sh` (in `check.yml`) checks the chart
+against the images, and that every plugin is installed from a Service the chart has.
 
 The workflow runs `scripts/release-images.sh`, which builds every image, checks that each one is
 usable, and pushes only once all of them are. Run by hand without `--push` it is the same build and the

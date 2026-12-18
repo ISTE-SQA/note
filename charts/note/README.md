@@ -6,7 +6,7 @@ RustFS beside them, published through the Gateway API. It replaces the OpenTofu 
 lived in Note's `infra/tofu` until 2026-12-02 and keeps its resource names, behaviour and safeguards.
 
 ```
-Chart.yaml               version and appVersion: the Note release the chart was published with
+Chart.yaml               version and appVersion: written from the tag by the release workflow
 values.yaml              every input, documented inline
 values.schema.json       types, enums and the checks that used to be tofu validations
 files/wait-for.mjs       the init-container script that orders the bootstrap
@@ -147,7 +147,7 @@ to its entryPoints by port; on 80 the Gateway is never Accepted). Elsewhere 80/4
 3. **Install**, from the published chart or a checkout:
 
    ```sh
-   helm install note oci://ghcr.io/iste-sqa/note/charts/note --version 1.0.55 -n note -f values.yaml
+   helm install note oci://ghcr.io/iste-sqa/note/charts/note --version 1.2.3 -n note -f values.yaml
    # or: helm install note charts/note -n note -f values.yaml
    kubectl -n note get jobs,pods -w
    ```
@@ -354,11 +354,11 @@ The chart's `appVersion` is the Note release it deploys by default; `image.tag` 
 every image at once:
 
 ```sh
-helm upgrade note oci://ghcr.io/iste-sqa/note/charts/note --version 1.0.55 -n note --reuse-values \
-  --set image.tag=v1.0.56
+helm upgrade note oci://ghcr.io/iste-sqa/note/charts/note --version 1.2.4 -n note --reuse-values \
+  --set image.tag=v1.2.4
 ```
 
-or take the chart of the new release (`--version 1.0.56`), which carries the new `appVersion` and
+or take the chart of the new release (`--version 1.2.4`), which carries the new `appVersion` and
 that release's digests. Prefer the second: `image.tag` naming another release deploys by tag, since
 the digests in `image.digests` belong to the chart's own release and are dropped for an image that
 runs any other. Tags are exactly the git tag, leading `v` included. Rolling back is
@@ -597,6 +597,8 @@ docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 template note charts
   -f charts/note/ci/all-features-values.yaml
 ```
 
-Releasing it needs nothing of its own: the release workflow packages it with the tag's version. Bump
-`version` and `appVersion` in `Chart.yaml` in the release commit as well, so that a checkout's
-default is the release it is at.
+Releasing it needs nothing of its own, and **nothing in `Chart.yaml` is edited for a release**: the
+workflow rewrites `version` and `appVersion` from the tag in the copy it packages, and refuses to
+publish if that did not take. The committed `0.0.0` is a placeholder, so a checkout installed without
+`image.tag` asks for `:v0.0.0` and fails to pull — which is the honest answer for a tree that is not a
+release. Name the release to deploy one from a checkout (`--set image.tag=v1.2.3`).

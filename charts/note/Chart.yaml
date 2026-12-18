@@ -4,13 +4,18 @@ description: >-
   Note — the collaborative workspace platform: API server, shell, export renderer and its plugins,
   each serving its own bundle, with CloudNativePG, Redis and RustFS beside them.
 type: application
-# Released with Note: a tag `v1.2.3` publishes the images and this chart as version 1.2.3 with
-# appVersion v1.2.3 (.github/workflows/release.yml), whatever these two lines say. Bump them in the
-# release commit too, so a checkout deploys the release it is at.
-version: 1.0.55
-# The Note release the chart deploys by default. Images are tagged exactly as the git tag reads,
-# leading `v` included; `image.tag` overrides it.
-appVersion: "v1.0.55"
+# **Set by the tag, and only by the tag.** A tag `v1.2.3` publishes the images and this chart as
+# version 1.2.3 with appVersion v1.2.3: `.github/workflows/release.yml` rewrites both lines in the
+# copy it packages and refuses to publish if that did not take. So these two are placeholders, and
+# they are 0.0.0 rather than the last release on purpose — a number that looks like a release is one
+# somebody keeps in step by hand, and five releases running it named a version that was never built.
+#
+# What that costs: `helm install charts/note` from a checkout, with no `image.tag`, asks for images
+# at `:v0.0.0` and fails to pull. That is the intended answer — a checkout is not a release and has
+# no images of its own — and naming the release (`--set image.tag=v1.2.3`) is how a checkout deploys
+# one. The published chart needs nothing: its appVersion is the release it came from.
+version: 0.0.0
+appVersion: "v0.0.0"
 home: https://github.com/iste-sqa/note
 sources:
   - https://github.com/iste-sqa/note

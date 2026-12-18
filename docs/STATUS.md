@@ -2,6 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-18 — v0.99.8 on cluster4, desktop 1.0.43 and Android 1.0.25 published, and an installer
+can no longer be built for no server at all.**
+
+The deploy was a merge: v0.99.8 was already tagged and released, so the GitOps change was
+`image.tag` and the `OCIRepository` tag raised together (!466). Verified through the public address
+— `/api/health` and the shell 200, **26 of 26 plugin assets 200**, 22 pods Running with zero
+restarts, five bootstrap Jobs Complete — and the bodiless `POST /api/auth/refresh` still answers 401,
+which is the fix the apps were waiting on.
+
+**Both artefacts are published and verified by bytes**, not by the command exiting:
+
+| Platform | Version | Size = row  | sha512 prefix              | Contract |
+| :------- | :------ | :---------- | :------------------------- | :------- |
+| win-x64  | 1.0.43  | 140,681,676 | `9cHNcjA75yip5K+lou9loQP0` | 5        |
+| android  | 1.0.25  | 99,094,024  | `qrLb8F8qopgIBORJXkU6nrug` | 5        |
+
+The APK's v2 signing certificate is unchanged from 1.0.24
+(`3fd7b2b1dda46a98d9d6a806a41bf2deec177992db1af2bfaf49de56bc10b8a6`), so it installs over the copy on
+a phone instead of asking for an uninstall.
+
+**The first installer of 1.0.43 had no server baked in, and that is now impossible to do by
+accident.** `--server` defaulted to `process.env.PUBLIC_ORIGIN` and, when that was unset, to an empty
+address — a default nobody chooses. `PUBLIC_ORIGIN` lives in `.env`, npm does not load it, and this
+checkout has no `.env` at all, so the first-run page shipped blank with one line of build output to
+say so. `scripts/build-desktop.mjs` now reads `.env` as well as the environment, and **refuses to
+build** when there is no address, unless `--server ""` asks for an installer that prompts. The
+corrected installer was rebuilt and republished over the blank one — a republish replaces the
+`desktop_release` row rather than adding a second, so the download page and the updater both pick it
+up without a version bump.
+
+Three things worth carrying:
+
+- **`pkill -f build-desktop.mjs` does not stop the build.** It kills the Node wrapper; the Docker
+  build it started carries on and finishes, writing its artefacts as though nothing happened. That
+  session reported a build as stopped that had in fact succeeded — and the successful artefact was
+  the one wanted. `docker stop` on the build container, or `docker buildx` cancellation, is what
+  actually stops it.
+- **A reboot leaves Docker re-pulling the desktop image's base layers**, about 1.1 GB, which on this
+  connection is twenty minutes before the build starts.
+- **Publishing from this workstation still needs the `@note/protocol` shim** (§5: npm must not run
+  here, so there is no `node_modules`). Created, used, deleted each time; it is gitignored.
+
 **2026-12-18 — chat approvals wait, the chart's last gaps, and both Playwright side suites run.**
 Nothing here is released or deployed; all of it is on `main` locally.
 

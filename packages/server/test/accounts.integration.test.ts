@@ -52,6 +52,22 @@ let lastCall: Forwarded | undefined;
  */
 const callsByAction = new Map<string, Forwarded>();
 
+/**
+ * Every call the fake service saw, in order, never cleared.
+ *
+ * For the one claim neither slot above can settle: that a `container.toText` was not forwarded. The
+ * indexer sends exactly that action to this service for every container the suite creates, so "no
+ * call named it" fails whenever one lands during the test, which CI saw on 2026-12-18. A test that
+ * needs this puts a marker of its own in the payload, which the route forwards unchanged and the
+ * indexer never sends, and asks whether the marker arrived: {@link neverReached}.
+ */
+const everyCall: Forwarded[] = [];
+
+/** That no call carrying `marker` anywhere in its body reached the plugin's service. */
+function neverReached(marker: string): void {
+    expect(everyCall.filter((call) => JSON.stringify(call.body).includes(marker))).toEqual([]);
+}
+
 function forwarded(action: string): Forwarded | undefined {
     return callsByAction.get(action);
 }
@@ -140,6 +156,7 @@ beforeAll(async () => {
                 authorization: request.headers.authorization
             };
             callsByAction.set((lastCall.body as { action?: string }).action ?? "", lastCall);
+            everyCall.push(lastCall);
             if (backendFails) {
                 response.writeHead(500, { "content-type": "application/json" });
                 response.end(JSON.stringify({ error: "nope" }));
@@ -1302,16 +1319,17 @@ describe("calling a plugin service", () => {
         const { accountId } = await makeAccount();
         await serviceToken();
         for (const action of ["container.toText", "container.search", "container.mirror", "container.export"]) {
-            lastCall = undefined;
-            callsByAction.clear();
+            // Not `neverForwarded(action)`: the indexer sends its own `container.toText` for the
+            // account just made, and may do so right now. Only this request carries the marker.
+            const marker = `refused-${action}-${uuidv7()}`;
             const refused = await app.server.inject({
                 method: "POST",
                 url: `/api/plugins/${pluginId}/rpc`,
                 headers: auth(owner.token),
-                payload: { containerId: accountId, action, payload: { query: "x" } }
+                payload: { containerId: accountId, action, payload: { query: marker } }
             });
             expect(refused.statusCode).toBe(403);
-            neverForwarded(action);
+            neverReached(marker);
         }
     });
 

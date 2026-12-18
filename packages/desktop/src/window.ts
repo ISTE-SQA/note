@@ -1,4 +1,11 @@
-import { BrowserWindow, Menu, screen, shell as electronShell, type BrowserWindowConstructorOptions } from "electron";
+import {
+    app,
+    BrowserWindow,
+    Menu,
+    screen,
+    shell as electronShell,
+    type BrowserWindowConstructorOptions
+} from "electron";
 import { join } from "node:path";
 import { launchHeader } from "./origin.js";
 import type { WindowBounds } from "./session.js";
@@ -212,8 +219,24 @@ function constructWindow(options: WindowOptions): BrowserWindow {
         : new BrowserWindow({
               ...common,
               titleBarStyle: "hidden",
-              titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: options.titleBarHeight }
+              ...(drawsWindowControls() && {
+                  titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: options.titleBarHeight }
+              })
           });
+}
+
+/**
+ * Whether the window-controls overlay is drawn: everywhere but Chromium's headless backend, which is
+ * how `e2e-desktop` launches the app and never how a person does.
+ *
+ * There the overlay has no frame to draw its buttons into, and Electron crashes on it (45.2.3): a
+ * `new BrowserWindow` with a `titleBarOverlay` under `--ozone-platform=headless` segfaults the main
+ * process before the first frame, which is why every `test:desktop` spec failed at `firstWindow()` on
+ * a box with no display. With no screen there are no buttons to press, so the window is built without
+ * them, and `setTitleBarOverlay` (the shell's theme) is not called on it either.
+ */
+export function drawsWindowControls(): boolean {
+    return !(process.platform === "linux" && app.commandLine.getSwitchValue("ozone-platform") === "headless");
 }
 
 /**

@@ -33,7 +33,7 @@ import {
 import { Updater } from "./updater.js";
 import { activationId, appUserModelId, NativeNotifications, toastActivatorClsid } from "./notifications.js";
 import { Downloads, extensionOf, type DownloadCommand } from "./downloads.js";
-import { createWindow, preloadPath } from "./window.js";
+import { createWindow, drawsWindowControls, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
 import type { WindowBounds } from "./session.js";
 import { systemClock } from "./clock.js";
@@ -705,7 +705,7 @@ function registerAppHandlers(): void {
         // system appearance, and there is nothing to set. The buttons of the window whose shell said
         // so: each window has its own shell, and they change theme one at a time.
         const window = BrowserWindow.fromWebContents(event.sender);
-        if (process.platform === "darwin" || !window || window.isDestroyed()) {
+        if (process.platform === "darwin" || !window || window.isDestroyed() || !drawsWindowControls()) {
             return;
         }
         window.setTitleBarOverlay({

@@ -7,7 +7,7 @@ import { WorkflowSubscriptions } from "./subscriptions.js";
 import { buildRegistry } from "../agent/operations/index.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
-import { containers } from "../db/schema.js";
+import { containers, type AgentApprovalRow } from "../db/schema.js";
 import { startTick } from "../jobs/queue.js";
 import { sql } from "drizzle-orm";
 
@@ -34,6 +34,9 @@ export { registerWorkflowRoutes } from "./routes.js";
  * every create, edit, move and restore already passes.
  *
  * **A finished run fires `workflow.finished`**, which is how one graph chains onto the next.
+ *
+ * **A question in a chat fires `agent.approvalRequested`**, and its end reads what that set off
+ * (ADR 0235).
  */
 export interface WorkflowsDeps extends WorkflowRunnerDeps {
     acl: AclService;
@@ -65,6 +68,24 @@ export class Workflows {
         deps.approvals.onSettled(async (approval) => {
             await this.runner.onApprovalAnswered(approval.id);
         });
+        // A question in a chat is a trigger, and once it is no longer waiting what it set off is read.
+        deps.approvals.onAsked((approval) => this.subscriptions.onApprovalRequested(approval));
+        deps.approvals.onClosed((approval) => this.onApprovalClosed(approval));
+    }
+
+    /**
+     * A question in a chat stopped waiting — answered, withdrawn by Stop, or gone with its turn — so
+     * the notifications a workflow made about that chat since it was asked are read (ADR 0235). Not
+     * while the same person still has another question waiting there: that one is still news.
+     *
+     * Read rather than deleted: the person built the workflow to be told, and the centre's history
+     * of what the assistant asked is theirs to clear.
+     */
+    private async onApprovalClosed(approval: AgentApprovalRow): Promise<void> {
+        if (!approval.chatId || (await this.deps.approvals.waiting(approval.userId, approval.chatId))) {
+            return;
+        }
+        await this.deps.notifications.readAbout(approval.userId, approval.chatId, approval.createdAt);
     }
 
     /** What the node picker may offer, right now. Also the editor's and the runner's context. */

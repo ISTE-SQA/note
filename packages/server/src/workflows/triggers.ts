@@ -46,13 +46,19 @@ const container = (label: string): WorkflowPort => ({
 
 const text = (id: string, label: string): WorkflowPort => ({ id, label, type: "text", required: false });
 
+/**
+ * A configuration field that holds one container, picked in the form's container picker. Every
+ * platform trigger's "This container", "Inside" and "Workflow" is one.
+ */
+function containerField(title: string, description: string): Record<string, unknown> {
+    return { type: "string", title, description, "x-note-container": true };
+}
+
 /** The optional container a manual or scheduled run is about, as its configuration form asks for it. */
-const runContainerField = {
-    type: "string",
-    title: "Container",
-    description: "Handed to the graph as the container this run is about. Optional.",
-    "x-note-container": true
-};
+const runContainerField = containerField(
+    "Container",
+    "Handed to the graph as the container this run is about. Optional."
+);
 
 /**
  * The platform's own triggers.
@@ -127,12 +133,7 @@ export const platformTriggers: TriggerDefinition[] = [
                     title: "Of type",
                     description: "A container type, e.g. document. Any if blank."
                 },
-                parentId: {
-                    type: "string",
-                    title: "Inside",
-                    description: "Only containers created under this one, at any depth.",
-                    "x-note-container": true
-                }
+                parentId: containerField("Inside", "Only containers created under this one, at any depth.")
             }
         },
         outputs: [container("Container"), text("title", "Title"), text("type", "Type")],
@@ -147,19 +148,12 @@ export const platformTriggers: TriggerDefinition[] = [
         configSchema: {
             type: "object",
             properties: {
-                containerId: {
-                    type: "string",
-                    title: "This container",
-                    description: "One specific container. Leave blank to watch a type or a folder instead.",
-                    "x-note-container": true
-                },
+                containerId: containerField(
+                    "This container",
+                    "One specific container. Leave blank to watch a type or a folder instead."
+                ),
                 type: { type: "string", title: "Of type", description: "A container type. Any if blank." },
-                parentId: {
-                    type: "string",
-                    title: "Inside",
-                    description: "Only containers under this one, at any depth.",
-                    "x-note-container": true
-                },
+                parentId: containerField("Inside", "Only containers under this one, at any depth."),
                 change: {
                     type: "string",
                     title: "Kind of change",
@@ -196,12 +190,7 @@ export const platformTriggers: TriggerDefinition[] = [
         configSchema: {
             type: "object",
             properties: {
-                workflowId: {
-                    type: "string",
-                    title: "Workflow",
-                    description: "Which workflow's runs to watch. Any if blank.",
-                    "x-note-container": true
-                },
+                workflowId: containerField("Workflow", "Which workflow's runs to watch. Any if blank."),
                 state: {
                     type: "string",
                     title: "Ended",
@@ -214,6 +203,37 @@ export const platformTriggers: TriggerDefinition[] = [
             { id: "container", label: "Workflow", type: "container", required: false },
             text("state", "State"),
             text("runId", "Run")
+        ],
+        external: false
+    },
+    {
+        /**
+         * The assistant stopped in a chat to ask the person something (ADR 0235).
+         *
+         * An event about the **chat**, not a container of its own: the question is a row on the
+         * parked turn's rail, and the conversation is what a person opens to answer it. So `container`
+         * is the chat, and a `notify` step wired to it with "Mark read when opened" is read the moment
+         * that chat is in front, exactly as a RocketChat message is read in its room. Delivered to the
+         * one person the question is put to, so in a shared chat nobody else's workflow hears it.
+         */
+        id: "agent.approvalRequested",
+        label: "Assistant asks for approval",
+        description: "Starts when the assistant stops in one of your chats to ask you before it acts.",
+        icon: "shield-alert",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            properties: {
+                containerId: containerField("In this chat", "One specific conversation. Any of yours if blank."),
+                parentId: containerField("Inside", "Only chats under this folder, at any depth.")
+            }
+        },
+        outputs: [
+            container("Chat"),
+            text("title", "Chat title"),
+            text("question", "Question"),
+            text("tool", "Operation"),
+            text("risk", "Risk")
         ],
         external: false
     }

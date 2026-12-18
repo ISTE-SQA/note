@@ -6,7 +6,7 @@ import type { StartOptions, WorkflowRunner } from "./runner.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
 import type { Database, Transaction } from "../db/index.js";
-import { containers, workflowTriggerDeliveries, workflowTriggers } from "../db/schema.js";
+import { containers, workflowTriggerDeliveries, workflowTriggers, type AgentApprovalRow } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 
@@ -343,6 +343,41 @@ export class WorkflowSubscriptions {
         });
     }
 
+    /**
+     * The assistant stopped in a chat to ask somebody, so `agent.approvalRequested` fires (ADR 0235).
+     *
+     * Addressed to the person the question is put to and to nobody else, which in a shared chat is
+     * what keeps a colleague's workflow from hearing your questions. The chat is the container, so
+     * the enabler's `view` on it is checked like any other, and the approval's id is the delivery key:
+     * one question, one run per workflow. A workflow's own `ask` has no chat and fires nothing here —
+     * it is a question somebody drew, already shown in the shell's dialog.
+     */
+    async onApprovalRequested(approval: ApprovalRow): Promise<void> {
+        if (!approval.chatId) {
+            return;
+        }
+        const [chat] = await this.deps.db
+            .select({ title: containers.title })
+            .from(containers)
+            .where(eq(containers.id, approval.chatId))
+            .limit(1);
+        await this.deliver({
+            triggerId: "agent.approvalRequested",
+            userId: approval.userId,
+            containerId: approval.chatId,
+            payload: {
+                title: chat?.title ?? "",
+                question: approval.question,
+                tool: approval.tool,
+                risk: approval.risk
+            },
+            dedupeKey: `approval-${approval.id}`
+        }).catch((error: unknown) => {
+            this.deps.log.error({ err: error }, "an approval trigger could not be delivered");
+            return 0;
+        });
+    }
+
     // --- the periodic sweep -----------------------------------------------------------------------
 
     /**
@@ -421,6 +456,9 @@ export class WorkflowSubscriptions {
         return definition?.external ? definition : undefined;
     }
 }
+
+/** What {@link WorkflowSubscriptions.onApprovalRequested} reads of an `agent_approval` row. */
+type ApprovalRow = Pick<AgentApprovalRow, "id" | "userId" | "chatId" | "tool" | "risk" | "question">;
 
 /** One `workflow_trigger` row as written: a trigger node of a live, enabled workflow. */
 interface SubscriptionRow {

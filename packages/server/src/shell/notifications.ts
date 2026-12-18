@@ -6,7 +6,7 @@ import {
     type NotificationMute,
     type NotificationSource
 } from "@note/protocol";
-import { and, count, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { AclService } from "../containers/acl.js";
 import type { Database, Queryable } from "../db/index.js";
@@ -168,6 +168,37 @@ export class NotificationService {
         // exists, and one redundant frame is cheaper than a client that has to guess.
         this.onRead?.({ userId, ids: request.ids ?? [], all: request.all === true, unreadCount: unread });
         return unread;
+    }
+
+    /**
+     * Marks read this person's unread notifications about one container that arrived at or after
+     * `since`, and answers how many. Pushed like any read, so every window, toast and phone shade
+     * entry follows.
+     *
+     * For what the platform knows has been dealt with without the person looking: a question in a
+     * chat that was answered, withdrawn or stopped is no longer anything to be told about
+     * (ADR 0235). A notification is not linked to the run that made it, so "about this chat, since
+     * the question was asked" is the closest the rows can say; the caller narrows the moment.
+     */
+    async readAbout(userId: string, containerId: string, since: Date): Promise<number> {
+        const now = new Date();
+        const read = await this.db
+            .update(notifications)
+            .set({ readAt: now, updatedAt: now })
+            .where(
+                and(
+                    eq(notifications.userId, userId),
+                    eq(notifications.containerId, containerId),
+                    gte(notifications.createdAt, since),
+                    isNull(notifications.readAt)
+                )
+            )
+            .returning({ id: notifications.id });
+        if (read.length > 0) {
+            const unread = await this.unreadCount(userId);
+            this.onRead?.({ userId, ids: read.map((row) => row.id), all: false, unreadCount: unread });
+        }
+        return read.length;
     }
 
     async remove(userId: string, id: string): Promise<number> {

@@ -651,6 +651,17 @@
                 "maxConnections": {
                     "type": ["string", "integer"]
                 },
+                "resources": {
+                    "type": "object",
+                    "properties": {
+                        "requests": {
+                            "type": "object"
+                        },
+                        "limits": {
+                            "type": "object"
+                        }
+                    }
+                },
                 "keep": {
                     "type": "boolean"
                 }

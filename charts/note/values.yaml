@@ -279,6 +279,13 @@ postgres:
   # `helm.sh/resource-policy: keep`: an uninstall leaves the Cluster, and with it the data volumes,
   # alone. Deleting the Cluster deletes its PVCs.
   keep: true
+  # What each instance asks for and may use. Empty is CloudNativePG's own answer, which is nothing:
+  # the pods are then BestEffort, the first thing a kubelet evicts when its node runs short of
+  # memory — a database being the worst candidate for that, and `nodeSelector`/`tolerations` above
+  # not reaching these pods (they are the operator's), so a request is also the only placement lever
+  # they have. Set both on a cluster that is anywhere near committed. CloudNativePG reads the memory
+  # limit when it sizes shared buffers, so a limit here is a tuning decision as well as a cap.
+  resources: {}
 
 # Used when postgres.enabled is false: a Secret holding a PostgreSQL connection URL.
 externalDatabase:

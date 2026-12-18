@@ -26,6 +26,10 @@ spec:
       encoding: UTF8
       localeProvider: {{ .Values.postgres.localeProvider | quote }}
       icuLocale: {{ .Values.postgres.icuLocale | quote }}
+  {{- with .Values.postgres.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   storage:
     size: {{ .Values.postgres.storageSize | quote }}
     {{- with .Values.storageClassName }}

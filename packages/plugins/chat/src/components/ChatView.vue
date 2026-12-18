@@ -14,7 +14,7 @@ import { platform } from "../lib/context.js";
 import type { ViewStateApi } from "@note/plugin-api";
 import { MarkdownView } from "@note/editor-document/render";
 import { ChevronDown, Clock, GitBranch } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
  * One conversation, whole: the timeline and the composer.
@@ -164,6 +164,33 @@ watch(
     { deep: true, flush: "post" }
 );
 
+/**
+ * Follows the transcript growing for reasons `turns` does not see — still only while the reader is at
+ * the end.
+ *
+ * Reported as "a request is only half scrolled into view". A turn says it parked, which scrolls, and
+ * its question arrives a moment later on a frame of its own (or from the refetch), replacing one
+ * line of "Waiting for you to answer" with a card three times as tall. Nothing in `turns` changed,
+ * so nothing scrolled, and the buttons were below the fold. A message body loaded after the first
+ * draw, a code block highlighted late and the composer growing do the same. So the content and the
+ * viewport are watched for size rather than every source of height being listed here.
+ */
+const content = useTemplateRef<HTMLElement>("content");
+const resized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => scrollToEnd());
+watch([content, viewport], (now, before) => {
+    for (const element of before ?? []) {
+        if (element) {
+            resized?.unobserve(element);
+        }
+    }
+    for (const element of now) {
+        if (element) {
+            resized?.observe(element);
+        }
+    }
+});
+onBeforeUnmount(() => resized?.disconnect());
+
 function focusComposer(): void {
     composer.value?.focus();
 }
@@ -197,7 +224,7 @@ defineExpose({ focusComposer });
             <ScrollArea class="h-full" @scroll.capture="onScroll">
                 <!-- No strip reserved for the toolbar: it is a row above this scroller now
                      (`ChatToolbar`), because a reserve made of padding scrolls away with the messages. -->
-                <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-3">
+                <div ref="content" class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-3">
                     <template v-if="session.loading.value && session.turns.value.length === 0">
                         <Skeleton class="h-8 w-2/3 self-end" />
                         <Skeleton class="h-24 w-full" />

@@ -35,12 +35,19 @@ COPY . .
 RUN npm ci --no-audit --no-fund
 
 # ---------------------------------------------------------------------------------------------
-# check — the three static gates. Separate RUN lines so a failure names itself.
+# check — the five static gates, the same ones `check.yml`'s static job runs. Separate RUN lines so a
+# failure names itself.
 # ---------------------------------------------------------------------------------------------
+# `dupes:check` and `unused` were missing here until 2026-12-18, and a commit that passed this gate
+# failed CI on the first of them: the gate was a subset of `npm run check` without saying which part
+# it left out. knip needs the workspace built, which `typecheck` above has already done in this layer
+# (`tsc -b tsconfig.build.json`), so both cost seconds.
 FROM deps AS check
 RUN npm run typecheck
 RUN npm run lint:check
 RUN npm run format:check
+RUN npm run dupes:check
+RUN npm run unused
 
 # ---------------------------------------------------------------------------------------------
 # test — the unit suites, on top of the static gates.

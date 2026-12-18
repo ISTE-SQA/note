@@ -202,7 +202,8 @@ Environment: copy `.env.example` to `.env`. The server refuses to start with a m
 
 ### None of that runs on the Windows workstation — the gate is a container (2026-09-18)
 
-`scripts/check-in-docker.sh` is how the gate runs, and `--test` adds the unit suites:
+`scripts/check-in-docker.sh` is how the gate runs — typecheck, lint, format, `dupes:check` and
+`unused`, which is exactly `check.yml`'s static job — and `--test` adds the unit suites:
 
 ```
 scripts/check-in-docker.sh           # typecheck, lint:check, format:check, in a container
@@ -224,6 +225,10 @@ to run.
 What the container gate does **not** cover, and where those still live: `test:e2e`, `test:desktop`
 and `test:offline` need a browser and a running stack, and `deps:audit` verifies a constraint on
 _resolution_ that a `npm ci` from a committed lockfile never exercises. §6 is unchanged for them.
+
+It did not cover `dupes:check` or `unused` either, until a commit that passed it failed CI on the
+first of them (2026-12-18). A gate that is a subset of the real one is worse than no gate, because it
+is trusted: both now run in the container, and the three lines it printed are five.
 
 **`--test` cannot go green, and that is the container and not the tree** (2026-10-06). About thirty
 `packages/server/test/*.integration.test.ts` files open a real Postgres — `createUser` is an

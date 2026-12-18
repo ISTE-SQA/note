@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { distDir, flag, repoRoot, runOrExit } from "./build-context.mjs";
 
 /**
  * Builds the Windows installer in a container, so a machine with only Docker can produce one.
@@ -27,14 +26,7 @@ import { dirname, join, resolve } from "node:path";
  * too, and a build with no address at all **stops** -- unless `--server ""` says to leave it out,
  * which is now the only way to get an installer that asks.
  */
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const out = resolve(root, "dist", "desktop");
 
-const args = process.argv.slice(2);
-function flag(name) {
-    const at = args.indexOf(name);
-    return at === -1 ? undefined : (args[at + 1] ?? "");
-}
 /**
  * `PUBLIC_ORIGIN` as this checkout knows it: from the environment if it is there, otherwise out of
  * `.env`, which is where `.env.example` tells an operator to put it and which npm does not load.
@@ -44,7 +36,7 @@ function publicOrigin() {
         return { value: process.env.PUBLIC_ORIGIN, from: "the environment" };
     }
     try {
-        const line = /^ *PUBLIC_ORIGIN *= *(.*)$/m.exec(readFileSync(resolve(root, ".env"), "utf8"));
+        const line = /^ *PUBLIC_ORIGIN *= *(.*)$/m.exec(readFileSync(resolve(repoRoot, ".env"), "utf8"));
         const value = line?.[1]?.trim().replace(/^["']|["']$/g, "");
         return value ? { value, from: ".env" } : { value: "", from: ".env" };
     } catch {
@@ -91,14 +83,7 @@ if (server) {
     }
 }
 
-mkdirSync(out, { recursive: true });
-
-const run = (command, args) => {
-    const result = spawnSync(command, args, { cwd: root, stdio: "inherit" });
-    if (result.status !== 0) {
-        process.exit(result.status ?? 1);
-    }
-};
+const out = distDir("desktop");
 
 /**
  * One command, and the artefacts land on the host directly.
@@ -111,7 +96,7 @@ const run = (command, args) => {
  * ends the root-owned-output problem, because nothing runs as root: the files arrive owned by
  * whoever ran the build, rather than as a `dist/desktop` the next build cannot delete.
  */
-run("docker", [
+runOrExit("docker", [
     "build",
     "-f",
     "infra/docker/Dockerfile.desktop",

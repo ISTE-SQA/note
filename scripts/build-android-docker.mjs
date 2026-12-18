@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join, resolve } from "node:path";
+import { copyFileSync, existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { args, distDir, repoRoot, runOrExit } from "./build-context.mjs";
 
 /**
  * Builds the APK in a container, so a machine with only Docker can produce one (ADR 0101).
@@ -43,11 +42,7 @@ import { dirname, join, resolve } from "node:path";
  *
  *     node scripts/apk-signing-cert.mjs dist/android/note-<version>-release.apk --expect <sha256>
  */
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const out = resolve(root, "dist", "android");
-
-const args = process.argv.slice(2);
-const app = join(root, "packages", "android", "app");
+const app = join(repoRoot, "packages", "android", "app");
 const signing = join(app, "signing.properties");
 
 /**
@@ -113,29 +108,22 @@ if (release) {
     );
 }
 
-mkdirSync(out, { recursive: true });
+const out = distDir("android");
 
-const result = spawnSync(
-    "docker",
-    [
-        "build",
-        "-f",
-        "infra/docker/Dockerfile.android",
-        "--target",
-        "artifacts",
-        // Empty is meaningful and is passed as such, the way the Windows build passes its address:
-        // the Dockerfile's own ARG default is empty, and empty means the debug variant.
-        "--build-arg",
-        `NOTE_ANDROID_RELEASE=${release ? "1" : ""}`,
-        "--output",
-        `type=local,dest=${out}`,
-        "."
-    ],
-    { cwd: root, stdio: "inherit" }
-);
-if (result.status !== 0) {
-    process.exit(result.status ?? 1);
-}
+runOrExit("docker", [
+    "build",
+    "-f",
+    "infra/docker/Dockerfile.android",
+    "--target",
+    "artifacts",
+    // Empty is meaningful and is passed as such, the way the Windows build passes its address:
+    // the Dockerfile's own ARG default is empty, and empty means the debug variant.
+    "--build-arg",
+    `NOTE_ANDROID_RELEASE=${release ? "1" : ""}`,
+    "--output",
+    `type=local,dest=${out}`,
+    "."
+]);
 
 const built = release ? "as a signed release" : "as debug — do not publish it";
 console.log(`\nThe APK is in ${join("dist", "android")}, built ${built}.`);

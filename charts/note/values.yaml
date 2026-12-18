@@ -231,9 +231,22 @@ pluginServiceDefaults:
     limits: { cpu: "1", memory: 768Mi, ephemeral-storage: 512Mi }
   extraEnv: []
 
-# Applied to every pod the chart creates (CNPG's pods are the operator's).
+# Applied to every pod the chart creates, and to the Postgres instances through the CNPG Cluster's
+# `affinity` (postgres.affinity can give them their own). On an existing install, setting either
+# rolls the instances one by one; with node-local volumes an instance whose volume is on a node the
+# selector excludes stays Pending, so give Postgres its own there (`postgres.affinity.nodeSelector`).
 nodeSelector: {}
 tolerations: []
+
+# Added to every pod the chart creates, and to the Postgres instances (and the other objects the
+# operator makes for the Cluster) through its `inheritedMetadata`. postgres, redis and rustfs add
+# their own `podAnnotations` over these: they are the pods with a volume, and an annotation that names
+# volumes is per pod. A Velero file-system backup opt-in, for example:
+#   redis: { podAnnotations: { backup.velero.io/backup-volumes: data } }
+#   rustfs: { podAnnotations: { backup.velero.io/backup-volumes: data } }
+# A file copy of a running Postgres's volume (pgdata) is not a backup it can be restored from; that is
+# what backup.method is for.
+podAnnotations: {}
 
 # Added to every resource's metadata.
 commonLabels: {}
@@ -281,11 +294,20 @@ postgres:
   keep: true
   # What each instance asks for and may use. Empty is CloudNativePG's own answer, which is nothing:
   # the pods are then BestEffort, the first thing a kubelet evicts when its node runs short of
-  # memory — a database being the worst candidate for that, and `nodeSelector`/`tolerations` above
-  # not reaching these pods (they are the operator's), so a request is also the only placement lever
-  # they have. Set both on a cluster that is anywhere near committed. CloudNativePG reads the memory
-  # limit when it sizes shared buffers, so a limit here is a tuning decision as well as a cap.
+  # memory — a database being the worst candidate for that. Set both on a cluster that is anywhere
+  # near committed. CloudNativePG reads the memory limit when it sizes shared buffers, so a limit
+  # here is a tuning decision as well as a cap.
   resources: {}
+  # The Cluster's `affinity`, as CloudNativePG reads it: nodeSelector, tolerations, nodeAffinity,
+  # enablePodAntiAffinity, podAntiAffinityType (preferred|required), topologyKey,
+  # additionalPodAffinity, additionalPodAntiAffinity. The chart's nodeSelector and tolerations fill in
+  # the first two unless they are given here; `nodeSelector: {}` here keeps the instances off the
+  # chart's. Unset, the operator spreads the instances across nodes where it can (preferred
+  # anti-affinity on kubernetes.io/hostname). Changing it rolls the instances one by one.
+  affinity: {}
+  # Over podAnnotations, on the instances. Velero's opt-in names the data volume `pgdata`; see
+  # podAnnotations for why that is not a database backup.
+  podAnnotations: {}
 
 # Used when postgres.enabled is false: a Secret holding a PostgreSQL connection URL.
 externalDatabase:
@@ -299,6 +321,8 @@ redis:
   resources:
     requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
     limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi }
+  # Over podAnnotations. The append-only file is on the volume `data`.
+  podAnnotations: {}
 
 # RustFS: S3-compatible object storage; every uploaded blob lands here.
 rustfs:
@@ -313,6 +337,8 @@ rustfs:
   resources:
     requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
     limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 1Gi }
+  # Over podAnnotations. The blobs are on the volume `data`.
+  podAnnotations: {}
 
 s3:
   bucket: note

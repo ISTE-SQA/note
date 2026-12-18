@@ -1,9 +1,33 @@
 # CI only: backups through the operator's in-tree barman-cloud (`backup.method: barmanObjectStore`),
 # for a cluster that runs CloudNativePG without the Barman Cloud plugin, to the instance's own rustfs
-# with the NetworkPolicies on. Placeholder values.
+# with the NetworkPolicies on; and the Postgres instances placed, annotated and spread by values of
+# their own. Placeholder values.
 config:
   publicHost: note.example.org
 backup:
   method: barmanObjectStore
 networkPolicy:
   enabled: true
+nodeSelector:
+  kubernetes.io/os: linux
+podAnnotations:
+  example.org/owner: note
+redis:
+  podAnnotations:
+    backup.velero.io/backup-volumes: data
+rustfs:
+  podAnnotations:
+    backup.velero.io/backup-volumes: data
+postgres:
+  podAnnotations:
+    example.org/tier: database
+  affinity:
+    # Off the chart's nodeSelector, onto nodes of their own, one instance per node.
+    nodeSelector:
+      example.org/role: database
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: database
+        effect: NoSchedule
+    podAntiAffinityType: required

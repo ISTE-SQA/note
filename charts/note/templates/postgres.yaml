@@ -30,6 +30,23 @@ spec:
   resources:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- /* The chart's nodeSelector and tolerations, unless postgres.affinity gives its own. */}}
+  {{- $affinity := deepCopy (.Values.postgres.affinity | default dict) }}
+  {{- range $key := list "nodeSelector" "tolerations" }}
+  {{- if and (not (hasKey $affinity $key)) (index $.Values $key) }}
+  {{- $_ := set $affinity $key (index $.Values $key) }}
+  {{- end }}
+  {{- end }}
+  {{- with $affinity }}
+  affinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with include "note.podAnnotations" (list . .Values.postgres.podAnnotations) }}
+  # The operator copies these onto the instances and every other object it makes for the Cluster.
+  inheritedMetadata:
+    annotations:
+      {{- . | nindent 6 }}
+  {{- end }}
   storage:
     size: {{ .Values.postgres.storageSize | quote }}
     {{- with .Values.storageClassName }}

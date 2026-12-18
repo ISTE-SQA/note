@@ -115,6 +115,12 @@ tolerations:
 {{- end }}
 {{- end -}}
 
+{{/* podAnnotations, and a component's own over them, as YAML lines (empty when there are none).
+     The chart's own restart levers are not anybody else's to set. (list $ $component.podAnnotations) */}}
+{{- define "note.podAnnotations" -}}
+{{- $a := merge (deepCopy (index . 1 | default dict)) ((index . 0).Values.podAnnotations | default dict) -}}
+{{- with omit $a "note/revision" "note/secrets" }}{{ toYaml . }}{{ end -}}
+{{- end -}}
 
 {{/* The restricted container securityContext every Note container runs with. The uid is restated
      numerically because the images declare their USER by name, which the kubelet cannot check

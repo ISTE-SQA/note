@@ -19,6 +19,9 @@ spec:
         # Redis enforces the password it started with and clients read REDIS_URL at start, so a
         # rotation restarts both sides. Not keyed on the release: a published image, not Note's.
         note/secrets: {{ include "note.appSecretChecksum" . }}
+        {{- with include "note.podAnnotations" (list . .Values.redis.podAnnotations) }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       # The volume group-owned by 999 and group-writable, on every mount: Redis ran as root before
       # (below), and the kubelet's recursive fsGroup change is what hands its files to uid 999.

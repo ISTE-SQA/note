@@ -11,6 +11,10 @@ but /tmp. Each step is safe to run again.
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   {{- include "note.imagePullSecrets" . | nindent 2 }}
@@ -45,6 +49,10 @@ spec:
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   {{- include "note.imagePullSecrets" . | nindent 2 }}
@@ -74,6 +82,10 @@ spec:
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   # May read the plugin Deployments and the ensure-bucket Job, nothing else.
@@ -127,6 +139,10 @@ spec:
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   serviceAccountName: note-bootstrap
@@ -173,6 +189,10 @@ spec:
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   {{- include "note.imagePullSecrets" . | nindent 2 }}
@@ -203,6 +223,10 @@ spec:
 metadata:
   labels:
     {{- include "note.bootstrapPodLabels" . | nindent 4 }}
+  {{- with include "note.podAnnotations" (list . nil) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   restartPolicy: OnFailure
   {{- include "note.imagePullSecrets" . | nindent 2 }}

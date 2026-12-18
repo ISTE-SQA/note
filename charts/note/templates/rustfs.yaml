@@ -21,6 +21,9 @@ spec:
         # Holds the S3 pair as its root credentials, read at start. Only a credential change should
         # restart the object store, so this is not keyed on the release.
         note/secrets: {{ include "note.appSecretChecksum" . }}
+        {{- with include "note.podAnnotations" (list . .Values.rustfs.podAnnotations) }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       # The image runs as uid/gid 10001 and cannot write a root-owned volume (vSphere CSI: os error 13).
       securityContext:

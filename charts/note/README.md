@@ -304,6 +304,24 @@ Gateway namespace first (`kubectl get pods -A -l gateway.networking.k8s.io/gatew
 NGF), then upgrade and load the site; a wrong one shows as the Gateway answering 502/504 at once,
 and `--set networkPolicy.enabled=false` undoes it.
 
+## Placement and pod annotations
+
+`nodeSelector`, `tolerations` and `podAnnotations` apply to every pod the chart creates and to the
+Postgres instances, which are the operator's pods: the chart gives CloudNativePG the first two as the
+Cluster's `affinity` and the annotations as its `inheritedMetadata` (which the operator also puts on
+the other objects it makes for the Cluster, its Services among them). `postgres.affinity` is the rest
+of CloudNativePG's `affinity` (anti-affinity, `nodeAffinity`, `topologyKey`, …), and its own
+`nodeSelector` or `tolerations` replace the chart's for Postgres alone. `postgres`, `redis` and
+`rustfs` take `podAnnotations` of their own on top of the common ones, for annotations that name a
+pod's volumes (Velero's `backup.velero.io/backup-volumes`: `data` for Redis and RustFS, `pgdata` for
+Postgres).
+
+Changing them on an existing install restarts the chart's pods concerned (their pod template
+changes); the operator rolls the Postgres instances for a new `affinity` one at a time, the primary
+last, and updates their annotations in place. On node-local storage an instance whose volume is on a
+node the new selector excludes cannot start again, so check which nodes the volumes are bound to
+first (the PersistentVolumes' `nodeAffinity`).
+
 ## Pod Security
 
 Every container the chart renders runs as a fixed non-root uid with no capabilities, no privilege
@@ -470,6 +488,11 @@ Both write the same archive to the same place (`s3://<backup.bucket>/postgres`, 
 `plugin` is therefore the plugin's own documented migration ("Migrating from Built-in CloudNativePG
 Backup": an ObjectStore with the same configuration, the Cluster switched in one change, the
 ScheduledBackup set to the plugin), and one `helm upgrade` with the plugin installed does all of it.
+
+A file-system copy of the Postgres volume (Velero's `backup.velero.io/backup-volumes: pgdata`, which
+`postgres.podAnnotations` can set) copies a running database's files one after another, not at one
+instant, and Postgres cannot be relied on to start from such a copy. It is no substitute for either
+method.
 
 ```sh
 kubectl -n note get scheduledbackup,backup

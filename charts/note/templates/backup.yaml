@@ -114,6 +114,10 @@ spec:
         metadata:
           labels:
             {{- include "note.podLabels" (list . "rustfs-backup") | nindent 12 }}
+          {{- with include "note.podAnnotations" (list . nil) }}
+          annotations:
+            {{- . | nindent 12 }}
+          {{- end }}
         spec:
           restartPolicy: OnFailure
           {{- include "note.scheduling" . | nindent 10 }}

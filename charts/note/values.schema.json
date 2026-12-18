@@ -594,6 +594,12 @@
         "tolerations": {
             "type": "array"
         },
+        "podAnnotations": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            }
+        },
         "commonLabels": {
             "type": "object"
         },
@@ -664,6 +670,47 @@
                 },
                 "keep": {
                     "type": "boolean"
+                },
+                "affinity": {
+                    "description": "CloudNativePG's AffinityConfiguration (the Cluster's spec.affinity).",
+                    "type": "object",
+                    "properties": {
+                        "nodeSelector": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        },
+                        "tolerations": {
+                            "type": "array"
+                        },
+                        "nodeAffinity": {
+                            "type": "object"
+                        },
+                        "enablePodAntiAffinity": {
+                            "type": "boolean"
+                        },
+                        "podAntiAffinityType": {
+                            "type": "string",
+                            "enum": ["preferred", "required"]
+                        },
+                        "topologyKey": {
+                            "type": "string"
+                        },
+                        "additionalPodAffinity": {
+                            "type": "object"
+                        },
+                        "additionalPodAntiAffinity": {
+                            "type": "object"
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "podAnnotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             },
             "additionalProperties": false
@@ -700,6 +747,12 @@
                             "type": "object"
                         }
                     }
+                },
+                "podAnnotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 }
             },
             "additionalProperties": false
@@ -728,6 +781,12 @@
                         "limits": {
                             "type": "object"
                         }
+                    }
+                },
+                "podAnnotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
                     }
                 }
             },

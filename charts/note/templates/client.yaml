@@ -17,6 +17,9 @@ spec:
         {{- include "note.podLabels" (list . "client") | nindent 8 }}
       annotations:
         note/revision: {{ include "note.revision" . | quote }}
+        {{- with include "note.podAnnotations" (list . nil) }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       {{- include "note.imagePullSecrets" . | nindent 6 }}
       {{- include "note.scheduling" . | nindent 6 }}

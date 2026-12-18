@@ -69,7 +69,8 @@ export async function forward(
     const target = new URL(url.pathname + url.search, remote);
     const headers = upstreamHeaders(ctx, request, url);
 
-    const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const isWrite = request.method !== "GET" && request.method !== "HEAD";
+    const carriesBody = isWrite && bodyPresent(request);
     /*
      * **Path and query, and no rewriting of either.**
      *
@@ -111,7 +112,7 @@ export async function forward(
 
     await afterUploadsItNames(ctx, request, url, url.pathname);
 
-    const asked = await askUpstream(ctx, request, url, response, { target, headers, hasBody, path, store });
+    const asked = await askUpstream(ctx, request, url, response, { target, headers, carriesBody, path, store });
     if (!asked) {
         return;
     }
@@ -148,7 +149,7 @@ export async function forward(
         return;
     }
 
-    await relayUpstream(ctx, upstream, upstreamMs, url, response, path, store, hasBody);
+    await relayUpstream(ctx, upstream, upstreamMs, url, response, path, store, isWrite);
 }
 
 /**
@@ -179,6 +180,27 @@ async function answeredHere(
  * and the host, plus the session's cookie on `/api/auth/*` and the bearer a navigation cannot
  * carry. The if-none-match rewrite is {@link forward}'s, because it depends on the store.
  */
+/**
+ * Whether this request actually carries a body — not whether its method is allowed one.
+ *
+ * Every non-GET used to be forwarded as a stream, which undici sends `Transfer-Encoding: chunked`.
+ * For a write with a body that is right. For the bodiless ones the shell sends — `POST
+ * /api/auth/refresh` above all, and every write whose parameters are in its path — it produces a
+ * chunked request with no content type, and a server is entitled to refuse that with 415: a body it
+ * is told nothing about. It worked only because the gateways in front buffered the body and
+ * re-sent it with `Content-Length: 0`; behind one that streams, the refresh answered 415 for ever,
+ * the shell never got a token for the socket, and the app sat on "reconnecting" until a new sign-in.
+ *
+ * A request with no body is therefore forwarded with no body, which is what the window sent.
+ */
+function bodyPresent(request: IncomingMessage): boolean {
+    if (request.headers["transfer-encoding"] !== undefined) {
+        return true;
+    }
+    const length = Number(request.headers["content-length"] ?? "0");
+    return Number.isFinite(length) && length > 0;
+}
+
 function upstreamHeaders(ctx: OriginContext, request: IncomingMessage, url: URL): Headers {
     const headers = windowHeaders(request);
     optIntoEncoding(headers);
@@ -335,9 +357,9 @@ async function askUpstream(
     request: IncomingMessage,
     url: URL,
     response: ServerResponse,
-    ask: { target: URL; headers: Headers; hasBody: boolean; path: string; store: LocalStore | undefined }
+    ask: { target: URL; headers: Headers; carriesBody: boolean; path: string; store: LocalStore | undefined }
 ): Promise<{ upstream: Response; upstreamMs: number } | undefined> {
-    const { target, headers, hasBody, path, store } = ask;
+    const { target, headers, carriesBody, path, store } = ask;
     let upstream: Response;
     let upstreamMs = 0;
     /*
@@ -371,7 +393,7 @@ async function askUpstream(
          * same bytes go over `fetch` if the socket declines the call.
          */
         const viaSocket = ctx.options.upstream && carriedBySocket(request.method ?? "GET", url.pathname);
-        const held = viaSocket && hasBody ? await collect(request) : undefined;
+        const held = viaSocket && carriesBody ? await collect(request) : undefined;
         const asking = (async () =>
             (viaSocket
                 ? await ctx.options.upstream!(request.method ?? "GET", url, headers, held, giveUp.signal)
@@ -381,12 +403,12 @@ async function askUpstream(
                 headers,
                 body: held
                     ? new Uint8Array(held)
-                    : hasBody
+                    : carriesBody
                       ? (Readable.toWeb(request) as ReadableStream<Uint8Array>)
                       : undefined,
                 // Required by undici whenever the body is a stream: we are not waiting for the
                 // response before finishing the request.
-                ...(hasBody && !held && { duplex: "half" }),
+                ...(carriesBody && !held && { duplex: "half" }),
                 redirect: "manual",
                 signal: giveUp.signal
             })))();
@@ -476,7 +498,7 @@ async function relayUpstream(
     response: ServerResponse,
     path: string,
     store: LocalStore | undefined,
-    hasBody: boolean
+    isWrite: boolean
 ): Promise<void> {
     const out = relayedHeaders(upstream);
     const setCookie = upstream.headers.getSetCookie?.() ?? [];
@@ -496,7 +518,7 @@ async function relayUpstream(
         return;
     }
 
-    const keeping = store !== undefined && upstream.status === 200 && !hasBody;
+    const keeping = store !== undefined && upstream.status === 200 && !isWrite;
     /*
      * Who the session belongs to, taken from the answer that just proved it.
      *

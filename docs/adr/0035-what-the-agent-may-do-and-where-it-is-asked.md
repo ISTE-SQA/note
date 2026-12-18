@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-19
-- **Revised:** 2026-08-29
+- **Revised:** 2026-12-18
 - **Absorbs:** 0091, 0094
 - **Related:** [0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md), [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), [0057](0057-the-assistant-writes-workflows-and-learns-how-from-skills.md), [0036](0036-a-containers-text-is-its-plugins-answer.md), [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md), [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md)
 
@@ -150,9 +150,10 @@ The same set is what "made in this conversation" means for the rename/move escal
   the turn on the one path where the person is present.
 - **An approval is a row** (`agent_approval`: pending, approved, declined, expired), addressed to a
   person, with `chatId` null for a workflow. It survives the process, any instance can list and answer
-  it, and the first answer wins by an UPDATE guarded on `pending`. An unanswered request is refused
-  after **ten minutes** with its own sentence. A caller that needs an answer **parks** and is
-  re-enqueued by it ([0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md)).
+  it, and the first answer wins by an UPDATE guarded on `pending`. **A chat's question waits for its
+  answer** however long that takes ([0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)). A workflow's `ask` is refused after **ten minutes**
+  with its own sentence. A caller that needs an answer **parks** and is re-enqueued by it
+  ([0009](0009-a-chat-is-a-container-and-a-turn-is-a-durable-job.md)).
 - **Stopping a parked turn expires its request.** Being asked something that can no longer happen is
   worse than not being asked.
 
@@ -171,8 +172,9 @@ outside `LLM_MODELS` is refused before anything is sent.
 **A chat's question is a row on the parked turn's rail** (`plugins/chat/src/components/ApprovalRow.vue`),
 where the call would have been, answerable from what the agent said above it. It rides the `agent`
 channel the chat plugin declares; `/api/agent/approvals` is what a window that missed the push
-refetches, and `shell.reconnected` tells a plugin when to. The notification centre says a turn is
-waiting elsewhere.
+refetches, and `shell.reconnected` tells a plugin when to. Asking fires the trigger
+`agent.approvalRequested` for the person asked, so a workflow can notify them, read once the chat is
+in front ([0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)).
 
 **A workflow's `operate` step does not ask.** `read`, `write` and `confirm` all run once the workflow
 is switched on; `never` is refused, at call time, because a call's class can depend on its arguments.
@@ -221,3 +223,5 @@ Reading them back is [0036](0036-a-containers-text-is-its-plugins-answer.md).
 - 2026-12-15 — Mode, grants and the own set per person; writes into shared containers and upstream
   searches ask; other people's messages are quoted, not instructions; the RocketChat form exception
   (security review 2026-12-14, M13, M14, M15).
+- 2026-12-18 — A chat's question no longer lapses after ten minutes, and asking it is a workflow
+  trigger ([0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)).

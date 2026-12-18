@@ -132,6 +132,7 @@ Nothing outstanding.
 | [0074](0074-a-turn-is-drawn-as-it-happened-and-can-be-steered.md)          | A turn is drawn in the order it happened, ends with its answer, and can be steered while it runs             |
 | [0149](0149-a-chat-turn-does-not-retry-a-model-step-does.md)               | A chat turn does not retry a broken model call; a workflow model step waits, retries, and can fail somewhere |
 | [0159](0159-the-agent-edits-a-document-as-markdown-in-place.md)            | The agent reads a document as its markdown source and changes it in place                                    |
+| [0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)      | A question in a chat waits for its answer, and asking it is a trigger a workflow can notify on               |
 
 ### Mail, chat, calendar and mirrors
 

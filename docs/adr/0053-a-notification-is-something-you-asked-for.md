@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-20
-- **Revised:** 2026-09-23
+- **Revised:** 2026-12-18
 - **Absorbs:** 0099, 0151, 0167, 0192
 - **Related:** [0037](0037-a-workflow-is-a-typed-graph-over-the-agents-operations.md), [0002](0002-the-desktop-app-is-electron-around-a-local-origin.md), [0211](0211-the-phone-runs-the-desktops-core-and-a-push-is-sealed.md), [0028](0028-opening-is-a-gesture-and-an-application-captures-its-subtree.md), [0153](0153-a-reminder-is-a-trigger-the-calendar-fires.md)
 
@@ -114,7 +114,9 @@ ordinary open.
 - **`readWhenOpened`** on the notify step ("Mark read when opened"), stored as
   `notification.read_when_opened` only when the step was given a container. A missing field means no.
 - **On screen** means the container **or its parent** is shown in a window in front: the front tab of
-  every pane in the active workspace, plus what a view reports with `ctx.ui.showing(ids)`. "In front" is
+  every pane in the active workspace, plus what a view reports with `ctx.ui.showing(ids)`. A parent
+  that is a folder (`directory`) does not count: it lists the container, it does not show it
+  ([0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)). "In front" is
   `visibilityState === "visible"` and `document.hasFocus()`. `state/notification-attention.ts` marks
   flagged unread rows read whenever the list, the screen or the focus changes.
 - **A toast waits `HOLD_MS` (one second) while the window is in front**, then is not shown if its
@@ -164,3 +166,4 @@ ordinary open.
   half of ADR 0214, whose back-gesture half is in [0210](0210-a-phone-reads-the-layout-and-its-back-undoes.md).
 - (undated in the records) — A notification's action opens where its subject is already shown, in any
   workspace (`openWhereShown`).
+- 2026-12-18 — A folder in front no longer reads what is in it ([0235](0235-a-question-in-a-chat-waits-and-asking-it-is-a-trigger.md)).

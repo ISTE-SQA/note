@@ -53,6 +53,26 @@ describe("a body-less request", () => {
         await server.close();
     });
 
+    it("is refused over a real socket, not by closing it", async () => {
+        // `inject` never opens a socket, so it cannot tell a 415 from a connection reset -- and the
+        // first version of this parser destroyed the request stream, which reset the connection and
+        // reached the caller as a 503 from the gateway in front. A real listener is the only way to
+        // see the difference.
+        const server = await app();
+        await server.listen({ port: 0, host: "127.0.0.1" });
+        const address = server.addresses()[0];
+        try {
+            const answer = await fetch(`http://127.0.0.1:${address?.port}/echo`, {
+                method: "POST",
+                headers: { "content-type": "application/octet-stream" },
+                body: "x"
+            });
+            expect(answer.status).toBe(415);
+        } finally {
+            await server.close();
+        }
+    });
+
     it("leaves a JSON body to the parser that knows it", async () => {
         const server = await app();
         const answer = await server.inject({

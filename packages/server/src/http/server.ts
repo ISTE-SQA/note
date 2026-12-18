@@ -84,7 +84,12 @@ export function acceptEmptyBodies(server: FastifyInstance): void {
                 return;
             }
             carriedBytes = true;
-            payload.destroy();
+            // Paused, never destroyed: destroying the request stream tears the connection down
+            // before the reply is written, so a client that really did send the wrong type got a
+            // reset instead of a 415 — and a gateway in front turns that into a 503 of its own
+            // (measured, against the deployed instance). Pausing leaves the socket alone; Fastify
+            // answers and closes, and the rest of the body is never read.
+            payload.pause();
             const type = request.headers["content-type"] ?? "no content type";
             done(unsupportedMediaType(`Unsupported media type: ${type}`));
         });

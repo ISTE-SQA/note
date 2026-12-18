@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -15,11 +15,17 @@ import { dirname, join, resolve } from "node:path";
  * ### Which instance it is for
  *
  * `--server <url>` bakes an address into the installer, so the first-run page opens with it already
- * filled in. It is optional and an installer built without it asks, exactly as it always has.
+ * filled in. It defaults to `PUBLIC_ORIGIN` — the address this checkout's own instance answers at,
+ * and the one `desktop:publish` will be pointed at — because building for a server and publishing to
+ * a different one is a mistake nobody would make deliberately.
  *
- * `--server` defaults to `PUBLIC_ORIGIN` — the address this checkout's own instance answers at, and
- * the one `desktop:publish` will be pointed at — because building for a server and publishing to a
- * different one is a mistake nobody would make deliberately. `--server ""` opts out.
+ * **Read from `.env` as well as from the environment, and required** (2026-12-18). It used to default
+ * to `process.env.PUBLIC_ORIGIN` alone and to an empty address when that was unset, which is a
+ * default no operator ever chooses: the variable lives in `.env`, npm does not load it, and a shell
+ * that has not sourced it builds an installer whose first-run page is blank. 1.0.43 shipped that way
+ * and nothing said so louder than one line of build output. So the address is looked up in `.env`
+ * too, and a build with no address at all **stops** -- unless `--server ""` says to leave it out,
+ * which is now the only way to get an installer that asks.
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const out = resolve(root, "dist", "desktop");
@@ -29,7 +35,41 @@ function flag(name) {
     const at = args.indexOf(name);
     return at === -1 ? undefined : (args[at + 1] ?? "");
 }
-const server = (flag("--server") ?? process.env.PUBLIC_ORIGIN ?? "").trim();
+/**
+ * `PUBLIC_ORIGIN` as this checkout knows it: from the environment if it is there, otherwise out of
+ * `.env`, which is where `.env.example` tells an operator to put it and which npm does not load.
+ */
+function publicOrigin() {
+    if (process.env.PUBLIC_ORIGIN) {
+        return { value: process.env.PUBLIC_ORIGIN, from: "the environment" };
+    }
+    try {
+        const line = /^ *PUBLIC_ORIGIN *= *(.*)$/m.exec(readFileSync(resolve(root, ".env"), "utf8"));
+        const value = line?.[1]?.trim().replace(/^["']|["']$/g, "");
+        return value ? { value, from: ".env" } : { value: "", from: ".env" };
+    } catch {
+        // No .env, which is the normal state of a checkout that deploys nothing.
+        return { value: "", from: "nowhere" };
+    }
+}
+
+const flagged = flag("--server");
+const fromCheckout = flagged === undefined ? publicOrigin() : { value: flagged, from: "--server" };
+const server = fromCheckout.value.trim();
+if (!server && flagged === undefined) {
+    console.error(
+        [
+            "No server address to bake in, and none was asked for.",
+            "",
+            "  --server <url>        build for that instance",
+            "  PUBLIC_ORIGIN=<url>   in the environment or in .env, which is where it belongs",
+            '  --server ""           build an installer that asks on first run',
+            "",
+            "An installer with a blank first-run page is a thing to choose, not to end up with."
+        ].join("\n")
+    );
+    process.exit(1);
+}
 if (server) {
     let parsed;
     try {
@@ -46,8 +86,8 @@ if (server) {
         console.error(`--server has to be https, or on this machine: ${server}`);
         process.exit(1);
     }
-    if (flag("--server") === undefined) {
-        console.log(`--server not given; baking in PUBLIC_ORIGIN from the environment: ${server}`);
+    if (flagged === undefined) {
+        console.log(`--server not given; baking in PUBLIC_ORIGIN from ${fromCheckout.from}: ${server}`);
     }
 }
 

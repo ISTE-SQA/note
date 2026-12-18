@@ -49,14 +49,37 @@ test.beforeEach(async () => {
     });
 });
 
+/**
+ * The application's window — not the splash in front of it.
+ *
+ * Since `splash.ts` the first window Electron opens is a logo on a `data:` URL, closed as soon as the
+ * real window has painted. `firstWindow()` answers with that one, and everything then asked of it
+ * fails with "Target page, context or browser has been closed". The window is the one on the app's
+ * own origin.
+ */
+async function appWindow(): Promise<Page> {
+    const own = (page: Page) => page.url().startsWith("http://127.0.0.1:");
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+        const window = app.windows().find(own);
+        if (window) {
+            return window;
+        }
+        if (Date.now() > deadline) {
+            throw new Error(`no window on the app's own origin after 30s: ${app.windows().map((w) => w.url())}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+}
+
 test.afterEach(async () => {
     await app?.close();
     rmSync(userData, { recursive: true, force: true });
 });
 
 test("asks which server to use, and remembers the answer", async () => {
-    const window: Page = await app.firstWindow();
-    await expect(window.locator("h1")).toHaveText("Connect to Note");
+    const window: Page = await appWindow();
+    await expect(window.locator("h2")).toHaveText("Connect to Note");
 
     // Everything the window loads comes from the app's own origin, which is what keeps the shell's
     // `connect-src 'self'` true in the desktop app.
@@ -72,17 +95,17 @@ test("asks which server to use, and remembers the answer", async () => {
 });
 
 test("refuses an address that is not a Note server, and says so", async () => {
-    const window = await app.firstWindow();
+    const window = await appWindow();
     await window.fill("#url", "http://127.0.0.1:1");
     await window.click("#go");
 
     await expect(window.locator("#error")).toContainText("Could not reach");
     // Still on the first-run page: a bad answer is not stored, so the next launch asks again.
-    await expect(window.locator("h1")).toHaveText("Connect to Note");
+    await expect(window.locator("h2")).toHaveText("Connect to Note");
 });
 
 test("exposes the native bridge, and only what the shell is allowed to have", async () => {
-    const window = await app.firstWindow();
+    const window = await appWindow();
     const bridge = await window.evaluate(() => {
         const note = (globalThis as unknown as { note?: Record<string, unknown> }).note;
         return note ? { keys: Object.keys(note).sort(), desktop: note.desktop, contract: note.contract } : undefined;
@@ -93,13 +116,18 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
     // No `require`, no `process`, no filesystem: the page runs plugin code, and the bridge is the
     // whole of what it may reach into the main process for.
     expect(bridge?.keys).toEqual([
+        "clock",
+        "closeNotifications",
         "configure",
         "contract",
         "controlsRect",
         "desktop",
+        "downloads",
         "info",
         "notify",
         "offline",
+        "onDownloadStarted",
+        "onDownloadsChanged",
         "onNotificationActivated",
         "onOutboxChanged",
         "onServerChanged",
@@ -126,7 +154,7 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
  * notifications. Nothing above this line would have noticed, which is why this test exists.
  */
 test("carries the sync socket, which the launch header cannot reach", async () => {
-    const window = await app.firstWindow();
+    const window = await appWindow();
     await window.fill("#url", server);
     await window.click("#go");
     await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });
@@ -154,7 +182,7 @@ test("carries the sync socket, which the launch header cannot reach", async () =
  * store) is to press the buttons in a window that has all three.
  */
 test("keeps a copy, in the amount the settings say", async () => {
-    const window = await app.firstWindow();
+    const window = await appWindow();
     await window.fill("#url", server);
     await window.click("#go");
     await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });
@@ -213,7 +241,7 @@ test("keeps a copy, in the amount the settings say", async () => {
  * dispatching goes straight to the element and skips the hit test that is the thing under discussion.
  */
 test("gives up the window drag region while something is being carried", async () => {
-    const window = await app.firstWindow();
+    const window = await appWindow();
     await window.fill("#url", server);
     await window.click("#go");
     await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });

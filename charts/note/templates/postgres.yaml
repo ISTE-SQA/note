@@ -40,7 +40,14 @@ spec:
       # The CRDT update log is append-heavy and read in bulk on document open.
       max_connections: {{ .Values.postgres.maxConnections | toString | quote }}
   enableSuperuserAccess: false
-  {{- if .Values.backup.enabled }}
+  {{- if and .Values.backup.enabled (eq .Values.backup.method "barmanObjectStore") }}
+  # The operator's own barman-cloud owns archive_command (backup.method barmanObjectStore). Removed
+  # with backup.enabled=false, so Postgres never archives into a store nothing maintains.
+  backup:
+    retentionPolicy: {{ .Values.backup.retention | quote }}
+    barmanObjectStore:
+      {{- include "note.barmanObjectStore" . | nindent 6 }}
+  {{- else if .Values.backup.enabled }}
   # The Barman Cloud plugin owns archive_command. Removed with backup.enabled=false, so Postgres
   # never archives into a store nothing maintains.
   plugins:

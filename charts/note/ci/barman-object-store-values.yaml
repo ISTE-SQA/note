@@ -1,0 +1,9 @@
+# CI only: backups through the operator's in-tree barman-cloud (`backup.method: barmanObjectStore`),
+# for a cluster that runs CloudNativePG without the Barman Cloud plugin, to the instance's own rustfs
+# with the NetworkPolicies on. Placeholder values.
+config:
+  publicHost: note.example.org
+backup:
+  method: barmanObjectStore
+networkPolicy:
+  enabled: true

@@ -115,6 +115,7 @@ tolerations:
 {{- end }}
 {{- end -}}
 
+
 {{/* The restricted container securityContext every Note container runs with. The uid is restated
      numerically because the images declare their USER by name, which the kubelet cannot check
      against runAsNonRoot. server/plugin backends 1000, render 1001, nginx 101, rclone 65532,
@@ -252,6 +253,28 @@ workflow: { pluginId: dev.note.workflow }
 
 {{- define "note.backupSecretName" -}}
 {{- .Values.backup.existingSecret | default "note-backup" -}}
+{{- end -}}
+
+{{/* Where and how barman-cloud writes the WAL archive and base backups: the plugin's ObjectStore
+     configuration and the Cluster's in-tree barmanObjectStore are the same type. */}}
+{{- define "note.barmanObjectStore" -}}
+{{- $b := .Values.backup -}}
+destinationPath: {{ printf "s3://%s/postgres" $b.bucket | quote }}
+endpointURL: {{ $b.endpointURL | default (include "note.s3Endpoint" .) | quote }}
+s3Credentials:
+  accessKeyId:
+    name: {{ include "note.backupSecretName" . }}
+    key: ACCESS_KEY_ID
+  secretAccessKey:
+    name: {{ include "note.backupSecretName" . }}
+    key: SECRET_ACCESS_KEY
+# gzip over snappy: written once, read on the worst day; size matters more than speed.
+wal:
+  compression: gzip
+  maxParallel: 2
+data:
+  compression: gzip
+  jobs: 1
 {{- end -}}
 
 {{/* A value given in values.yaml, else the one already in the cluster, else a new random one.

@@ -749,6 +749,11 @@
                 "enabled": {
                     "type": "boolean"
                 },
+                "method": {
+                    "description": "plugin: the Barman Cloud plugin's ObjectStore. barmanObjectStore: the operator's in-tree spec.backup.barmanObjectStore (removed in CloudNativePG 1.32).",
+                    "type": "string",
+                    "enum": ["plugin", "barmanObjectStore"]
+                },
                 "endpointURL": {
                     "type": "string",
                     "pattern": "^(|https?://.+)$"

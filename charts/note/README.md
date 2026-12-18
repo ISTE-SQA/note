@@ -58,14 +58,15 @@ name it had. **One release per namespace.**
 The chart creates resources for these operators and never installs them. Each is cluster-wide and
 installed once, by whoever owns the cluster.
 
-| Needed for                                | Operator                                           |
-| ----------------------------------------- | -------------------------------------------------- |
-| `postgres.enabled` (default)              | CloudNativePG ≥ 1.26 (the tofu setup ran 1.30)     |
-| `backup.enabled` (default) with CNPG      | Barman Cloud plugin (v0.14.0) **and** cert-manager |
-| `gateway.enabled` (default)               | Gateway API CRDs and an implementation             |
-| `gateway.className: nginx`                | NGINX Gateway Fabric ≥ 2.4 (`ProxySettingsPolicy`) |
-| `tls.clusterIssuer` or `tls.caSecretName` | cert-manager                                       |
-| `networkPolicy.enabled`                   | a CNI that enforces NetworkPolicy (Calico, Cilium) |
+| Needed for                                | Operator                                              |
+| ----------------------------------------- | ----------------------------------------------------- |
+| `postgres.enabled` (default)              | CloudNativePG ≥ 1.26 (the tofu setup ran 1.30)        |
+| `backup.enabled` (default) with CNPG      | Barman Cloud plugin (v0.14.0) **and** cert-manager    |
+| or `backup.method: barmanObjectStore`     | CloudNativePG ≤ 1.31, no plugin ([Backups](#backups)) |
+| `gateway.enabled` (default)               | Gateway API CRDs and an implementation                |
+| `gateway.className: nginx`                | NGINX Gateway Fabric ≥ 2.4 (`ProxySettingsPolicy`)    |
+| `tls.clusterIssuer` or `tls.caSecretName` | cert-manager                                          |
+| `networkPolicy.enabled`                   | a CNI that enforces NetworkPolicy (Calico, Cilium)    |
 
 **The commands below are for a cluster of Note's own.** On a shared cluster the cluster's own
 configuration installs these operators and CRDs and pins their versions, and Note only uses them:
@@ -315,8 +316,8 @@ kubectl label namespace note pod-security.kubernetes.io/enforce=restricted
 ```
 
 Pods made by operators are theirs to make conform: the CloudNativePG instances (with the Barman Cloud
-sidecar), and with `gateway.create` and `className: nginx` the NGINX Gateway Fabric data plane, which
-runs in this namespace. Check them with `--dry-run=server` before enforcing:
+sidecar under `backup.method: plugin`), and with `gateway.create` and `className: nginx` the NGINX
+Gateway Fabric data plane, which runs in this namespace. Check them with `--dry-run=server` before enforcing:
 `kubectl label --dry-run=server --overwrite namespace note pod-security.kubernetes.io/enforce=restricted`
 lists every running pod that would be refused.
 
@@ -446,12 +447,29 @@ finishing; the next upgrade re-creates and re-runs them, which is harmless.
 
 ## Backups
 
-On by default. Postgres is continuous through the Barman Cloud plugin (`ObjectStore note-backups`,
+On by default. Postgres is continuous through barman-cloud (a WAL archive, and
 `ScheduledBackup note-pg-nightly` at `backup.schedule`, **six** cron fields, seconds first); blobs by
 `CronJob note-rustfs-backup` running `rclone copy` (never `sync`). The default destination is the
 instance's own rustfs, bucket `note-backups`: it covers mistakes in the software and **nothing that
 happens to the node or disk**. Point `backup.endpointURL` and credentials elsewhere for an instance
 that matters.
+
+`backup.method` says who runs barman-cloud:
+
+- `plugin` (default): the Barman Cloud plugin, through `ObjectStore note-backups`, which the Cluster
+  names as its WAL archiver. Needs the plugin and cert-manager ([Prerequisites](#prerequisites)).
+- `barmanObjectStore`: the operator itself, through the Cluster's own `spec.backup.barmanObjectStore`;
+  no ObjectStore is rendered and the ScheduledBackup uses that method. This is for a cluster that runs
+  CloudNativePG without the plugin, where `plugin` would leave the WAL archive unconfigured.
+  CloudNativePG deprecated it in 1.26 and **removes it in 1.32** (1.31 is the last release with it),
+  so it is a way to have a restorable database there now, not a place to stay: install the plugin
+  and switch to `plugin` before the operator goes to 1.32.
+
+Both write the same archive to the same place (`s3://<backup.bucket>/postgres`, server name
+`note-pg`) with the same retention and settings. Moving an install from `barmanObjectStore` to
+`plugin` is therefore the plugin's own documented migration ("Migrating from Built-in CloudNativePG
+Backup": an ObjectStore with the same configuration, the Cluster switched in one change, the
+ScheduledBackup set to the plugin), and one `helm upgrade` with the plugin installed does all of it.
 
 ```sh
 kubectl -n note get scheduledbackup,backup
@@ -461,8 +479,9 @@ kubectl -n note get cronjob note-rustfs-backup
 
 `ContinuousArchiving` is the condition to watch: if archiving fails, `pg_wal` grows until the
 database stops. Restoring is a new CNPG Cluster bootstrapped from the archive (`bootstrap.recovery`
-with `database: note`, `owner: note`, `externalClusters[].plugin` naming `note-backups` and
-`serverName: note-pg`); read Note's ADR 0122 first, since connected clients heal the server forward.
+with `database: note`, `owner: note`, and an `externalClusters` entry with `serverName: note-pg`:
+`plugin` naming `note-backups`, or with `barmanObjectStore` the same `barmanObjectStore` block as the
+Cluster's); read Note's ADR 0122 first, since connected clients heal the server forward.
 
 ## Migrating a cluster that OpenTofu manages
 

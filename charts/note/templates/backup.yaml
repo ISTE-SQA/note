@@ -43,6 +43,8 @@ spec:
 ---
 {{- end }}
 {{- if .Values.postgres.enabled }}
+{{- $plugin := eq $b.method "plugin" }}
+{{- if $plugin }}
 # Where the WAL archive and base backups live. Retention belongs to the store, not the Cluster.
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
@@ -54,23 +56,9 @@ metadata:
 spec:
   retentionPolicy: {{ $b.retention | quote }}
   configuration:
-    destinationPath: {{ printf "s3://%s/postgres" $b.bucket | quote }}
-    endpointURL: {{ $endpoint | quote }}
-    s3Credentials:
-      accessKeyId:
-        name: {{ include "note.backupSecretName" . }}
-        key: ACCESS_KEY_ID
-      secretAccessKey:
-        name: {{ include "note.backupSecretName" . }}
-        key: SECRET_ACCESS_KEY
-    # gzip over snappy: written once, read on the worst day; size matters more than speed.
-    wal:
-      compression: gzip
-      maxParallel: 2
-    data:
-      compression: gzip
-      jobs: 1
+    {{- include "note.barmanObjectStore" . | nindent 4 }}
 ---
+{{- end }}
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
 metadata:
@@ -86,10 +74,15 @@ spec:
   backupOwnerReference: self
   cluster:
     name: note-pg
+  {{- if $plugin }}
   # Without these the backup uses the in-tree method, which this Cluster does not have, and fails.
   method: plugin
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io
+  {{- else }}
+  # The Cluster's own spec.backup.barmanObjectStore (backup.method barmanObjectStore).
+  method: barmanObjectStore
+  {{- end }}
 ---
 {{- end }}
 {{- /*

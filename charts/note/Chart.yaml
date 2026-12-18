@@ -26,5 +26,5 @@ annotations:
   # Operators this chart creates resources for but never installs. See README.md.
   note/requires: >-
     CloudNativePG (postgres.enabled), Barman Cloud plugin + cert-manager (backup.enabled with
-    postgres.enabled), Gateway API CRDs and an implementation (gateway.enabled), cert-manager
-    (tls.clusterIssuer or tls.caSecretName)
+    postgres.enabled and backup.method plugin), Gateway API CRDs and an implementation
+    (gateway.enabled), cert-manager (tls.clusterIssuer or tls.caSecretName)

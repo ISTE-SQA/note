@@ -150,7 +150,7 @@ spec:
             matchLabels:
               {{- include "note.np.bootstrapLabels" . | nindent 14 }}
         {{- if $backupToRustfs }}
-        # The Barman Cloud sidecar in each Postgres instance archives WAL and base backups here.
+        # {{ ternary "The Barman Cloud sidecar in each Postgres instance" "Each Postgres instance" (eq .Values.backup.method "plugin") }} archives WAL and base backups here.
         - podSelector:
             matchLabels:
               cnpg.io/cluster: note-pg

@@ -318,7 +318,7 @@ s3:
   bucket: note
 
 # ---------------------------------------------------------------------------------------------
-# Backups: Postgres continuously through the Barman Cloud plugin (ObjectStore + ScheduledBackup),
+# Backups: Postgres continuously through barman-cloud (WAL archive + a nightly ScheduledBackup),
 # blobs by a daily `rclone copy` (never `sync`: a delete must not reach the backup).
 #
 # The default destination is the instance's own rustfs, in a second bucket. That covers mistakes
@@ -328,6 +328,15 @@ s3:
 # ---------------------------------------------------------------------------------------------
 backup:
   enabled: true
+  # How Postgres archives (with postgres.enabled):
+  #   plugin             the Barman Cloud plugin: ObjectStore note-backups, which the Cluster names.
+  #                      Needs the plugin (and cert-manager) installed beside the operator.
+  #   barmanObjectStore  the operator's own barman-cloud (the Cluster's spec.backup), for a cluster
+  #                      without the plugin. Deprecated by CloudNativePG since 1.26 and removed in
+  #                      1.32 (1.31 is the last with it); move to `plugin` before that upgrade.
+  # Both write the same archive to the same place (`s3://<bucket>/postgres`, server name note-pg),
+  # and the rest of this section applies to either.
+  method: plugin
   # Empty: the instance's own rustfs, and the bucket is created by a Job.
   endpointURL: ""
   bucket: note-backups

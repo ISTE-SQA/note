@@ -37,6 +37,9 @@ const seen: {
     method: string;
     cookie: string | undefined;
     authorization: string | undefined;
+    /** How the body was framed on the way upstream: a bodiless write must arrive as neither. */
+    transferEncoding: string | undefined;
+    contentLength: string | undefined;
     body: string;
 }[] = [];
 
@@ -56,6 +59,8 @@ beforeAll(async () => {
                 method: request.method ?? "",
                 cookie: request.headers.cookie,
                 authorization: request.headers.authorization,
+                transferEncoding: request.headers["transfer-encoding"],
+                contentLength: request.headers["content-length"],
                 body: Buffer.concat(chunks).toString("utf8")
             });
             if (request.url === "/api/auth/login") {
@@ -425,6 +430,119 @@ describe("the API proxy", () => {
         const response = await withSecret("/api/blobs/upload", { method: "PUT", body });
         expect(response.status).toBe(200);
         expect(seen.at(-1)?.body.length).toBe(body.length);
+    });
+
+    /**
+     * **A write with no body goes upstream with no body** (2553250509). Whether a body is forwarded
+     * is the request's question — `content-length` and `transfer-encoding` — and not the method's:
+     * `POST /api/auth/refresh` and every write whose parameters are in its path send none, and a
+     * server is entitled to refuse a body it is told nothing about with 415.
+     */
+    it("forwards a bodiless POST or DELETE without a body, never chunked", async () => {
+        for (const [path, method] of [
+            ["/api/auth/refresh", "POST"],
+            ["/api/containers/01-bodiless/move", "POST"],
+            ["/api/containers/01-bodiless", "DELETE"]
+        ] as const) {
+            const response = await withSecret(path, { method });
+            expect(response.status, `${method} ${path}`).toBe(200);
+            const forwarded = seen.at(-1);
+            expect(forwarded, `${method} ${path}`).toMatchObject({ url: path, method, body: "" });
+            expect(forwarded?.transferEncoding, `${method} ${path}`).toBeUndefined();
+            expect(forwarded?.contentLength ?? "0", `${method} ${path}`).toBe("0");
+        }
+    });
+
+    /**
+     * The same rule on the socket's leg (ADR 0138), where it is visible without a gateway: the
+     * caller is handed no body at all for a bodiless write — not an empty one read off a stream that
+     * was never going to carry anything — and the bytes of a write that has them.
+     */
+    it("hands the socket no body for a bodiless write, and the body of one that has it", async () => {
+        const handed: { method: string; path: string; body: string | undefined }[] = [];
+        const own = new LocalOrigin({
+            session: (() => {
+                const separate = new Session(join(dir, "socket-leg.json"), box, log);
+                separate.setServerUrl(upstreamUrl);
+                return separate;
+            })(),
+            shell,
+            log,
+            upstream: async (method, target, _headers, body) => {
+                handed.push({
+                    method,
+                    path: target.pathname,
+                    body: body === undefined ? undefined : Buffer.from(body).toString("utf8")
+                });
+                // Not carried: the origin fetches it, as it does when the socket is down.
+                return undefined;
+            }
+        });
+        const leg = await own.start();
+        try {
+            const ask = (path: string, init: RequestInit) =>
+                fetch(`http://127.0.0.1:${leg.port}${path}`, {
+                    ...init,
+                    headers: { ...(init.headers ?? {}), [launchHeader]: leg.secret }
+                });
+            const id = "01a00000-0000-7000-8000-00000000b0d1";
+            expect((await ask(`/api/containers/${id}/restore`, { method: "POST" })).status).toBe(200);
+            expect((await ask(`/api/containers/${id}`, { method: "DELETE" })).status).toBe(200);
+            expect(
+                (
+                    await ask(`/api/containers/${id}/move`, {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: '{"parentId":null}'
+                    })
+                ).status
+            ).toBe(200);
+        } finally {
+            await own.stop();
+        }
+        expect(handed).toEqual([
+            { method: "POST", path: "/api/containers/01a00000-0000-7000-8000-00000000b0d1/restore", body: undefined },
+            { method: "DELETE", path: "/api/containers/01a00000-0000-7000-8000-00000000b0d1", body: undefined },
+            {
+                method: "POST",
+                path: "/api/containers/01a00000-0000-7000-8000-00000000b0d1/move",
+                body: '{"parentId":null}'
+            }
+        ]);
+        // And what the fetch it fell back to sent: the move's body, intact.
+        expect(seen.at(-1)).toMatchObject({ method: "POST", body: '{"parentId":null}' });
+    });
+
+    it("still forwards the body of a write that has one, sized or chunked", async () => {
+        const sized = await withSecret("/api/containers", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: '{"name":"x"}'
+        });
+        expect(sized.status).toBe(200);
+        expect(seen.at(-1)).toMatchObject({ method: "POST", body: '{"name":"x"}' });
+
+        // A window streaming a body it has no length for: `transfer-encoding: chunked`, no length.
+        const status = await new Promise<number>((resolve, reject) => {
+            const asking = request(
+                {
+                    host: "127.0.0.1",
+                    port: running.port,
+                    path: "/api/blobs/streamed",
+                    method: "PUT",
+                    headers: { [launchHeader]: running.secret, "content-type": "application/octet-stream" }
+                },
+                (answer) => {
+                    answer.resume();
+                    resolve(answer.statusCode ?? 0);
+                }
+            );
+            asking.on("error", reject);
+            asking.write("first,");
+            asking.end("second");
+        });
+        expect(status).toBe(200);
+        expect(seen.at(-1)).toMatchObject({ url: "/api/blobs/streamed", method: "PUT", body: "first,second" });
     });
 
     /**

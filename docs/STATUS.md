@@ -2,6 +2,57 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-17, after the move — two faults it caused, both found and fixed; the old instance is
+stopped.**
+
+**Every notification arrived twice, because two instances were sending them.** Cluster6 was left
+running as the rollback and it still had the database the copy was taken from, the same FCM service
+account and the same device registrations — so both servers pushed to the same phones. Nothing
+reaches cluster6 by name any more, which is why only the push was visible. It is now **stopped and
+its data kept**: every Deployment and StatefulSet scaled to zero and `note-pg` hibernated
+(`cnpg.io/hibernation: on`, CloudNativePG 1.30), which leaves all five PVCs Bound and the Cluster
+object in place. Nothing runs there; it is a cold copy to point DNS back at.
+
+**The desktop apps sat on "reconnecting" until a new sign-in, and the gateway change is why.** The
+chain, end to end:
+
+- the window's log said, of the session restore, `ApiRequestError: Unsupported Media Type` — a
+  **415** on `POST /api/auth/refresh`;
+- Fastify answers 415 for a content type it has no parser for, and a request with **no body and no
+  content type** is one of those. Measured against the live instance: a chunked bodiless POST to
+  `/api/auth/refresh` is 415, the same request with `Content-Length: 0` is 401 — the route ran.
+  `DELETE` and `PATCH` are the same;
+- **nginx hid it for a year.** It buffers a request body and forwards it with `Content-Length: 0`,
+  which Fastify reads as no body. Envoy streams, so the same request arrives chunked;
+- the desktop proxy forwards every non-GET as a stream (`Readable.toWeb`, `duplex: "half"`), so in
+  the app every bodiless write became chunked-with-no-type;
+- with the refresh refused, the window never had a real token to offer, and the main process will
+  not dial with the offline one: `not dialling: no window has offered a token a server would accept`
+  is in the app's log at every launch since. A sign-in gets a real token (that POST has a body), and
+  a relaunch asks again — which is exactly the shape reported.
+
+Fixed in both layers: the server treats an empty body as no body whatever the headers say
+(`916296ab`, with `empty-body.test.ts` pinning the four cases), and the desktop proxy forwards a body
+only when the window sent one (`25532505`). **The server half is what reaches installed apps** — the
+desktop half needs an installer (ADR 0101), and the apps in the field keep sending chunked until they
+get one.
+
+**So this needs a release to reach anybody.** `v0.99.6` from this `main`, then `image.tag` and the
+`OCIRepository` tag in `apps/cluster4/note` raised together in one merge request. Nothing on the
+cluster can work around it in the meantime: the request body is buffered or it is not, and that is
+the gateway's behaviour.
+
+**The chart gap the move exposed is closed.** `postgres.resources` is a value now (`1a3e450d`) where
+cluster4 had to patch the rendered CNPG `Cluster` through `postRenderers`. Everything else the move
+needed was already configurable — `gateway.className`, `gateway.sectionName`,
+`networkPolicy.gatewayNamespace`/`gatewayPodSelector`, `pluginEgress.extraRules`,
+`secrets.existingSecret`, `storageClassName`, `rustfs.image`. Two knobs are still missing and neither
+was needed: placement for the CNPG pods (`nodeSelector`, `tolerations`, `affinity` — the chart says
+out loud that its own do not reach them) and pod annotations, which is how a Velero file-backup
+opt-in would be expressed. **The cluster keeps its `postRenderers` patch until a release ships the
+value**, because `values.schema.json` has `additionalProperties: false` and an unknown value fails
+the release outright.
+
 **2026-12-17 — Note runs on cluster4, on its own name, with cluster6's data in it. The move is done.**
 
 `https://note.sqa.iste.uni-stuttgart.de` is served by cluster4, deployed by Flux out of
@@ -24,14 +75,14 @@ Three things the run established, all of them now in the runbook:
   resolve to cluster4's VIP, kube-proxy DNATs that to an Envoy data-plane pod, and
   `note-plugin-egress` denies the pod CIDR on purpose — so both mirrors timed out where they had
   worked on cluster6, whose wiki and chat were another cluster. `pluginEgress.extraRules` opens the
-  gateway's proxy pods on 10443/443 and nothing else. The RocketChat mirror then logged `realtime:
-  connected to RocketChat`, **which is the proof that the carried `SECRETS_KEY` decrypts the stored
-  upstream credentials** — the one thing a row count cannot show.
+  gateway's proxy pods on 10443/443 and nothing else. The RocketChat mirror then logged
+  `realtime: connected to RocketChat`, **which is the proof that the carried `SECRETS_KEY` decrypts
+  the stored upstream credentials** — the one thing a row count cannot show.
 - **A changed service token needs its service restarted.** The chart's README is right that a token
-  *arriving* does not (`note-svc-table` logged "a service token arrived … starting", which is the
+  _arriving_ does not (`note-svc-table` logged "a service token arrived … starting", which is the
   projected-Secret assumption the chart had never seen tested on a real cluster). A token that
-  changes under a running service is different: mail and rocketchat answered `PluginApiError:
-  Invalid service token` until `rollout restart`.
+  changes under a running service is different: mail and rocketchat answered
+  `PluginApiError: Invalid service token` until `rollout restart`.
 - **`suspend: false` does not bring the replicas back.** With no `driftDetection` on the HelmRelease,
   a reconcile of an already-Ready release re-runs no Helm, so whatever was scaled to zero by hand
   stays at zero until it is scaled back by hand.
@@ -60,10 +111,10 @@ adding it is the cutover** (below).
 - **The DNS record has already moved.** `note.sqa.iste.uni-stuttgart.de` resolves to
   `129.69.217.218` — cluster4's VIP — and has no listener there, so a TLS handshake for that name is
   reset and **the instance is publicly dark**. Plain HTTP gets cluster4's 301. Cluster6 still serves
-  it perfectly by address: `curl --resolve note.sqa.iste.uni-stuttgart.de:443:129.69.217.251
-  https://note.sqa.iste.uni-stuttgart.de/api/health` answers 200. Two consequences: there is no way
-  to test the new instance under the real name without publishing it, so the data moves first and
-  the listener is last; and the sooner that lands, the sooner the name works again.
+  it perfectly by address — a `curl --resolve` of the name onto `129.69.217.251` answers 200 on
+  `/api/health`. Two consequences: there is no way to test the new instance under the real name
+  without publishing it, so the data moves first and the listener is last; and the sooner that
+  lands, the sooner the name works again.
 - **Both merge requests are open**, each one commit:
   [!458](https://git.sqa.iste.uni-stuttgart.de/deployment/sqa-gitops-fluxcd/-/merge_requests/458) is
   the deployment and
@@ -120,7 +171,7 @@ adding it is the cutover** (below).
   nodes at 61–90 % requested memory are the first thing a kubelet evicts.
 - **Backups get better by moving, but not yet good.** Cluster4's Velero copies every volume in the
   namespace hourly and daily (`defaultVolumesToFsBackup`), which is a real backup for the blob store
-  and a live file copy for Postgres. The chart's `backup.enabled` needs the Barman Cloud *plugin*,
+  and a live file copy for Postgres. The chart's `backup.enabled` needs the Barman Cloud _plugin_,
   which that cluster does not have; its other six CNPG clusters archive with the operator's in-tree
   `barmanObjectStore`, and patching that onto `note-pg` is the obvious follow-up.
 - **Done, in this order:** !458 merged and reconciled; five bootstrap Jobs complete; both sides

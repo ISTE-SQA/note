@@ -2,8 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-12-17, after the move — two faults it caused, both found and fixed; the old instance is
+**2026-12-17/18, after the move — two faults it caused, both fixed and deployed; the old instance is
 stopped.**
+
+`v0.99.6` and `v0.99.7` are released and on cluster4, and the instance is checked through its public
+address: `/api/health` and the shell 200, **26 of 26 plugin assets 200**, 22 pods Running with zero
+restarts, the server log empty at `warn`, and both mirrors reconnected (the RocketChat one replayed
+two changes on catch-up). The two requests that mattered:
+
+| Request                                    | Before                   | Now                      |
+| :----------------------------------------- | :----------------------- | :----------------------- |
+| chunked bodiless `POST /api/auth/refresh`  | 415                      | **401** — the route runs |
+| chunked bodiless `DELETE` on a container   | 415                      | **401**                  |
+| `application/octet-stream` **with** a body | 415, then 503 in v0.99.6 | **415**                  |
+
+That middle row is the one v0.99.7 exists for: v0.99.6's parser destroyed the request stream on the
+first byte it would not accept, which reset the connection before the reply was written — no answer
+at all straight to the pod, and a 503 through the gateway. It pauses the stream now. `inject` cannot
+see that difference, so the test for it listens on a real port; it fails against v0.99.6's code.
+
+Both releases were **a single tag with nothing to prepare**, which is new: `Chart.yaml` no longer
+carries a version to bump (below), and the workflow stamped `0.99.6` and `0.99.7` from the tags.
 
 **Every notification arrived twice, because two instances were sending them.** Cluster6 was left
 running as the rollback and it still had the database the copy was taken from, the same FCM service
@@ -37,10 +56,10 @@ only when the window sent one (`25532505`). **The server half is what reaches in
 desktop half needs an installer (ADR 0101), and the apps in the field keep sending chunked until they
 get one.
 
-**So this needs a release to reach anybody.** `v0.99.6` from this `main`, then `image.tag` and the
-`OCIRepository` tag in `apps/cluster4/note` raised together in one merge request. Nothing on the
-cluster can work around it in the meantime: the request body is buffered or it is not, and that is
-the gateway's behaviour.
+**It needed a release to reach anybody**, and got two: nothing on the cluster could work around it,
+because the request body is buffered or it is not and that is the gateway's behaviour. The desktop
+half of the fix still reaches nobody until an installer is built (ADR 0101) — the apps in the field
+keep forwarding bodiless writes as chunked streams, which the server now accepts.
 
 **The chart gap the move exposed is closed.** `postgres.resources` is a value now (`1a3e450d`) where
 cluster4 had to patch the rendered CNPG `Cluster` through `postRenderers`. Everything else the move
@@ -49,9 +68,10 @@ needed was already configurable — `gateway.className`, `gateway.sectionName`,
 `secrets.existingSecret`, `storageClassName`, `rustfs.image`. Two knobs are still missing and neither
 was needed: placement for the CNPG pods (`nodeSelector`, `tolerations`, `affinity` — the chart says
 out loud that its own do not reach them) and pod annotations, which is how a Velero file-backup
-opt-in would be expressed. **The cluster keeps its `postRenderers` patch until a release ships the
-value**, because `values.schema.json` has `additionalProperties: false` and an unknown value fails
-the release outright.
+opt-in would be expressed. The cluster's `postRenderers` patch is **gone** as of `v0.99.6`, replaced by the value; the rendered
+resources are identical, so the Postgres pods did not churn. (It had to wait for the release:
+`values.schema.json` has `additionalProperties: false`, so passing an unknown value to the older
+chart would have failed the HelmRelease outright.)
 
 **2026-12-17 — Note runs on cluster4, on its own name, with cluster6's data in it. The move is done.**
 

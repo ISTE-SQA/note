@@ -2,6 +2,46 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-18 — chat approvals wait, the chart's last gaps, and both Playwright side suites run.**
+Nothing here is released or deployed; all of it is on `main` locally.
+
+- **A question the assistant asks in a chat no longer lapses** (ADR 0235, migration `0019`, which
+  makes `agent_approval.expires_at` nullable and clears it on chat questions already waiting). It
+  waits until it is answered, Stop is pressed, or the chat is deleted. A workflow `ask` still lapses
+  after ten minutes. Open: in a shared chat, a parked turn blocks the others until its owner answers
+  or stops.
+- **Asking is a trigger.** `agent.approvalRequested` ("Assistant asks for approval") is delivered
+  only to the person asked, with the chat as its container. Trigger → notify with "Mark read when
+  opened" gives a notification that is read while the chat is in front and once the question ends.
+  **A folder in front no longer marks a read-when-opened notification read** (ADR 0053 §5); a room or
+  mail folder as parent still does. The chat view keeps the transcript's end in view on any growth,
+  which was why an approval card showed only its top half. Verified in a browser on the dev stack
+  (`.measure/approval-chat.mjs`); the OS toast and Android were not tried on a device.
+- **Chart:** `backup.method: barmanObjectStore` (default `plugin`) backs Postgres up through CNPG's
+  in-tree barman-cloud on a cluster without the Barman Cloud plugin, as cluster4 is. CNPG removes
+  that support in 1.32, so such a cluster must move to the plugin before upgrading the operator.
+  The global `nodeSelector`/`tolerations` now reach the CNPG pods, `postgres.affinity` sets CNPG's
+  own, and `podAnnotations` exist globally and per postgres/redis/rustfs (a Velero opt-in, for
+  example). Default values render byte-identical; kubeconform 548/548 valid. **Not applied on any
+  cluster**: cluster4 should set `backup.method=barmanObjectStore` (check its CNPG is ≤ 1.31) and
+  confirm `ContinuousArchiving` and a first base backup. The README's example no longer names a real
+  cluster.
+- **`test:desktop` is 6/6 on this box for the first time.** Its failures were not environmental:
+  Electron 45.2.3 crashes on a `titleBarOverlay` under headless Ozone, so the overlay is skipped
+  there only (`b758a3959`), and the spec had drifted (splash window, `h2`, five new bridge keys).
+  **`test:offline`**: every spec passed, though no full run was clean (one wasm load
+  `ERR_NETWORK_CHANGED`, one shares timing on a restarting stack, both green alone).
+  `plugin-update.spec.ts` had timed out since 2026-12-14 because the harness put back an older
+  signature, which the server refuses; it now re-signs (`74c4a2045`). Neither suite found a
+  regression from the proxy's `carriesBody` change. A unit test now pins that a bodiless write goes
+  upstream with no body, but undici on loopback sends an empty stream as `content-length: 0` anyway,
+  so the 415 is reproduced only through a streaming gateway, not here.
+- **Body parsers:** `body-parsers.integration.test.ts` pins that uploads, release artefacts and
+  render callbacks keep their own parsers beside the root `*` parser (each of four breaks turns it
+  red).
+- The installers are still not built: the proxy fix, the 14 December main-process fixes and
+  ws 8.23.2 reach no installed app until one is.
+
 **2026-12-17/18, after the move — two faults it caused, both fixed and deployed; the old instance is
 stopped.**
 

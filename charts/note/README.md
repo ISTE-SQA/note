@@ -180,14 +180,14 @@ What the shared Gateway must offer: a listener for `config.publicHost` that admi
 namespace and terminates TLS with `<tls.secretName>` from that namespace. Plain HTTP and its redirect
 are the Gateway's: the chart attaches nothing to them.
 
-For example, the SQA cluster, where `palladio.sqa.iste.uni-stuttgart.de` shares the address: Gateway
-`public` in namespace `gateway`, class `nginx`; listener `http` (port 80, routes from `gateway` only,
-redirecting every host to https) and listener `note-https` (port 443, `note.sqa.iste.uni-stuttgart.de`,
-routes from `note` only, certificate `note-tls` from `note`). A complete values file for Note there:
+For example, a kubespray cluster whose NGINX Gateway Fabric Gateway `public`, in namespace `gateway`,
+has a listener `http` (port 80, routes from `gateway` only, redirecting every host to https) and a
+listener `note-https` (port 443, `note.example.org`, routes from `note` only, certificate `note-tls`
+from `note`). A complete values file for Note there:
 
 ```yaml
 config:
-  publicHost: note.sqa.iste.uni-stuttgart.de
+  publicHost: note.example.org
   # The cluster's pod network. Still TRUSTED_PROXIES and RENDER_SERVICE_ALLOWED_IPS; the
   # NetworkPolicies are what narrow it to the Gateway and Note's own pods.
   podCIDR: 10.233.64.0/18
@@ -198,7 +198,7 @@ gateway:
   sectionName: note-https
   className: nginx # NGF: the body-size and timeout policies
 tls:
-  # The HARICA certificate, a Secret in namespace note kept by hand. No issuer.
+  # A certificate issued elsewhere, a Secret in namespace note kept by hand. No issuer.
   secretName: note-tls
 networkPolicy:
   enabled: true

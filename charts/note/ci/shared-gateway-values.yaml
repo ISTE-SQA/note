@@ -1,4 +1,4 @@
-# CI only: Note on a shared cluster, as on SQA's (README.md, "Shared cluster"). The Gateway `public`
+# CI only: Note on a shared cluster, the example in README.md, "Shared cluster". The Gateway `public`
 # in `gateway` belongs to the cluster's own configuration; Note attaches its routes to the HTTPS
 # listener, keeps its TLS Secret in its own namespace behind a ReferenceGrant, renders the NGF
 # policies without creating the Gateway, and turns its NetworkPolicies on. Placeholder values.

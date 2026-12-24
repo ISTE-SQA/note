@@ -64,6 +64,7 @@ describe("the window controls inset", () => {
 
         expect(module.controlsInset.value).toEqual({ side: "left", width: 84, height: 40 });
         expect(document.documentElement.style.getPropertyValue("--note-controls-left")).toBe("84px");
+        expect(module.controlsOnLeft.value).toBe(true);
     });
 
     /** Maximising a window moves the buttons; the strip has to be told, or it pads the wrong amount. */
@@ -109,5 +110,6 @@ describe("the window controls inset", () => {
         module.startWindowControls();
 
         expect(module.controlsInset.value.width).toBe(0);
+        expect(module.controlsOnLeft.value).toBe(false);
     });
 });

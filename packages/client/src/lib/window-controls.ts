@@ -1,5 +1,5 @@
 import { logger } from "@/lib/logger";
-import { ref, type Ref } from "vue";
+import { computed, ref, type ComputedRef, type Ref } from "vue";
 
 /**
  * How much of the top edge belongs to the window's own buttons (ADR 0002).
@@ -11,8 +11,8 @@ import { ref, type Ref } from "vue";
  *
  * The measurement comes from the browser where there is one to ask: `navigator.windowControlsOverlay`
  * reports the rectangle the page still owns, and fires `geometrychange` when the window is maximised,
- * restored or resized. Where the API is missing but the window is still frameless — macOS today — the
- * desktop app's own bridge answers with the inset it arranged, so "how much space is spoken for" has
+ * restored, resized or, on macOS, put in full screen. Where the API is missing the desktop app's own
+ * bridge answers with the inset it arranged, so "how much space is spoken for" has
  * one shape everywhere.
  *
  * In a browser this is all zero and nothing changes, which is the point: the same shell runs in both.
@@ -30,6 +30,11 @@ export interface ControlsInset {
 const none: ControlsInset = { side: "right", width: 0, height: 0 };
 
 export const controlsInset: Ref<ControlsInset> = ref(none);
+
+/** Whether the window's buttons are over its left edge right now: macOS, and not in full screen. */
+export const controlsOnLeft: ComputedRef<boolean> = computed(
+    () => controlsInset.value.side === "left" && controlsInset.value.width > 0
+);
 
 /**
  * How wide the shell's own buttons beside the window controls are, in CSS pixels (ADR 0194).
@@ -149,8 +154,7 @@ export function startWindowControls(): void {
         return;
     }
 
-    // No overlay API: ask the app what it arranged. macOS is the case that matters, where the traffic
-    // lights are positioned by the window itself and no web API describes them.
+    // No overlay API: ask the app what it arranged.
     void bridge?.controlsRect?.().then(apply, (error: unknown) => {
         logger.warn("could not measure the window controls", error);
     });

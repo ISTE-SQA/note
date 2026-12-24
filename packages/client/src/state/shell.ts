@@ -19,6 +19,9 @@ import { ref, type Ref } from "vue";
  */
 export const sidebarVisible: RemovableRef<boolean> = useLocalStorage("note.sidebar-visible", true);
 
+/** How wide the side rail is, in pixels: its `w-14`. What stands to the left of the panes when the sidebar is closed. */
+export const railWidth = 56;
+
 /** Shows or hides the sidebar — the logo, Mod+B and the divider all call this. */
 export function toggleSidebar(): void {
     sidebarVisible.value = !sidebarVisible.value;

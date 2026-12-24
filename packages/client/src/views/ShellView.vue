@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CornerDock from "@/components/CornerDock.vue";
+import ControlsSpacer from "@/components/layout/ControlsSpacer.vue";
 import DownloadsButton from "@/components/layout/DownloadsButton.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
 import MobileShell from "@/components/mobile/MobileShell.vue";
@@ -248,6 +249,7 @@ watch(
                 :style="{ width: `${sidebarWidth}px` }"
                 data-testid="shell-sidebar"
             >
+                <ControlsSpacer />
                 <ContainerTree />
             </aside>
 

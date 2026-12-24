@@ -19,6 +19,7 @@ import {
     sameArrangement,
     setSizes,
     splitPane,
+    topLeftLeaf,
     topRightLeaf,
     splitRoot,
     tabCount,
@@ -881,6 +882,16 @@ describe("sameArrangement", () => {
  * Which pane the desktop app's window buttons float over (ADR 0002). Not a measurement: the strip's
  * padding has to be right in the first frame, before anything has been laid out.
  */
+describe("the top left pane", () => {
+    it("is the left-hand one of a side-by-side split, and the upper one of a stacked split", () => {
+        const { layout, tabIds } = withTabs(2);
+        for (const side of ["right", "down"] as const) {
+            const split = valid(splitPane(layout, leaves(layout)[0]!.id, side, tabFor(layout, tabIds[1]!)).layout);
+            expect(topLeftLeaf(split)?.id).toBe(leaves(split)[0]!.id);
+        }
+    });
+});
+
 describe("the top right pane", () => {
     it("is the only pane when there is only one", () => {
         const { layout } = withTabs(1);

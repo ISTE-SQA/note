@@ -9,6 +9,7 @@ import { ApiRequestError } from "@/lib/api";
 import { passkeyAvailability, passkeyErrorMessage, signInWithPasskey } from "@/lib/passkeys";
 import { adoptPasskeySession, login } from "@/state/auth";
 import { logger } from "@/lib/logger";
+import { isDesktop } from "@/lib/window-controls";
 import { KeyRound } from "@lucide/vue";
 import { nextTick, onMounted, ref, useTemplateRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -101,6 +102,9 @@ async function submit(): Promise<void> {
 
 <template>
     <main class="flex h-full items-center justify-center bg-background p-6">
+        <!-- The desktop app has no title bar, and this page no tab strip to move the window by. -->
+        <div v-if="isDesktop" class="app-drag fixed inset-x-0 top-0 h-10" aria-hidden="true" />
+
         <div class="flex w-full max-w-sm flex-col items-center gap-6">
             <!-- The mark, at the one size it is ever seen large. Everywhere else in the shell it is
                  twenty-eight pixels in the rail; this is the screen that gets to say the name. -->

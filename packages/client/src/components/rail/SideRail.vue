@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
+import ControlsSpacer from "@/components/layout/ControlsSpacer.vue";
 import NotificationBell from "@/components/notifications/NotificationBell.vue";
 import RailFolder from "@/components/rail/RailFolder.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
@@ -298,6 +299,8 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
         @dragover="allowDrop"
         @drop="swallowDrop"
     >
+        <ControlsSpacer />
+
         <Tooltip>
             <TooltipTrigger as-child>
                 <button

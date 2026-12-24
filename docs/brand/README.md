@@ -11,16 +11,17 @@ Drawn on Lucide's 24 × 24 grid, so it sits correctly next to any `lucide-react`
 
 ## Files
 
-| File                | Use                                                                          |
-| ------------------- | ---------------------------------------------------------------------------- |
-| `icon.svg`          | Default / idle state. Stroke is `currentColor` — colour it from CSS.         |
-| `icon-selected.svg` | **Selected / active state.** Amber gradient stroke + brighter gradient star. |
-| `icon-badge.svg`    | Solid gradient hexagon, knocked-out contents. App icon, favicon, avatar.     |
-| `Icon.tsx`          | React component. Handles both states and gradient-ID collisions.             |
-| `paths.json`        | Raw `d` strings, if you need to rebuild the SVG yourself.                    |
-| `preview.html`      | Open in a browser: every size, both themes, in-context nav.                  |
-| `png/`              | Rasterised badge at favicon / app-icon sizes.                                |
-| `generator/`        | Python that produced the geometry. Only needed to change the shape.          |
+| File                | Use                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `icon.svg`          | Default / idle state. Stroke is `currentColor` — colour it from CSS.                                   |
+| `icon-selected.svg` | **Selected / active state.** Amber gradient stroke + brighter gradient star.                           |
+| `icon-badge.svg`    | Solid gradient hexagon, knocked-out contents. App icon, favicon, avatar.                               |
+| `icon-macos.svg`    | The outline on a dark tile, on Apple's 1024 grid. `packages/desktop/build/icon-mac.png` is its render. |
+| `Icon.tsx`          | React component. Handles both states and gradient-ID collisions.                                       |
+| `paths.json`        | Raw `d` strings, if you need to rebuild the SVG yourself.                                              |
+| `preview.html`      | Open in a browser: every size, both themes, in-context nav.                                            |
+| `png/`              | Rasterised badge at favicon / app-icon sizes.                                                          |
+| `generator/`        | Python that produced the geometry. Only needed to change the shape.                                    |
 
 ---
 

@@ -94,6 +94,9 @@ nsis:
   deleteAppDataOnUninstall: false
 
 mac:
+  # Its own, on a dark tile (`docs/brand/icon-macos.svg`): macOS puts a mark with no background on a
+  # light one. The tray icon stays the bare mark, which is what a menu bar template needs.
+  icon: build/icon-mac.png
   category: public.app-category.productivity
   # The zip alone. It is what the updater unpacks over the running bundle and what an instance serves
   # (one artefact per platform, ADR 0101), and a person opens it with a double click. No `arch`: the

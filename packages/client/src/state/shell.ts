@@ -19,12 +19,21 @@ import { ref, type Ref } from "vue";
  */
 export const sidebarVisible: RemovableRef<boolean> = useLocalStorage("note.sidebar-visible", true);
 
-/** How wide the side rail is, in pixels: its `w-14`. What stands to the left of the panes when the sidebar is closed. */
-export const railWidth = 56;
-
 /** Shows or hides the sidebar — the logo, Mod+B and the divider all call this. */
 export function toggleSidebar(): void {
     sidebarVisible.value = !sidebarVisible.value;
+}
+
+/**
+ * A container the sidebar has been asked to show, until the tree takes it (`auto-reveal.ts`). Held
+ * rather than called, because a closed sidebar has no tree yet to call.
+ */
+export const revealRequest: Ref<string | undefined> = ref(undefined);
+
+/** Shows `id` in the sidebar, unfolded, opening the sidebar if it is closed. */
+export function revealInSidebar(id: string): void {
+    sidebarVisible.value = true;
+    revealRequest.value = id;
 }
 
 /**

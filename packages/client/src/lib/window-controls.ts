@@ -66,8 +66,13 @@ export function runningOnAndroid(): boolean {
     return (globalThis as { note?: NativeBridge }).note?.platform === "android";
 }
 
+/** Whether this shell is in the desktop app on a Mac, in full screen or not. */
+export function runningOnMac(): boolean {
+    return (globalThis as { note?: NativeBridge }).note?.platform === "darwin";
+}
+
 /**
- * The same question, answered without waiting for {@link startWindowControls}.
+ * What {@link isDesktop} says, answered without waiting for {@link startWindowControls}.
  *
  * The login view runs before the shell boots, and the passkey button on it has to know which of the
  * two clients it is being drawn in (ADR 0068). Reading the bridge is cheap and is true from the first

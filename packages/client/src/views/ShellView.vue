@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import CornerDock from "@/components/CornerDock.vue";
-import ControlsSpacer from "@/components/layout/ControlsSpacer.vue";
 import DownloadsButton from "@/components/layout/DownloadsButton.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
+import TitleRow from "@/components/layout/TitleRow.vue";
 import MobileShell from "@/components/mobile/MobileShell.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
@@ -18,6 +18,7 @@ import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { watchReachability } from "@/state/probe";
 import { watchDesktopServer } from "@/lib/desktop-server";
 import { watchNativeNotifications } from "@/lib/desktop-notifications";
+import { watchPlace } from "@/state/place";
 import { watchDownloads } from "@/state/downloads";
 import { watchBackButton } from "@/state/back";
 import { followAccount } from "@/state/account-follow";
@@ -57,6 +58,8 @@ let stopWatchingServer: (() => void) | undefined;
 let stopWatchingNotifications: (() => void) | undefined;
 /** Notifications a workflow marked read-when-opened, read as they come on screen. */
 let stopReadingWhenOpened: (() => void) | undefined;
+/** The path in macOS' title row, and the window's name. Nothing at all anywhere else. */
+let stopWatchingPlace: (() => void) | undefined;
 let stopWatchingDownloads: (() => void) | undefined;
 /** The Android app's back button (ADR 0210). */
 let stopWatchingBack: (() => void) | undefined;
@@ -82,6 +85,7 @@ onMounted(() => {
         (id, containerId) => void activateNotification(id, containerId)
     );
     stopReadingWhenOpened = readWhenOpened();
+    stopWatchingPlace = watchPlace();
     stopWatchingDownloads = watchDownloads();
     stopWatchingBack = watchBackButton();
     stopFollowingAccount = followAccount();
@@ -94,6 +98,7 @@ onBeforeUnmount(() => {
     stopWatchingServer?.();
     stopWatchingNotifications?.();
     stopReadingWhenOpened?.();
+    stopWatchingPlace?.();
     stopWatchingDownloads?.();
     stopWatchingBack?.();
     stopFollowingAccount?.();
@@ -231,10 +236,12 @@ watch(
     -->
     <MobileShell v-if="compact" />
 
-    <div v-else class="flex h-full overflow-hidden bg-background text-foreground">
-        <SideRail />
+    <div v-else class="flex h-full flex-col overflow-hidden bg-background text-foreground">
+        <TitleRow />
 
         <div class="flex min-h-0 min-w-0 flex-1">
+            <SideRail />
+
             <!-- Toggled from the rail's mark, from Mod+B and from the divider beside it.
                  `v-if` rather than a width transition: the tree is a live subscription, and a hidden
                  sidebar should not keep reacting to changes nobody can see.
@@ -249,7 +256,6 @@ watch(
                 :style="{ width: `${sidebarWidth}px` }"
                 data-testid="shell-sidebar"
             >
-                <ControlsSpacer />
                 <ContainerTree />
             </aside>
 

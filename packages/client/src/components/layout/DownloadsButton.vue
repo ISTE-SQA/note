@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatBytes } from "@/lib/offline";
-import { reserveBesideControls } from "@/lib/window-controls";
+import { controlsInset, controlsOnLeft, reserveBesideControls } from "@/lib/window-controls";
 import {
     cancelDownload,
     clearAllDownloads,
@@ -157,8 +157,8 @@ function percentOf(entry: DownloadEntry): number | undefined {
     -->
     <div
         v-if="visible"
-        class="app-no-drag fixed top-0 z-40 flex h-10 w-10 items-center justify-center"
-        :style="{ right: 'var(--note-controls-right, 0px)' }"
+        class="app-no-drag fixed z-40 flex h-10 w-10 items-center justify-center"
+        :style="{ top: `${controlsOnLeft ? controlsInset.height : 0}px`, right: 'var(--note-controls-right, 0px)' }"
         data-testid="downloads"
     >
         <Popover v-model:open="downloadsOpen">

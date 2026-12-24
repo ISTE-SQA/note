@@ -64,8 +64,11 @@ import type { NativeNotificationRequest } from "./notifications.js";
  * It is the shell's tab-strip height (`h-10`, 40px) and has to be: the buttons sit *in* that strip,
  * beside the tabs, and a taller overlay would take a bite out of the pane below it while a shorter
  * one would clip them.
+ *
+ * On macOS they are wider than the rail below them and get a row of the shell's to themselves
+ * (`TitleRow.vue`), which takes its height from this one: 28px, as slim as a Mac's own title bars.
  */
-const titleBarHeight = 40;
+const titleBarHeight = process.platform === "darwin" ? 28 : 40;
 
 /*
  * What macOS calls this app in "About Note" and "Quit Note", and files its profile and its Keychain
@@ -821,7 +824,7 @@ function registerShellHandlers(): void {
     ipcMain.handle("note:controls-rect", () => {
         if (process.platform === "darwin") {
             // Traffic lights, on the left; the width is what the overlay itself reports for them.
-            return { side: "left", width: 92, height: titleBarHeight };
+            return { side: "left", width: 84, height: titleBarHeight };
         }
         return { side: "right", width: 138, height: titleBarHeight };
     });

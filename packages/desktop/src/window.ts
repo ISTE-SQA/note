@@ -79,7 +79,7 @@ export function isOwnOrigin(target: string, origin: string): boolean {
  * maximise, something a hand-built button cannot have. The renderer reads the rectangle they occupy
  * from `navigator.windowControlsOverlay` and reserves it at the end of the rightmost tab strip.
  *
- * On macOS the traffic lights are on the *left*, over the side rail rather than the tab strip, and the
+ * On macOS the traffic lights are on the *left*, in a row the shell gives them (`TitleRow.vue`), and the
  * same API reports them — but only because `titleBarOverlay` is set there too. Without it the page is
  * told there is no overlay, which reads as no buttons, and the shell draws underneath them. It also
  * says when they go away, which on a Mac is what full screen does.
@@ -93,7 +93,7 @@ export function isOwnOrigin(target: string, origin: string): boolean {
 
 export interface WindowOptions {
     url: string;
-    /** The shell's tab-strip height: the buttons are drawn in it, not above it. */
+    /** The height of the strip of the shell the buttons are drawn in, not above. */
     titleBarHeight: number;
     secret: string;
     preload: string;
@@ -218,7 +218,7 @@ function constructWindow(options: WindowOptions): BrowserWindow {
         ? new BrowserWindow({
               ...common,
               titleBarStyle: "hiddenInset",
-              trafficLightPosition: { x: 16, y: 14 },
+              trafficLightPosition: { x: 12, y: 7 },
               titleBarOverlay: { height: options.titleBarHeight }
           })
         : new BrowserWindow({

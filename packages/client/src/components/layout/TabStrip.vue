@@ -26,10 +26,9 @@ import {
     promoteTab
 } from "@/state/layout";
 import { scrollSideways } from "@/lib/wheel";
-import { besideControls, controlsInset, controlsOnLeft, isDesktop } from "@/lib/window-controls";
-import { topLeftLeaf, topRightLeaf } from "@/lib/layout-tree";
+import { besideControls, controlsInset, isDesktop } from "@/lib/window-controls";
+import { topRightLeaf } from "@/lib/layout-tree";
 import { activeLayout } from "@/state/layout";
-import { railWidth, sidebarVisible } from "@/state/shell";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { openSharing } from "@/state/sharing";
@@ -101,31 +100,17 @@ const holdsControls = computed(() => {
 });
 
 /**
- * How far macOS' buttons reach into this strip. They are over the rail and stick out past it; an open
- * sidebar stands between them and every pane, so only the top left pane beside a closed one has any
- * to keep clear.
- */
-const leftOverhang = computed(() => {
-    const layout = activeLayout.value;
-    if (!controlsOnLeft.value || sidebarVisible.value || !layout || topLeftLeaf(layout)?.id !== props.pane.id) {
-        return 0;
-    }
-    return Math.max(0, controlsInset.value.width - railWidth);
-});
-
-/**
- * The window's buttons on whichever side they are, and the shell's own beside them — the downloads
- * button (ADR 0194), which is always at the right edge, left of the controls where those are there too.
+ * The window's buttons where they are over this strip, and the shell's own beside them — the downloads
+ * button (ADR 0194), which is always at the right edge. macOS' are on the left, in a row of their own
+ * (`TitleRow.vue`), and take nothing from here.
  */
 const controlsPadding = computed(() => {
-    const left = leftOverhang.value;
-    const right = holdsControls.value
-        ? (controlsInset.value.side === "right" ? controlsInset.value.width : 0) + besideControls.value
-        : 0;
-    return {
-        ...(left > 0 && { paddingLeft: `${left}px` }),
-        ...(right > 0 && { paddingRight: `${right}px` })
-    };
+    if (!holdsControls.value) {
+        return undefined;
+    }
+    const { side, width } = controlsInset.value;
+    const right = (side === "right" ? width : 0) + besideControls.value;
+    return right > 0 ? { paddingRight: `${right}px` } : undefined;
 });
 
 // --- titles -----------------------------------------------------------------------------------

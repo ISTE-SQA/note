@@ -8,6 +8,7 @@ import {
     selectedContainerId
 } from "@/state/containers";
 import { activeContainerId } from "@/state/layout";
+import { revealRequest } from "@/state/shell";
 import { nextTick, watch } from "vue";
 import { rowHeight, type FlatRow } from "./flatten";
 
@@ -132,10 +133,21 @@ export function useAutoReveal(
     );
 
     watch(activeContainerId, (id) => void follow(state, id), { immediate: true });
+    // After the one above, so that a tree opened by a request ends up at what was asked for.
+    watch(
+        revealRequest,
+        (id) => {
+            if (id) {
+                revealRequest.value = undefined;
+                void follow(state, id, { expand: true });
+            }
+        },
+        { immediate: true }
+    );
 }
 
 /** One reveal: open the way to `id`, take back the last reveal's rows, and bring the row on screen. */
-async function follow(state: RevealState, id: string | undefined): Promise<void> {
+async function follow(state: RevealState, id: string | undefined, options: { expand?: boolean } = {}): Promise<void> {
     const token = ++state.pass;
     // A blank tab, the start page, the agent: nothing in the tree corresponds, so the tree keeps
     // showing where the user was. Clearing the selection would lose it for no gain — but the
@@ -169,7 +181,7 @@ async function follow(state: RevealState, id: string | undefined): Promise<void>
     // this reveal's to take back.
     foldTheLastReveal(state);
     const openBefore = new Set(expanded);
-    reveal(id);
+    reveal(id, options);
     state.openedByReveal = [...expanded].filter((key) => !openBefore.has(key));
     // The levels are open; the row may still be on the third page of one of them, and a page after
     // the first is fetched by scrolling, which is the one thing a reveal cannot wait for somebody

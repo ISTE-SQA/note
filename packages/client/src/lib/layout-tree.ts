@@ -122,19 +122,6 @@ export function leaves(layout: Layout): LayoutNode[] {
  * buttons in the first frame.
  */
 export function topRightLeaf(layout: Layout): LayoutNode | undefined {
-    return topLeaf(layout, "right");
-}
-
-/**
- * The leaf in the **top left corner**, which on macOS is the one beside the window's buttons when the
- * sidebar is closed. The mirror of {@link topRightLeaf}.
- */
-export function topLeftLeaf(layout: Layout): LayoutNode | undefined {
-    return topLeaf(layout, "left");
-}
-
-/** The uppermost leaf on one side: down the first child of every column and that side of every row. */
-function topLeaf(layout: Layout, side: "left" | "right"): LayoutNode | undefined {
     let node = rootOf(layout);
     const seen = new Set<string>();
     while (node && node.direction !== null) {
@@ -143,7 +130,7 @@ function topLeaf(layout: Layout, side: "left" | "right"): LayoutNode | undefined
         }
         seen.add(node.id);
         const children = childrenOf(layout, node.id);
-        node = node.direction === "row" && side === "right" ? children[children.length - 1] : children[0];
+        node = node.direction === "row" ? children[children.length - 1] : children[0];
     }
     return node;
 }

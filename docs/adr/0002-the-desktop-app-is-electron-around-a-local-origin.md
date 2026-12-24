@@ -120,14 +120,18 @@ launched with no network and a remembered session is let in exactly as before.
 ### 5. The window's buttons are the platform's, drawn over the shell
 
 There is no title bar. Windows and Linux put the buttons top right, over the tab strip; macOS puts the
-traffic lights top left, over the side rail and a little past it. The shell learns which, and how much,
+traffic lights top left, where they are wider than the side rail. The shell learns which, and how much,
 from `navigator.windowControlsOverlay` (`lib/window-controls.ts`), and keeps clear of them:
 
 - **`titleBarOverlay` is set on macOS too**, although it draws nothing there. Without it the API answers
   "no overlay", which reads as "no buttons", and the shell draws underneath them.
-- On macOS the rail and an open sidebar start 40 px down (`ControlsSpacer.vue`). With the sidebar closed
-  the top left pane's tab strip is padded by what sticks out past the rail. In full screen macOS takes
-  the lights away and all of it goes to zero.
+- **On macOS they get a 28 px row across the window** (`TitleRow.vue`). Nothing at that edge is as wide as
+  they are, and keeping each column clear of them left them straddling the rail's border. The row says
+  where the focused tab is — workspace, folders, title — and that the app is offline when it is; a
+  folder shows itself in the sidebar, and the rest moves the window. In full screen macOS takes the
+  lights away and the row goes with them. Split panes each have a tab strip, so the tabs could not
+  move up into it.
+- On macOS the window is named after the same place, for Mission Control and the Window menu.
 - **macOS keeps a menu bar** (`menu.ts`), because ⌘C, ⌘V, ⌘Q and ⌘H are delivered through it. ⌘M opens a
   window, as Ctrl+M does elsewhere, so Minimize has no shortcut.
 - **On macOS the app names itself `Note`** before anything asks for a path. Elsewhere it is still
@@ -171,3 +175,4 @@ from `navigator.windowControlsOverlay` (`lib/window-controls.ts`), and keeps cle
 - 2026-10-15 — The built-in VPN was removed; the shell check no longer waits for a tunnel's decision (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).
 - 2026-12-15 — After the security review 2026-12-14: the origin checks `Host`, answers secretless paths anonymously, holds navigation to its exact port, and signs offline tokens; a sign-out closes the copy.
 - 2026-12-24 — macOS: the traffic lights, the menu bar and the app's name (section 5).
+- 2026-12-24 — macOS: a title row holds the traffic lights and says where the focused tab is, instead of a gap over the rail and the sidebar.

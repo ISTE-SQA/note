@@ -95,6 +95,26 @@ to show raw markdown while every other line renders: the editor hides markup wit
 decorations rather than converting between two representations. It is also why the server can derive
 a title, a text projection and the embed graph without a browser, and why copy-paste round-trips.
 
+## The macOS app
+
+Built on a Mac, with Node.js 24 and Xcode's command line tools:
+
+```sh
+npm ci
+npm run build
+npm run desktop:package -- --mac     # add --arm64 --x64 for both architectures
+```
+
+That leaves `Note.app` in `packages/desktop/out/mac-arm64` (`out/mac` for Intel) and a zip of it beside
+that directory. Prefix the last command with `NOTE_SERVER_URL=https://…` to fill in the server on the
+first-run page.
+
+**Signing.** With no "Developer ID Application" certificate in the keychain the app is signed ad hoc. It
+runs on the Mac that built it; on another one Gatekeeper blocks it until it is allowed under System
+Settings → Privacy & Security, and it cannot update itself. For a build to hand out, install the
+certificate (or set `CSC_LINK` and `CSC_KEY_PASSWORD`) and give electron-builder credentials to notarise
+with: `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`.
+
 ## Commands
 
 | Command                 | Effect                                               |

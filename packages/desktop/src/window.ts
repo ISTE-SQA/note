@@ -79,8 +79,10 @@ export function isOwnOrigin(target: string, origin: string): boolean {
  * maximise, something a hand-built button cannot have. The renderer reads the rectangle they occupy
  * from `navigator.windowControlsOverlay` and reserves it at the end of the rightmost tab strip.
  *
- * On macOS the traffic lights are on the *left*, so the same mechanism will point at the other edge —
- * the side rail rather than the tab strip. That is a later phase; what is here does not get in its way.
+ * On macOS the traffic lights are on the *left*, over the side rail rather than the tab strip, and the
+ * same API reports them — but only because `titleBarOverlay` is set there too. Without it the page is
+ * told there is no overlay, which reads as no buttons, and the shell draws underneath them. It also
+ * says when they go away, which on a Mac is what full screen does.
  *
  * ### What the menu was for
  *
@@ -150,9 +152,7 @@ export function onScreen(bounds: WindowBounds | undefined): Partial<WindowBounds
  * platform's own controls sit, the sandboxed preload, and the size and place `options` give it.
  */
 export function createWindow(options: WindowOptions): BrowserWindow {
-    // On Windows and Linux this removes the File/Edit/View bar entirely. macOS keeps an application
-    // menu because the platform's own shortcuts (copy, paste, quit, hide) live in it and a Mac with
-    // no application menu is a Mac where ⌘C stops working.
+    // On Windows and Linux this removes the File/Edit/View bar entirely. macOS keeps one (`menu.ts`).
     if (process.platform !== "darwin") {
         Menu.setApplicationMenu(null);
     }
@@ -215,7 +215,12 @@ function constructWindow(options: WindowOptions): BrowserWindow {
     };
 
     return process.platform === "darwin"
-        ? new BrowserWindow({ ...common, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 14 } })
+        ? new BrowserWindow({
+              ...common,
+              titleBarStyle: "hiddenInset",
+              trafficLightPosition: { x: 16, y: 14 },
+              titleBarOverlay: { height: options.titleBarHeight }
+          })
         : new BrowserWindow({
               ...common,
               titleBarStyle: "hidden",
@@ -320,9 +325,10 @@ function registerAccelerators(
          * Another window. Handled here, before the page, so it needs nothing on the bridge and works in
          * a shell of any age.
          *
-         * On macOS this takes ⌘M away from the default application menu, where it is Window → Minimize:
-         * a `preventDefault` in `before-input-event` suppresses menu accelerators as well as the page's
-         * keydown. That is the trade the shortcut asks for; minimising is still the yellow traffic light.
+         * On macOS this takes ⌘M away from Minimize, which is what it means everywhere else. That is the trade
+         * the shortcut asks for; minimising is still the yellow traffic light and an entry in the Window
+         * menu. The File menu names ⌘M too (`menu.ts`), and this does not open two windows: a
+         * `preventDefault` in `before-input-event` suppresses menu accelerators as well as the page's keydown.
          */
         if (onNewWindow && modifier && !input.shift && !input.alt && key === "m") {
             event.preventDefault();

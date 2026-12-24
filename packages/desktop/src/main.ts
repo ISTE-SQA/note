@@ -35,6 +35,7 @@ import { activationId, appUserModelId, NativeNotifications, toastActivatorClsid 
 import { Downloads, extensionOf, type DownloadCommand } from "./downloads.js";
 import { createWindow, drawsWindowControls, preloadPath } from "./window.js";
 import { createTray, trayIconPath } from "./tray.js";
+import { installMacMenu } from "./menu.js";
 import type { WindowBounds } from "./session.js";
 import { systemClock } from "./clock.js";
 import { watchNetworkCost } from "./network-cost.js";
@@ -65,6 +66,16 @@ import type { NativeNotificationRequest } from "./notifications.js";
  * one would clip them.
  */
 const titleBarHeight = 40;
+
+/*
+ * What macOS calls this app in "About Note" and "Quit Note", and files its profile and its Keychain
+ * entry under. Electron takes it from `package.json`, where it is the workspace's `@note/desktop`.
+ * First, because the paths below follow from it — and only here, because on Windows and Linux it would
+ * move `userData` away from every copy that is already installed.
+ */
+if (process.platform === "darwin") {
+    app.setName("Note");
+}
 
 const development = !app.isPackaged;
 const singleInstance = app.requestSingleInstanceLock();
@@ -179,6 +190,7 @@ async function start(): Promise<void> {
         onNewWindow: () => newWindow(),
         onQuit: () => app.quit()
     });
+    installMacMenu({ development, onNewWindow: () => newWindow() });
     openWindow();
 
     /*
@@ -808,8 +820,8 @@ function registerShellHandlers(): void {
 
     ipcMain.handle("note:controls-rect", () => {
         if (process.platform === "darwin") {
-            // Traffic lights, on the left, at the position `createWindow` puts them.
-            return { side: "left", width: 84, height: titleBarHeight };
+            // Traffic lights, on the left; the width is what the overlay itself reports for them.
+            return { side: "left", width: 92, height: titleBarHeight };
         }
         return { side: "right", width: 138, height: titleBarHeight };
     });

@@ -86,14 +86,15 @@ function parseArgs(argv) {
  * Which artefact is the one an updater should be pointed at.
  *
  * Windows builds two `.exe`s — the NSIS installer and a portable copy — and only the installer can be
- * updated into. macOS builds a `.dmg` to hand to a person and a `.zip` for the updater, which is the
- * one electron-updater knows how to unpack over a running bundle.
+ * updated into. macOS is the `.zip`, which is the one electron-updater knows how to unpack over a
+ * running bundle — and there is one per architecture, side by side when both were built. The Intel one
+ * is whatever does not say `arm64`, which is how electron-updater tells them apart too.
  */
 const updatable = {
     "win-x64": (names) => names.find((name) => /setup.*\.exe$/i.test(name)) ?? names.find((n) => /\.exe$/i.test(n)),
     "linux-x64": (names) => names.find((name) => /\.appimage$/i.test(name)),
-    "mac-x64": (names) => names.find((name) => /\.zip$/i.test(name)),
-    "mac-arm64": (names) => names.find((name) => /\.zip$/i.test(name)),
+    "mac-x64": (names) => names.find((name) => /\.zip$/i.test(name) && !/arm64/i.test(name)),
+    "mac-arm64": (names) => names.find((name) => /arm64.*\.zip$/i.test(name)),
     // Nothing updates into an APK — a person installs it — so "updatable" is a misnomer for this one
     // row and the answer is simply the artefact. `dist/android` holds a `note.apk` beside the
     // versioned copy; the narrowing in `found` is what keeps the nameless one out of a release.

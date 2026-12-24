@@ -46,6 +46,8 @@ const fake: Fake = {
 
 vi.mock("electron", () => ({ app: { getVersion: () => "0.1.5", isPackaged: true } }));
 vi.mock("electron-updater", () => ({ autoUpdater: fake }));
+const canBeReplaced = vi.fn(async () => true);
+vi.mock("../src/mac-signature.js", () => ({ canBeReplaced }));
 
 const { Updater, currentPlatform } = await import("../src/updater.js");
 
@@ -93,6 +95,14 @@ describe("an update that installs itself", () => {
         });
         expect(fake.requestHeaders).toEqual({ authorization: "Bearer a-bearer" });
         expect(fake.checkForUpdates).toHaveBeenCalled();
+    });
+
+    it("does not download what macOS would refuse to install", async () => {
+        canBeReplaced.mockResolvedValueOnce(false);
+        const state = await updaterWith(() => "a-bearer").check();
+
+        expect(state).toMatchObject({ state: "unsupported", reason: expect.stringContaining("not signed") });
+        expect(fake.checkForUpdates).not.toHaveBeenCalled();
     });
 
     /**

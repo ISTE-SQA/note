@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { app, Menu, nativeImage, Tray } from "electron";
+import { app, Menu, nativeImage, Tray, type NativeImage } from "electron";
 import type { Logger } from "./logger.js";
 
 /**
@@ -65,11 +65,15 @@ export function createTray(icon: string, options: TrayOptions): Tray | undefined
         options.log.warn({ icon }, "the tray icon could not be read; closing the last window quits");
         return undefined;
     }
-    // The source is 512px. macOS and Windows draw a tray icon at 16 points, most Linux panels at 22–24.
+    // The source is 512px. Windows draws a tray icon at 16 points, most Linux panels at 22–24.
     const size = process.platform === "linux" ? 24 : 16;
     let tray: Tray;
     try {
-        tray = new Tray(image.resize({ width: size, height: size, quality: "best" }));
+        tray = new Tray(
+            process.platform === "darwin"
+                ? menuBarImage(image)
+                : image.resize({ width: size, height: size, quality: "best" })
+        );
     } catch (error) {
         options.log.warn(
             { err: error },
@@ -96,4 +100,21 @@ export function createTray(icon: string, options: TrayOptions): Tray | undefined
         tray.on("click", () => options.onOpen());
     }
     return tray;
+}
+
+/**
+ * The mark as a macOS menu bar item: a **template**, which the system fills in black or white to suit
+ * the bar it is on, with a second representation for Retina displays — `resize` alone makes a
+ * 16-pixel image, and every Mac sold today would draw it doubled.
+ */
+function menuBarImage(source: NativeImage): NativeImage {
+    const points = 18;
+    const image = nativeImage.createEmpty();
+    for (const scaleFactor of [1, 2]) {
+        const pixels = points * scaleFactor;
+        const buffer = source.resize({ width: pixels, height: pixels, quality: "best" }).toPNG();
+        image.addRepresentation({ scaleFactor, width: pixels, height: pixels, buffer });
+    }
+    image.setTemplateImage(true);
+    return image;
 }

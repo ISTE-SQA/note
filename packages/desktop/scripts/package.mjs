@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
  *    something to draw before it has ever reached a server (ADR 0002). It is copied rather than
  *    referenced because `electron-builder` packs a directory, and a symlink into a sibling workspace
  *    is not one.
- * 2. **Run `electron-builder`** with whatever targets were asked for — `--win`, `--linux`, `--dir`.
+ * 2. **Run `electron-builder`** with whatever targets were asked for — `--win`, `--linux`, `--mac`, `--dir`.
  * 3. **Check what came out**, with `verify-package.mjs`: every module the packaged app imports has to
  *    be inside the package. This is last rather than first because it is the only step that can see
  *    the artefact, and the artefact is the only place the answer lives — the workspace resolves
@@ -68,7 +68,7 @@ console.log(serverUrl ? `Built for ${serverUrl}.` : "Built with no server config
 
 const asked = process.argv.slice(2);
 
-const result = spawnSync("npx", ["electron-builder", ...asked], {
+const result = spawnSync("npx", ["electron-builder", ...asked, ...macSigning(asked)], {
     cwd: root,
     stdio: "inherit",
     env: process.env
@@ -82,3 +82,41 @@ const verified = spawnSync("node", [join(root, "scripts", "verify-package.mjs")]
     stdio: "inherit"
 });
 process.exit(verified.status ?? 1);
+
+/**
+ * How a macOS build is signed, as extra arguments for `electron-builder`; none for any other platform.
+ *
+ * With a "Developer ID Application" certificate — in the keychain, or named by `CSC_LINK` or
+ * `CSC_NAME` — it is electron-builder's ordinary signing. Without one the build is signed **ad hoc**,
+ * because Apple silicon refuses to run a program with no signature at all. That is enough for the Mac
+ * it was built on and for nobody else, which is why it says so at length: Gatekeeper stops a
+ * downloaded copy, and `src/mac-signature.ts` keeps it from trying to update itself.
+ *
+ * The hardened runtime is off for an ad-hoc build. It only loads libraries signed by the same team,
+ * and with no team Electron's own framework is not one of them.
+ */
+function macSigning(args) {
+    const other = args.some((arg) => /^(--win|--windows|-w|--linux|-l)$/.test(arg));
+    const mac = args.some((arg) => /^(--mac|--macos|-m|-o)$/.test(arg)) || (process.platform === "darwin" && !other);
+    if (!mac) {
+        return [];
+    }
+    if (process.platform !== "darwin") {
+        console.error("A macOS build needs a Mac: codesign and notarisation exist nowhere else.");
+        process.exit(1);
+    }
+    if (process.env.CSC_LINK || process.env.CSC_NAME || hasDeveloperId()) {
+        return [];
+    }
+    console.warn(
+        "\nNo Developer ID certificate: signing ad hoc. This build runs on this Mac. On any other,\n" +
+            "Gatekeeper blocks it until somebody allows it by hand, and it cannot update itself.\n"
+    );
+    return ["-c.mac.identity=-", "-c.mac.hardenedRuntime=false", "-c.mac.notarize=false"];
+}
+
+/** Whether the keychain holds the certificate Apple issues for software distributed outside its store. */
+function hasDeveloperId() {
+    const { stdout } = spawnSync("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
+    return /"Developer ID Application: /.test(stdout ?? "");
+}

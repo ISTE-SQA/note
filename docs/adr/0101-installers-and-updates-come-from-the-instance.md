@@ -88,7 +88,11 @@ independently.
   only for a download that failed part way.
 - The Linux `tar.gz` target has no `APPIMAGE`, so its install throws on quit (caught, reported,
   non-fatal) after downloading something it cannot apply.
-- macOS cannot be built here; the platform is in the enum and the feed serves it once someone uploads.
+- **macOS is built on a Mac** (`npm run desktop:package -- --mac`), as one zip per architecture. Squirrel.Mac
+  replaces an app only with one signed by the same certificate, so **updates need a Developer ID**. A
+  build without one is signed ad hoc: it runs where it was built, Gatekeeper blocks it elsewhere, and
+  the updater says it cannot update itself (`mac-signature.ts`) rather than downloading what would be
+  refused. Going from an ad-hoc copy to a signed one is an install by hand.
 - **Signing Android is a decision the build makes loudly.** Android upgrades in place only with the same
   key; without `packages/android/app/signing.properties` the build falls back to a fresh debug key per
   container build, so `scripts/build-android-docker.mjs` passes `--release` only when the file exists and
@@ -110,3 +114,4 @@ independently.
 - 2026-09-22 — `android` is a release platform; the APK is built in a container (was ADR 0212).
 - 2026-10-15 — The built-in VPN was removed ([0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)): no Go stage in either container build, no tunnel in an
   installer or the APK, and no `--vpn` / `NOTE_VPN_REQUIRED` build flag.
+- 2026-12-24 — macOS is built on a Mac, as a zip per architecture; an ad-hoc signed copy does not look for updates.

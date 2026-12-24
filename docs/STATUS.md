@@ -2,6 +2,22 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-24 — the desktop app builds and runs on macOS; nothing released.** Built on an Apple silicon
+Mac (macOS 27.3, Node 24.24.0) with `npm run desktop:package -- --mac --arm64 --x64`; see ADR 0002
+section 5 and ADR 0101.
+
+- **Checked in the packaged arm64 app** against a stub API: first run, sign-in, the shell clear of the
+  traffic lights with the sidebar open, closed and in full screen, the menu, ⌘M, close-to-hide and back,
+  the sealed local copy being available (with Chromium's mock-keychain switch), and quitting.
+- **Not checked:** a real server — that Mac has no Docker, so no integration, e2e, `test:desktop` or
+  `test:offline` run; the x64 build, which was packaged and never started; and signing, notarisation
+  and a real update, which need a Developer ID certificate.
+- **Which half each part needs:** the spacing is in the shell and needs a deploy; the window, menu and
+  updater are in the app. An app pointed at an instance with an older shell draws its rail under the
+  traffic lights until that instance is deployed.
+- `desktop:package` packages whatever is in `dist`: run `npm run build` first, or it ships the last one.
+- `PLAN.md` and `Note.md` were not beside that checkout, so phase 9 of the desktop plan is not ticked off.
+
 **2026-12-18 — v0.99.8 on cluster4, desktop 1.0.43 and Android 1.0.25 published, and an installer
 can no longer be built for no server at all.**
 

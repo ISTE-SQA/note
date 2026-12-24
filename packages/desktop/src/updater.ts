@@ -2,6 +2,7 @@ import type { ReleasePlatform } from "@note/protocol";
 import { app } from "electron";
 import type { AppUpdater } from "electron-updater";
 import type { Logger } from "./logger.js";
+import { canBeReplaced } from "./mac-signature.js";
 import type { LocalOrigin } from "./origin.js";
 import type { Session } from "./session.js";
 
@@ -176,6 +177,12 @@ export class Updater {
         // against and electron-updater refuses outright. Saying so beats a stack trace in the log.
         if (!app.isPackaged) {
             return this.set({ state: "unsupported", reason: "Updates only apply to an installed copy" });
+        }
+        if (!(await canBeReplaced())) {
+            return this.set({
+                state: "unsupported",
+                reason: "This copy is not signed, so macOS will not let it update itself. Install new versions by hand."
+            });
         }
 
         try {

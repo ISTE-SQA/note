@@ -55,17 +55,20 @@ if (failed) {
 }
 process.exit(failed ? 1 : 0);
 
-/** Every `resources/app.asar` under an electron-builder output directory. */
+/** Every `app.asar` under an electron-builder output directory; a macOS bundle keeps its own inside itself. */
 function discover(out) {
     if (!existsSync(out)) {
         return [];
     }
     const found = [];
     for (const entry of readdirSync(out, { withFileTypes: true })) {
-        const candidate = join(out, entry.name, "resources", "app.asar");
-        if (entry.isDirectory() && existsSync(candidate)) {
-            found.push(candidate);
+        if (!entry.isDirectory()) {
+            continue;
         }
+        const dir = join(out, entry.name);
+        const bundles = readdirSync(dir).filter((name) => name.endsWith(".app"));
+        const resources = [join(dir, "resources"), ...bundles.map((name) => join(dir, name, "Contents", "Resources"))];
+        found.push(...resources.map((path) => join(path, "app.asar")).filter((path) => existsSync(path)));
     }
     return found;
 }

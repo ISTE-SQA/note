@@ -117,6 +117,23 @@ main process acts on — logout, or a refresh refused with 401/403: the session 
 closed and detached (the disk is untouched), and it is opened again at the account's next sign-in. An app
 launched with no network and a remembered session is let in exactly as before.
 
+### 5. The window's buttons are the platform's, drawn over the shell
+
+There is no title bar. Windows and Linux put the buttons top right, over the tab strip; macOS puts the
+traffic lights top left, over the side rail and a little past it. The shell learns which, and how much,
+from `navigator.windowControlsOverlay` (`lib/window-controls.ts`), and keeps clear of them:
+
+- **`titleBarOverlay` is set on macOS too**, although it draws nothing there. Without it the API answers
+  "no overlay", which reads as "no buttons", and the shell draws underneath them.
+- On macOS the rail and an open sidebar start 40 px down (`ControlsSpacer.vue`). With the sidebar closed
+  the top left pane's tab strip is padded by what sticks out past the rail. In full screen macOS takes
+  the lights away and all of it goes to zero.
+- **macOS keeps a menu bar** (`menu.ts`), because ⌘C, ⌘V, ⌘Q and ⌘H are delivered through it. ⌘M opens a
+  window, as Ctrl+M does elsewhere, so Minimize has no shortcut.
+- **On macOS the app names itself `Note`** before anything asks for a path. Elsewhere it is still
+  `@note/desktop`, from `package.json`, because `userData` follows from the name and changing it would
+  leave every installed copy behind.
+
 ## Consequences
 
 - One interception point for caching, offline answers, the outbox and the local peer, and a desktop
@@ -153,3 +170,4 @@ launched with no network and a remembered session is let in exactly as before.
 - 2026-09-26 — Launch reads answered once from the copy; the early session skips the refresh queue (see [0135](0135-a-read-is-answered-once-by-whoever-holds-the-data.md)).
 - 2026-10-15 — The built-in VPN was removed; the shell check no longer waits for a tunnel's decision (see [0048](0048-the-vpn-is-a-tunnel-for-this-app-not-for-this-machine.md)).
 - 2026-12-15 — After the security review 2026-12-14: the origin checks `Host`, answers secretless paths anonymously, holds navigation to its exact port, and signs offline tokens; a sign-out closes the copy.
+- 2026-12-24 — macOS: the traffic lights, the menu bar and the app's name (section 5).

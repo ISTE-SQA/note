@@ -1,9 +1,7 @@
 # How the desktop app is packaged (ADR 0002).
 #
-# Windows is the target that matters now; macOS is a later phase and cannot be built here at all —
-# `codesign` and notarisation need macOS itself, so the Docker image builds Windows and Linux, and a
-# Mac build is a script run on a Mac. Producing an unsigned `.app` that Gatekeeper refuses to open
-# would be worse than producing nothing.
+# The Docker image builds Windows and Linux. macOS is built on a Mac (`npm run desktop:package -- --mac`),
+# because `codesign` and notarisation need macOS itself.
 # Pinned, not a range: electron-builder downloads the platform binaries for one exact release and
 # refuses to guess which. `package.json` carries the same number and is the one that matters for
 # `npm install`; this is here so a build in a container with no `node_modules` still knows.
@@ -94,6 +92,22 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
+
+mac:
+  category: public.app-category.productivity
+  # The zip alone. It is what the updater unpacks over the running bundle and what an instance serves
+  # (one artefact per platform, ADR 0101), and a person opens it with a double click. No `arch`: the
+  # build is for the Mac it runs on, and `--x64` or `--arm64` asks for the other.
+  target: zip
+  # Both architectures by name. The default leaves `x64` out, and `publish-desktop-release.mjs` has to
+  # tell the two apart — as does electron-updater, which looks for `arm64` in the file's name.
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  extendInfo:
+    # macOS asks before an application may talk to the local network, and says why in these words.
+    NSLocalNetworkUsageDescription: Note connects to your Note server, which may be on your local network.
+  # Signing is decided by `scripts/package.mjs`: with a Developer ID certificate where there is one,
+  # and ad hoc where there is not. Notarisation follows from Apple's credentials in the environment
+  # (`APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`, or `APPLE_ID` and its companions).
 
 linux:
   # The binary's name, and the reason this is not derived: electron-builder takes it from the package

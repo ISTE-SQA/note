@@ -191,6 +191,7 @@ npm run test:e2e             # playwright, against the real server and the built
 npm run test:desktop         # playwright, the Electron app against a running server
 npm run test:offline         # playwright, the local copy in a real browser (needs `npm run dev`)
 npm run desktop:package -- --linux   # build an installer for this machine
+npm run desktop:package -- --mac     # the macOS app, on a Mac only; zips in packages/desktop/out
 npm run desktop:build        # the Windows installer, in Docker (Wine); artefacts in dist/desktop
 npm run desktop:publish      # upload dist/desktop to an instance (--endpoint, NOTE_TOKEN)
 npm run deps:audit           # nothing in the lockfile is younger than the cooldown
@@ -436,8 +437,11 @@ Four steps, in this order:
 1. **Bump `packages/desktop/package.json`**, in a commit of its own (`desktop: 1.0.1`). Without a new
    version there is nothing for electron-updater to offer, however good the build is.
 2. **Build.** `npm run desktop:build` (Windows, in Docker with Wine) or
-   `npm run desktop:package -- --linux`. Minutes, and **run it alone**: a workspace build inside the
-   container beside a test run outside it has OOM-killed this machine and taken the API with it.
+   `npm run desktop:package -- --linux`. For macOS, on a Mac: `npm run build`, then
+   `npm run desktop:package -- --mac --arm64 --x64`, which writes to `packages/desktop/out`. Publish it
+   only if it was signed with a Developer ID (ADR 0101); the build says when it was not. Minutes, and
+   **run it alone**: a workspace build inside the container beside a test run outside it has OOM-killed
+   this machine and taken the API with it.
 3. **Publish.** `NOTE_TOKEN=<pat> npm run desktop:publish -- --endpoint <url> --dir dist/desktop`,
    with `--dry-run` first — `dist/desktop` accumulates, and that line names the artefact it picked
    beside the version it would give it. The token needs `releases:write` (ADR 0100), which only an

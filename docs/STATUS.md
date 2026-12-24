@@ -13,8 +13,14 @@ section 5 and ADR 0101.
   and its path in the title row, and `test:desktop`, which uses Chromium's mock keychain: on macOS the
   launch otherwise waits for the person to answer a Keychain question.
 - **`test:desktop` needs the `e2e-w0@note.local` account**, which `test:e2e` normally makes.
-- **Not checked:** `test:e2e` and `test:offline`, which need Playwright's Chromium; the x64 build, which was
-  packaged and never started; and signing, notarisation and a real update, which need a Developer ID.
+- **`test:offline` passes** (one spec timed out beside a full `test:e2e` run and is green alone, three times).
+- **`test:e2e` does not pass on a Mac, and did not before this**: 114 passed, 37 failed and 44 did not run
+  with this shell; the same 37 and one more fail with the shell of `4bbe5982`. Most press `Control+…`
+  where the app listens for ⌘; `agent.spec.ts` writes a screenshot to a fixed `/home/devbox` path; and with
+  `npm run dev` holding the plugin services, the specs that install calendar and table from 4310 get a 400. Both suites ran in an installed Chrome (`channel: "chrome"`), so the PDF export, which launches
+  Playwright's own Chromium, could not.
+- **Not checked:** the x64 build, which was packaged and never started; and signing, notarisation and a
+  real update, which need a Developer ID.
 - **Which half each part needs:** the title row is in the shell and needs a deploy; the window, menu and
   updater are in the app. An app pointed at an instance with an older shell draws its rail under the
   traffic lights until that instance is deployed.

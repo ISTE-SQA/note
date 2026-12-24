@@ -43,7 +43,10 @@ test.beforeEach(async () => {
             // Chromium's headless Ozone backend renders offscreen without an X server.
             "--ozone-platform=headless",
             "--disable-gpu",
-            "--no-sandbox"
+            "--no-sandbox",
+            // macOS asks the person at the machine before an app it does not know may use their Keychain,
+            // and the launch waits for the answer.
+            "--use-mock-keychain"
         ],
         env: environment()
     });
@@ -214,8 +217,8 @@ test("keeps a copy, in the amount the settings say", async () => {
         return;
     }
 
-    // Something was fetched on the way to the login view, and it was kept.
-    expect(initial.usage.rows).toBeGreaterThan(0);
+    // The copy belongs to an account and opens at sign-in, so nothing fetched on the way here was kept.
+    expect(initial.usage.rows).toBe(0);
     // Turning it off means now, not at the next sweep: somebody who has just said "keep nothing"
     // wants the disk back.
     expect(await write({ mode: "nothing" })).toMatchObject({

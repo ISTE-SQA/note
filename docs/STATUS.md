@@ -9,14 +9,16 @@ section 5 and ADR 0101.
 - **Checked in the packaged arm64 app** against a stub API: first run, sign-in, the title row
   (path, reveal, long paths, 720 px wide, offline, gone in full screen), the menu, ⌘M, close-to-hide and back,
   the sealed local copy being available (with Chromium's mock-keychain switch), and quitting.
-- **Not checked:** a real server — that Mac has no Docker, so no integration, e2e, `test:desktop` or
-  `test:offline` run; the x64 build, which was packaged and never started; and signing, notarisation
-  and a real update, which need a Developer ID certificate.
+- **Checked against a real local server** (compose services through colima): sign-in, plugins, a document
+  and its path in the title row, and `test:desktop`, which uses Chromium's mock keychain: on macOS the
+  launch otherwise waits for the person to answer a Keychain question.
+- **`test:desktop` needs the `e2e-w0@note.local` account**, which `test:e2e` normally makes.
+- **Not checked:** `test:e2e` and `test:offline`, which need Playwright's Chromium; the x64 build, which was
+  packaged and never started; and signing, notarisation and a real update, which need a Developer ID.
 - **Which half each part needs:** the title row is in the shell and needs a deploy; the window, menu and
   updater are in the app. An app pointed at an instance with an older shell draws its rail under the
   traffic lights until that instance is deployed.
 - `desktop:package` packages whatever is in `dist`: run `npm run build` first, or it ships the last one.
-- `PLAN.md` and `Note.md` were not beside that checkout, so phase 9 of the desktop plan is not ticked off.
 
 **2026-12-18 — v0.99.8 on cluster4, desktop 1.0.43 and Android 1.0.25 published, and an installer
 can no longer be built for no server at all.**

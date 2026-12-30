@@ -451,7 +451,8 @@ release, so the first step changes the system under PostgreSQL 17 and the second
 
 Steps 3 and 4 were rehearsed on 2026-12-30 with the operand images and a copy of a development database
 (`pg_upgrade --link`, every table with the same number of rows, no invalid index), outside Kubernetes:
-the operator's own part, and a database of production size, were not.
+a database of production size was not. The whole path, the operator's part included, was then run on a
+three-instance Cluster with a 312 MB database: about nine minutes down.
 
 ### How the bootstrap is ordered
 

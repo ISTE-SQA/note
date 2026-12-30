@@ -5,8 +5,13 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 **2026-12-30 — v1.0.2 on cluster4, desktop 1.0.44 and Android 1.0.26 published.**
 
 - **cluster4** (!634): 16 of 16 images on v1.0.2, five bootstrap Jobs Complete, 22 pods with no restarts, 26 of
-  26 plugin assets 200. **It stays on PostgreSQL 17.11**, pinned by `postgres.imageName`. Moving it to 19 is open,
-  and needs a Postgres backup first: that cluster has only Velero's volume copies.
+  26 plugin assets 200. It was deployed with 17.11 pinned by `postgres.imageName`.
+- **cluster4 is on PostgreSQL 19.0** since the same day, 17.11 → 17.12 on Debian 13 → 19.0, about nine minutes
+  down. All 43 tables have the same number of rows, 311 btree indexes passed `amcheck` before the second step.
+  The images were patched on the `Cluster` with the HelmRelease suspended: a `helm upgrade` between the README's
+  steps 3 and 4 may set `note-server` back to one replica, before the indexes are rebuilt.
+- **There is still no Postgres backup there**, only Velero's volume copies. The dump taken for the upgrade is
+  deleted. The NAS store needs an account for Note first; the chart can also archive to Note's own RustFS.
 - **The first upgrade attempt failed and the next one passed.** Flux applied the new chart before the new
   values, so the chart rendered without the pin and its PostgreSQL check refused it, changing nothing. Any
   release whose chart needs a new value can do this; put the value in place first to avoid it.
@@ -25,7 +30,7 @@ released as v1.0.2.**
   that fails. 33 s for 20,000 containers of 250 words here; not timed on a phone.
 - **PostgreSQL 19 on the server**: the chart's default for new installs. An existing Cluster is refused until
   somebody asks for it (`postgres.majorUpgrade`), because 17.11 is on Debian 11 and cannot go there in one
-  step: README, "Upgrading PostgreSQL". cluster4 pins the image it runs.
+  step: README, "Upgrading PostgreSQL". cluster4 has since been moved, see above.
 - **A development database needs `scripts/move-dev-postgres.sh` once**; without it the compose stack starts an
   empty 19. The old volume is kept.
 - **`@vue-flow/core` → `@xyflow/vue` 2.1.** Its attribution link shows on the canvas and in exports.
@@ -42,7 +47,7 @@ released as v1.0.2.**
   undo, shell and files 70 pass; diagrams 14 of 15 with two workers, the last one passes alone. The full
   end-to-end suite has not had one uninterrupted run. A Linux build was packaged unpacked, and moved a copy from 18
   to 19 inside it.
-- **Not run**: `test:desktop`, `test:offline`, and the PostgreSQL upgrade inside Kubernetes.
+- **Not run**: `test:desktop`, `test:offline`.
 
 **2026-12-24 — the desktop app builds and runs on macOS; nothing released.** Built on an Apple silicon
 Mac (macOS 27.3, Node 24.24.0) with `npm run desktop:package -- --mac --arm64 --x64`; see ADR 0002

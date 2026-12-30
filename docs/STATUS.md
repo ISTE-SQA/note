@@ -16,11 +16,12 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   it wrote 16 KB in the first minute.
 - **There is still no Postgres backup there**, only Velero's volume copies. The dump taken for the upgrade is
   deleted. The NAS store needs an account for Note first; the chart can also archive to Note's own RustFS.
+  Left as it is for now, by decision (2026-12-30).
 - **The first upgrade attempt failed and the next one passed.** Flux applied the new chart before the new
   values, so the chart rendered without the pin and its PostgreSQL check refused it, changing nothing. Any
   release whose chart needs a new value can do this; put the value in place first to avoid it.
-- **Both artefacts match the instance's rows** by size and sha512, and the APK's certificate is unchanged. Neither
-  was started on a device, so the move of a local copy to PostgreSQL 19 is still untimed on a phone.
+- **Both artefacts match the instance's rows** by size and sha512, and the APK's certificate is unchanged. Android 1.0.26
+  was started on a phone and works; desktop 1.0.44 has not been tried yet.
 - `android:build` had been broken since `4bbe5982` (a renamed variable); fixed. The new Gradle, Kotlin and
   compileSdk compile.
 

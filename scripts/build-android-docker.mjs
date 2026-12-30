@@ -56,8 +56,8 @@ const signing = join(app, "signing.properties");
  * the repository. A key still there is not used: this refuses to build rather than quietly building
  * the debug variant.
  */
-const kept = join(root, "infra", "signing");
-const old = join(root, "infra", "tofu", "android-signing.properties");
+const kept = join(repoRoot, "infra", "signing");
+const old = join(repoRoot, "infra", "tofu", "android-signing.properties");
 if (!existsSync(signing) && !existsSync(join(kept, "android-signing.properties")) && existsSync(old)) {
     console.error(
         "The signing key is in infra/tofu/; move android-signing.jks and android-signing.properties to infra/signing/."
@@ -88,7 +88,7 @@ if (args.includes("--help") || args.includes("-h")) {
 // google-services.json is not required — the app builds and runs without it and says pushes are
 // unavailable (ADR 0211) — but an APK published to an instance that sends pushes and cannot receive
 // them is a bug report waiting to happen, so it is worth one line here.
-if (!existsSync(join(root, "packages", "android", "app", "google-services.json"))) {
+if (!existsSync(join(repoRoot, "packages", "android", "app", "google-services.json"))) {
     console.warn("No packages/android/app/google-services.json: this APK will not receive push notifications.\n");
 }
 

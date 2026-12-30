@@ -246,11 +246,11 @@ test.describe("the workflow canvas", () => {
         );
         await page.getByTestId("workflow-notify-icon").click();
         await expect(page.getByTestId("icon-picker")).toBeVisible();
-        await page.getByTestId("icon-picker-filter").fill("triangle-alert");
+        await page.getByTestId("icon-picker-filter").fill("triangle-exclamation-point");
         await page.getByTestId("icon-picker-option").first().click();
         // The button says which one, by name — the panel is not allowed to look as though nothing
         // happened, which is what it did while the choice went somewhere the button did not read.
-        await expect(page.getByTestId("workflow-notify-icon")).toContainText("triangle-alert");
+        await expect(page.getByTestId("workflow-notify-icon")).toContainText("triangle-exclamation-point");
         // Waited for, not assumed: a reka dialog holds `pointer-events: none` on the body until it has
         // finished closing, and the very next thing this test does is click the canvas.
         await expect(page.getByTestId("icon-picker")).toBeHidden();
@@ -314,7 +314,7 @@ test.describe("the workflow canvas", () => {
                 },
                 { timeout: 15000 }
             )
-            .toContain("triangle-alert/amber");
+            .toContain("triangle-exclamation-point/amber");
 
         // Selecting the run replays it onto the canvas: the boxes take their own outcomes.
         await page.locator('[data-testid^="workflow-run-"]').first().click();

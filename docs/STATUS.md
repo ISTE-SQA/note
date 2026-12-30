@@ -2,6 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-12-30 — every dependency raised, PostgreSQL 19 on both sides, and the workflow canvas on Vue Flow 2;
+not pushed, released or deployed.**
+
+- **npm**: direct and transitive, to the newest that fits and is past the cooldown; `npm audit` 16 → 0, some
+  of it through `overrides` in the root `package.json`. Electron 45.8.2, Node 24.24.0, Helm 4.3.3.
+- **PostgreSQL 19 on the desktop and phone** (PGlite 0.6): a copy written by 18 is moved on its first launch
+  (ADR 0041, section 3). Checked: every table compared before and after, 16 kills at different moments, a move
+  that fails. 33 s for 20,000 containers of 250 words here; not timed on a phone.
+- **PostgreSQL 19 on the server**: the chart's default for new installs. An existing Cluster is refused until
+  somebody asks for it (`postgres.majorUpgrade`), because 17.11 is on Debian 11 and cannot go there in one
+  step: README, "Upgrading PostgreSQL". **Before the next chart release reaches cluster4, set
+  `postgres.imageName` there to the image it runs, or that release will refuse to install.**
+- **A development database needs `scripts/move-dev-postgres.sh` once**; without it the compose stack starts an
+  empty 19. The old volume is kept.
+- **`@vue-flow/core` → `@xyflow/vue` 2.1.** Its attribution link shows on the canvas and in exports.
+- **HyLiMo**: the editor waits 30 s for the language server and not 3 s. A busy machine took longer, and the
+  diagram stayed blank. `sprotty` is held at 1.4 by an override until `@hylimo/*` 3.0.0, which passes the
+  cooldown on 2027-01-01 04:17 UTC and brings sprotty 2, inversify 8 and the LSP packages 11; drop it then.
+- **`@silurus/ooxml` 0.91** ships minified, which the file plugin's worker shim did not match; it now does, and
+  the build fails if it ever finds only part of it. docx, xlsx and pptx drawn in Chromium.
+- **RocketChat stays on 8.x**, at 8.9.1: 8.9.2 and 8.9.3 refused every login over the realtime socket here.
+- **Android**: AGP 9.5.3, Kotlin 2.5.0, Gradle 9.9.4, compileSdk 37, JDK 21. **Not compiled**: no disk for it.
+- **Held**: TypeScript 7 (vue-tsc), `@types/node` 26 (the runtime is 24), RocketChat 9.
+- **Tests**: desktop 705 pass on PGlite 0.6; the server suite on PostgreSQL 19, 1107 pass and one that failed under
+  load and passes alone, twice; 17 and 19 take the same time on the slowest file. End to end: workflows, pictures,
+  undo, shell and files 70 pass; diagrams 14 of 15 with two workers, the last one passes alone. The full
+  end-to-end suite has not had one uninterrupted run. A Linux build was packaged unpacked, and moved a copy from 18
+  to 19 inside it.
+- **Not run**: `test:desktop`, `test:offline`, an installer, the images, the Android build, and the PostgreSQL
+  upgrade inside Kubernetes.
+
 **2026-12-24 — the desktop app builds and runs on macOS; nothing released.** Built on an Apple silicon
 Mac (macOS 27.3, Node 24.24.0) with `npm run desktop:package -- --mac --arm64 --x64`; see ADR 0002
 section 5 and ADR 0101.

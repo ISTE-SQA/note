@@ -73,6 +73,16 @@ const routedNotifications: ReadonlySet<string> = new Set([
 /** How long the workers stay up after the last diagram closes. */
 const idleShutdownDelay = 60_000;
 
+/**
+ * How long the editor waits for an answer from the primary, `initialize` included.
+ *
+ * `@codemirror/lsp-client` gives up after three seconds, which is meant for a server that is already
+ * running. Here the first answer comes after the worker has loaded five megabytes of script and
+ * started an interpreter: 1.3 s on an idle machine (measured 2026-12-30), and more than three on a
+ * busy one, where the late answer was then dropped and the diagram stayed blank until a reload.
+ */
+const answerTimeout = 30_000;
+
 /** What a subscriber to one of HyLiMo's notifications is handed. */
 type NotificationHandler<P> = (params: P) => void;
 
@@ -130,6 +140,7 @@ export class HylimoLanguageServer {
         });
 
         this.client = new LSPClient({
+            timeout: answerTimeout,
             // The completion documentation a HyLiMo server sends is written in the document being
             // edited, which makes it somebody else's Markdown. See `sanitize.ts`.
             sanitizeHTML: sanitizeHtml,

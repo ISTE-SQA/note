@@ -12,12 +12,11 @@ import {
     type WorkflowContainerType,
     type WorkflowNodeTemplate
 } from "@note/protocol";
-import { Background } from "@vue-flow/background";
-import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
+import { Background, setupVueFlow, VueFlow, type Connection, type Edge, type NodeDragEvent } from "@xyflow/vue";
 import { Maximize, PanelBottom, Play, Sparkles, X } from "@lucide/vue";
 import type { ContainerContext } from "@note/plugin-api";
 import type { ContainerPicking } from "@note/ui/schema-form";
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useDropHighlight } from "@note/ui/lib/drop-highlight";
 import NodePicker from "../components/NodePicker.vue";
 import NodeProperties from "../components/NodeProperties.vue";
@@ -25,12 +24,12 @@ import RunHistory from "../components/RunHistory.vue";
 import SimulateTriggerDialog from "../components/SimulateTriggerDialog.vue";
 import WorkflowEdgeWire from "../components/WorkflowEdgeWire.vue";
 import WorkflowNodeCard from "../components/WorkflowNodeCard.vue";
-import { flowEdges, flowNodes } from "../lib/canvas";
+import { flowEdges, flowNodes, keepCanvasState, type StepNode, type WireEdge } from "../lib/canvas";
 import { elkLayout, type MeasuredNode } from "../lib/layout";
 import { registerGraph } from "../lib/graphs";
 import { useRunHistory } from "../lib/useRunHistory";
 import { useWorkflowGraph } from "../lib/useWorkflowGraph";
-import "@vue-flow/core/dist/style.css";
+import "@xyflow/vue/base.css";
 import "../style.css";
 
 /**
@@ -57,10 +56,12 @@ import "../style.css";
  * in progress: positions are written on drag *end*, because writing them per frame would put a
  * hundred updates into the log for one gesture.
  *
- * **`apply-default="false"` is what makes that true rather than aspirational.** With it left on, the
- * library adds a connected edge to its own store as well, so a wire appears on screen whether or not
- * the write to the document succeeded — and the failure surfaces as a graph that is missing a wire
- * after a reload, a long way from the thing that caused it.
+ * vue-flow does need somewhere to keep what is only its own: a box half-way through a drag, what it
+ * measured, which boxes a selection rectangle caught. That is {@link shownNodes} and
+ * {@link shownEdges}, the arrays its `v-model`s write to. They are a copy nothing here reads back into
+ * the document, and every change of the graph replaces them, so the library's own changes cannot
+ * become edits. It never adds a wire to them itself: a connection is only an event, and the wire
+ * appears because the write to the document succeeded.
  */
 
 const props = defineProps<{ ctx: ContainerContext }>();
@@ -229,55 +230,27 @@ const context = computed<NodeContext>(() => ({
     containerTypes: containerTypes.value
 }));
 
-const { onConnect, onNodesInitialized, project, fitView, findNode, setCenter, updateNodeInternals, vueFlowRef } =
-    useVueFlow(`workflow-${containerId.value}`);
-
-watch(
-    () => graph.graph.value.nodes.length,
-    (count) => {
-        if (count > 0) {
-            void nextTick(() => {
-                /*
-                 * Re-measure when the graph changes size, and this is not belt-and-braces.
-                 *
-                 * On a reload the whole graph arrives at once: nodes and edges in the same tick. The
-                 * library resolves an edge against its endpoints' **handle bounds**, which do not
-                 * exist until the nodes have been laid out — so every edge in a freshly loaded graph
-                 * was silently dropped, and a workflow that had been wired up came back with its
-                 * boxes and none of its wires. It looked exactly like a persistence bug, and the
-                 * graph was on the server the whole time.
-                 */
-                updateNodeInternals();
-            });
-        }
-    },
-    { immediate: true }
-);
+/**
+ * The flow's store, made here and handed down.
+ *
+ * `useVueFlow()` only finds the store of a `<VueFlow>` *above* it, and this component is the one that
+ * renders it. `setupVueFlow` creates the store in this setup and the `<VueFlow>` below picks it up.
+ */
+const { onConnect, screenToFlowPosition, fitView, getNode, getInternalNode, setCenter, updateNodeInternals } =
+    setupVueFlow<StepNode, WireEdge>({ id: `workflow-${containerId.value}` });
 
 /**
- * Frames the graph once, when it first arrives.
+ * How the graph is framed: on opening (the `fit-view` prop), by the Fit button and after Tidy.
  *
- * Not `fit-view-on-init`: the graph is a CRDT that loads over the socket a moment after the component
- * mounts, so the init fit runs against an empty canvas and does nothing. `maxZoom` matters too — a
- * fit of two nodes into a wide pane otherwise zooms *in*, and a canvas that opens at 200% reads as a
- * rendering fault rather than as a fit.
+ * `maxZoom` because a fit of two nodes into a wide pane otherwise zooms *in*, and a canvas that opens
+ * at 200% reads as a rendering fault rather than as a fit. The padding is a **percentage of the pane
+ * on each side**, as a string: a bare number is pixels, and `0.25` of one is no margin at all.
  *
- * And **not on the tick the nodes arrive on** either, which is where this used to be. A fit is
- * computed from the boxes' measured sizes, and a box that has been rendered has not necessarily been
- * measured: on that tick every node is still nought by nought, the bounds come out as a cluster of
- * points, and the fit clamps to `maxZoom` and does nothing. It went unnoticed because it is invisible
- * on a small graph — a canvas that opens unframed at 1:1 from the origin looks exactly like a fitted
- * one until the graph is wider than the pane, and then the last node is simply not on screen.
- * `onNodesInitialized` is the library saying every box now has a size, which is the first moment the
- * question can be answered.
+ * The library does the opening fit once, when every box has been measured. That is the first moment
+ * it can be done — a box that has been rendered but not measured is nought by nought, and a fit to a
+ * cluster of points leaves the last step of a wide graph off the screen.
  */
-const framed = ref(false);
-onNodesInitialized(() => {
-    if (!framed.value) {
-        framed.value = true;
-        fitView({ padding: 0.25, maxZoom: 1 });
-    }
-});
+const framing = { padding: "10%", maxZoom: 1 } as const;
 
 // --- what the server has to tell us ---------------------------------------------------------------
 
@@ -306,7 +279,6 @@ watch(
     () => {
         selectedNodeId.value = undefined;
         selectedRunId.value = undefined;
-        framed.value = false;
         catalogueLoaded.value = false;
         void loadCatalogue();
         void loadRuns();
@@ -334,23 +306,34 @@ const shownRun = computed(() => runs.value.find((run) => run.id === selectedRunI
  * leaves `nopan` off a box that cannot be dragged, so a swipe that starts on it pans, and a tap
  * still selects it (and opens its sheet). Picking a box up then takes two gestures: tap it, then drag it.
  *
- * `draggable` is always set, never left out: the library merges what it is handed into the node it
- * already has, so a box that stopped being selected would otherwise keep the `true` from before.
  */
-const nodes = computed<Node[]>(() =>
+const nodes = computed<StepNode[]>(() =>
     flowNodes(graph.graph.value, context.value, {
         run: shownRun.value,
         problems: graph.problemsByNode.value
     }).map((node) => ({ ...node, draggable: !narrow.value || node.id === selectedNodeId.value }))
 );
 
-const edges = computed<Edge[]>(() =>
+const edges = computed<WireEdge[]>(() =>
     flowEdges(graph.graph.value, {
         selectedId: selectedEdgeId.value,
         route: graph.route,
         select: selectEdge
     })
 );
+
+/**
+ * What vue-flow draws from and writes its own changes to — see "the canvas is not the source of truth".
+ *
+ * Two refs rather than the computeds themselves, because the library treats what it is given as
+ * immutable: a drag, a measurement or a selection comes back as a *new* array through the `v-model`,
+ * and has to be kept or the box snaps back under the pointer. Shallow, because those objects are
+ * replaced and never edited in place.
+ */
+const shownNodes = shallowRef<StepNode[]>([]);
+const shownEdges = shallowRef<WireEdge[]>([]);
+watch(nodes, (next) => (shownNodes.value = keepCanvasState(next, getNode)), { immediate: true });
+watch(edges, (next) => (shownEdges.value = next), { immediate: true });
 
 function selectEdge(edgeId: string): void {
     selectedEdgeId.value = edgeId;
@@ -385,7 +368,7 @@ const wiredInputs = computed(
  * somewhere else on screen, and the gesture read as a bug. Refusing at the handle is what the typing
  * in ADR 0037 is *for*: the editor will not draw a wire the runner would ignore.
  */
-function isValidConnection(connection: Connection): boolean {
+function isValidConnection(connection: Connection | Edge): boolean {
     if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) {
         return false;
     }
@@ -439,8 +422,12 @@ function onNodeDragStop(event: NodeDragEvent): void {
 function placementFor(): { at: { x: number; y: number }; anchor?: { x: number; y: number } } {
     const existing = graph.graph.value.nodes;
     if (existing.length === 0) {
-        const box = vueFlowRef.value?.getBoundingClientRect();
-        return { at: box ? project({ x: box.width / 2 - 130, y: box.height / 3 }) : { x: 0, y: 0 } };
+        const box = canvasPane.value?.getBoundingClientRect();
+        return {
+            at: box
+                ? screenToFlowPosition({ x: box.left + box.width / 2 - 130, y: box.top + box.height / 3 })
+                : { x: 0, y: 0 }
+        };
     }
     const anchor =
         existing.find((node) => node.id === selectedNodeId.value) ??
@@ -490,9 +477,7 @@ function onCanvasDrop(event: DragEvent): void {
     event.preventDefault();
     // Where the pointer was, in graph coordinates, less half a card: a box that appears with its
     // top-left corner under the cursor reads as having landed somewhere other than where it was put.
-    const box = vueFlowRef.value?.getBoundingClientRect();
-    const at = box ? project({ x: event.clientX - box.left - 130, y: event.clientY - box.top - 40 }) : { x: 0, y: 0 };
-    void addContainer(drag.containerId, at);
+    void addContainer(drag.containerId, screenToFlowPosition({ x: event.clientX - 130, y: event.clientY - 40 }));
 }
 
 /** Logs an action that failed as `logged` and tells the reader in an error toast titled `told`. */
@@ -520,7 +505,6 @@ async function addContainer(containerId: string, at: { x: number; y: number }): 
             at
         );
         selectedEdgeId.value = undefined;
-        void nextTick(() => updateNodeInternals());
     } catch (error) {
         reportFailure("could not add the dropped container", "That could not be added", error);
     }
@@ -621,14 +605,16 @@ async function start(body: { nodeId?: string; payload?: Record<string, unknown> 
 function measured(): Map<string, MeasuredNode> {
     const boxes = new Map<string, MeasuredNode>();
     for (const node of graph.graph.value.nodes) {
-        const found = findNode(node.id);
-        if (!found?.dimensions?.width) {
+        const found = getInternalNode(node.id);
+        const { width, height } = found?.measured ?? {};
+        if (!found || !width || !height) {
             continue;
         }
+        const { handleBounds } = found.internals;
         const ports: MeasuredNode["ports"] = [];
         for (const [side, bounds] of [
-            ["input", found.handleBounds?.target],
-            ["output", found.handleBounds?.source]
+            ["input", handleBounds?.target],
+            ["output", handleBounds?.source]
         ] as const) {
             for (const handle of bounds ?? []) {
                 if (handle.id) {
@@ -645,8 +631,8 @@ function measured(): Map<string, MeasuredNode> {
         }
         boxes.set(node.id, {
             id: node.id,
-            width: found.dimensions.width,
-            height: found.dimensions.height,
+            width,
+            height,
             ports
         });
     }
@@ -716,10 +702,8 @@ async function arrange(): Promise<void> {
         graph.arrange(positions, new Map(graph.graph.value.edges.map((edge) => [edge.id, []])));
     } finally {
         arranging.value = false;
-        void nextTick(() => {
-            updateNodeInternals();
-            void fitView({ padding: 0.25, maxZoom: 1 });
-        });
+        // No tick to wait for first: a fit is queued until the boxes that just moved are in the store.
+        void fitView(framing);
     }
 }
 
@@ -779,7 +763,9 @@ function onKeydown(event: KeyboardEvent): void {
     if (selectedEdgeId.value && !graph.graph.value.edges.some((edge) => edge.id === selectedEdgeId.value)) {
         selectedEdgeId.value = undefined;
     }
-    void nextTick(() => updateNodeInternals());
+    // Handles are measured again when a box changes size or grows a new one, and a step taken back to an
+    // earlier configuration can move its ports without doing either. A wire would end beside the dot.
+    void nextTick(() => updateNodeInternals(graph.graph.value.nodes.map((node) => node.id)));
 }
 
 /**
@@ -825,7 +811,6 @@ function removeSelection(event: KeyboardEvent): void {
         panel.value = "add";
         graph.remove(nodeId);
     }
-    void nextTick(() => updateNodeInternals());
 }
 
 /** So the shortcut has somewhere to arrive. See {@link onKeydown}. */
@@ -868,26 +853,26 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
             <!--
                 Mounted only once the graph has arrived.
                 
-                vue-flow resolves an edge against its endpoints' measured handle bounds at the moment
-                the edge enters its store, and drops it — silently, permanently, nothing re-tries — if
-                they are not there yet. A workflow's graph is a CRDT that lands a moment after this
-                component does, so a canvas mounted first received its nodes and edges together in one
-                flush and kept only the nodes: every saved workflow came back with its boxes and none
-                of its wires, while the graph sat on the server the whole time. Waiting is what makes
-                the initial props a complete graph, which is the case the library is built for.
+                A workflow's graph is a CRDT that lands a moment after this component does, and the
+                catalogue is a request after that. The catalogue is what says which ports a box has,
+                so a canvas mounted before it draws every wire to a handle that does not exist yet —
+                which vue-flow leaves out until the handle is measured — under a row of red sentences
+                about steps that are not installed. Waiting makes the first thing drawn the graph.
             -->
             <VueFlow
                 v-if="graph.loaded.value && catalogueLoaded"
-                :id="`workflow-${containerId}`"
-                :nodes="nodes"
-                :edges="edges"
+                v-model:nodes="shownNodes"
+                v-model:edges="shownEdges"
                 :nodes-draggable="true"
                 :nodes-connectable="!quoted"
-                :edges-updatable="!quoted"
+                :edges-reconnectable="false"
                 :elevate-edges-on-select="true"
                 :delete-key-code="null"
+                :auto-pan-on-selection="false"
                 :min-zoom="0.2"
                 :max-zoom="2"
+                fit-view
+                :fit-view-options="framing"
                 :is-valid-connection="isValidConnection"
                 class="h-full w-full"
                 @node-drag-stop="onNodeDragStop"
@@ -1015,7 +1000,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     data-tip="Fit the graph in the pane"
                     data-tip-side="bottom"
                     data-testid="workflow-fit"
-                    @click="fitView({ padding: 0.25, maxZoom: 1 })"
+                    @click="fitView(framing)"
                 >
                     <Maximize class="size-4" />
                 </Button>

@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { PGlite } from "pglite-pg18";
+import { pg_trgm } from "pglite-pg18/contrib/pg_trgm";
 import { createLogger } from "../src/logger.js";
 import { Sealer } from "../src/store/crypto.js";
 import { LocalDatabase } from "../src/store/database.js";

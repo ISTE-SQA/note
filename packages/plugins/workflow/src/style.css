@@ -23,12 +23,22 @@
 .vue-flow {
     background-color: var(--background);
     /*
+     * The library ships a light and a dark theme and cannot tell which one we are in: it looks for a
+     * `.dark` above it, and the one on `<html>` is outside this shadow root, so it falls back to the
+     * *operating system's* preference. Hence nothing here is left to its themed defaults — the scheme
+     * is the shell's, inherited, and the two surfaces it would paint are not painted: one under the
+     * dots of `<Background>`, where the colour above already is, and one behind its attribution.
+     */
+    color-scheme: inherit;
+    --xy-background-color: transparent;
+    --xy-attribution-background-color: transparent;
+    /*
      * The dot the `<Background>` component paints, as a token so it follows the theme.
      *
      * The grid used to be a CSS gradient right here, on the strength of "it scales with the
      * viewport's transform for free because it is painted on the pane the transform is applied to".
      * That was simply wrong: `.vue-flow` is the outer container, and the transform is on
-     * `.vue-flow__transformationpane` inside it — which has no size of its own to paint on. So the
+     * `.vue-flow__viewport` inside it — which has no size of its own to paint on. So the
      * dots stayed nailed to the screen while the graph slid over them. The component draws an SVG
      * pattern whose offset and scale come from the viewport, which is the thing that was wanted.
      *
@@ -129,6 +139,12 @@
 
 .vue-flow__node.selected {
     box-shadow: none;
+}
+
+/* The frame left around the boxes a drag-selection caught. It is a grip, not something to look at. */
+.vue-flow__nodesselection-rect {
+    background: none;
+    border: none;
 }
 
 /* Drag-selection, which the library draws as a translucent rectangle. */

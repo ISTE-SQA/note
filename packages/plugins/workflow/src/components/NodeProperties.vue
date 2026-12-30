@@ -731,8 +731,7 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 <Label class="text-xs">Colour</Label>
                 <p v-if="wiredInputs.has('color')" class="text-muted-foreground text-xs">
                     Wired in from the canvas: it has to arrive as one of
-                    <span class="text-foreground">{{ labelColors.join(", ") }}</span
-                    >, and anything else is ignored.
+                    <span class="text-foreground">{{ labelColors.join(", ") }}</span>, and anything else is ignored.
                 </p>
                 <!--
                     The shell's own eight swatches, drawn here rather than imported: `ColorSwatches`

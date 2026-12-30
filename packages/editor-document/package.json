@@ -51,13 +51,13 @@
     },
     "devDependencies": {
         "@codemirror/autocomplete": "^6.20.4",
-        "@codemirror/commands": "^6.11.1",
-        "@codemirror/lang-markdown": "^6.5.2",
+        "@codemirror/commands": "^6.11.2",
+        "@codemirror/lang-markdown": "^6.5.3",
         "@codemirror/language": "^6.13.1",
         "@codemirror/language-data": "^6.5.2",
         "@codemirror/state": "^6.7.6",
-        "@codemirror/view": "^6.43.15",
-        "@lezer/common": "^1.5.5",
+        "@codemirror/view": "^6.44.5",
+        "@lezer/common": "^1.5.7",
         "@lezer/highlight": "^1.2.5",
         "@note/editor-model": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
@@ -65,9 +65,9 @@
         "@note/ui": "^1.0.0",
         "@vue/tsconfig": "^0.9.1",
         "chrono-node": "^2.10.3",
-        "loro-crdt": "^1.17.1",
-        "vite": "^8.3.5",
-        "vue": "^3.5.44",
-        "vue-tsc": "^3.3.14"
+        "loro-crdt": "^1.21.3",
+        "vite": "^8.4.6",
+        "vue": "^3.5.48",
+        "vue-tsc": "^3.4.5"
     }
 }

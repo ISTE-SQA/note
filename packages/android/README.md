@@ -33,7 +33,7 @@ leave the APK in `dist/android/`; the local one also copies it to **`note.apk` b
 (`~/workspace/note.apk` on the devbox; `NOTE_APK_OUT` to change it).
 
 The local build needs a JDK 17+, the Android SDK (`ANDROID_HOME`, default `~/android-sdk`, with
-platform 36 and build-tools 35), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb`
+platform 37 and build-tools 36), `patchelf` (`pip install --user patchelf`), `zip`, and `dpkg-deb`
 or `ar`. It builds the desktop package and the client, runs `scripts/prepare.mjs`, then Gradle.
 
 **Publishing it.** `npm run desktop:publish -- --endpoint <url> --platform android` uploads what is

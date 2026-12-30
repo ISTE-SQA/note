@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Handle, Position } from "@vue-flow/core";
-import type { Risk, WorkflowNodeKind, WorkflowNodeState, WorkflowPort } from "@note/protocol";
+import { Handle, Position } from "@xyflow/vue";
 import { computed, type Component } from "vue";
+import type { StepData } from "../lib/canvas";
 
 /**
  * One box on the canvas (ADR 0037).
@@ -20,40 +20,16 @@ import { computed, type Component } from "vue";
  *    looking rather than by reading a log.
  */
 
+/**
+ * vue-flow hands a node component its whole descriptor, and what is not declared below would land on
+ * the root element as an attribute. One of them is `draggable`, and `draggable="true"` on a `<div>` is
+ * the browser's own drag-and-drop: a ghost of the card under the pointer instead of the card moving.
+ */
+defineOptions({ inheritAttrs: false });
+
 const props = defineProps<{
     id: string;
-    data: {
-        kind: WorkflowNodeKind;
-        label: string;
-        detail: string;
-        icon: string;
-        risk?: Risk;
-        /**
-         * The input ports that have an answer — a wire, or a value in the node's own configuration.
-         * Only the required ones are drawn differently for it; see the star below.
-         */
-        answered?: Set<string>;
-        /**
-         * The input ports answered by the node's **own configuration**, with no wire on them.
-         *
-         * These get **no handle**. A dot invites a wire, and a wire into a port that is already
-         * answered here is a second answer to a question that has one — which is the thing the canvas
-         * then has to resolve behind somebody's back (`connect` used to clear the value the wire
-         * superseded). Take the dot away and the situation cannot arise: a value set in the panel and
-         * a value on a wire become alternatives you choose between, in one place, rather than two
-         * answers with a precedence rule nobody can see.
-         *
-         * The **row stays**, greyed. It is what tells a reader that the input exists and is dealt
-         * with — the alternative is a port that silently vanishes, which is the same confusion the
-         * other way round.
-         */
-        fixed?: Set<string>;
-        inputs: WorkflowPort[];
-        outputs: WorkflowPort[];
-        problems: string[];
-        /** Set while a run is being shown on the canvas. */
-        outcome?: { state: WorkflowNodeState; summary: string };
-    };
+    data: StepData;
     selected?: boolean;
     /** `ctx.ui.icon`: a step's glyph is named by the server's catalogue, not by this bundle. */
     icon: (name: string) => Component;
@@ -216,7 +192,7 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                 </span>
             </div>
 
-            <!-- No dot where the value is set inside the node. See `fixed` above. -->
+            <!-- No dot where the value is set inside the node. See `fixed` in `lib/canvas.ts`. -->
             <template v-for="(port, index) in data.inputs" :key="`in-${port.id}`">
                 <Handle
                     v-if="!data.fixed?.has(port.id)"

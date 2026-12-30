@@ -318,8 +318,7 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
                         :href="part.href"
                         target="_blank"
                         rel="noreferrer noopener"
-                        >{{ part.text }}</a
-                    ><template v-else>{{ part.text }}</template></template
+                        >{{ part.text }}</a><template v-else>{{ part.text }}</template></template
                 >
             </p>
         </section>
@@ -348,8 +347,7 @@ const sectionLabel = "mb-1.5 text-[0.8125rem] font-semibold text-muted-foregroun
                                 :href="part.href"
                                 target="_blank"
                                 rel="noreferrer noopener"
-                                >{{ part.text }}</a
-                            ><template v-else>{{ part.text }}</template></template
+                                >{{ part.text }}</a><template v-else>{{ part.text }}</template></template
                         >
                     </dd>
                 </template>

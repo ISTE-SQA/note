@@ -66,7 +66,7 @@ export interface WorkflowGraphBinding {
     status: Ref<DocumentStatus>;
     /**
      * Whether the document has arrived. The canvas waits for it before mounting — see the note in
-     * `WorkflowView.vue` about why vue-flow has to be given a graph rather than handed one later.
+     * `WorkflowView.vue` about what one mounted earlier would draw.
      */
     loaded: Ref<boolean>;
     /** The planner's verdict, recomputed on every change. The same code the runner runs. */

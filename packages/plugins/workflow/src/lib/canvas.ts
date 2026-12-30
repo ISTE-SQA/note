@@ -1,15 +1,18 @@
 import { configuredInstead, defaultLabel, shapeOf, type NodeContext } from "@note/container-model";
 import type {
+    Risk,
     WorkflowContainerType,
     WorkflowEdge,
     WorkflowGraph,
     WorkflowNode,
+    WorkflowNodeKind,
+    WorkflowNodeState,
     WorkflowNodeTemplate,
     WorkflowPort,
     WorkflowRun,
     WorkflowWaypoint
 } from "@note/protocol";
-import type { Edge, Node } from "@vue-flow/core";
+import type { Edge, Node } from "@xyflow/vue";
 
 /**
  * The graph as vue-flow wants it (ADR 0037).
@@ -29,6 +32,56 @@ import type { Edge, Node } from "@vue-flow/core";
 
 /** What a card and a wire need to know about the instance, beyond the graph itself. */
 export type { NodeContext };
+
+/** What a card draws (`WorkflowNodeCard.vue`), as {@link flowNodes} works it out. */
+export type StepData = {
+    kind: WorkflowNodeKind;
+    label: string;
+    detail: string;
+    icon: string;
+    risk?: Risk;
+    /**
+     * The input ports that have an answer — a wire, or a value in the node's own configuration.
+     * Only the required ones are drawn differently for it; see the star on the card.
+     */
+    answered?: Set<string>;
+    /**
+     * The input ports answered by the node's **own configuration**, with no wire on them.
+     *
+     * These get **no handle**. A dot invites a wire, and a wire into a port that is already
+     * answered here is a second answer to a question that has one — which is the thing the canvas
+     * then has to resolve behind somebody's back (`connect` used to clear the value the wire
+     * superseded). Take the dot away and the situation cannot arise: a value set in the panel and
+     * a value on a wire become alternatives you choose between, in one place, rather than two
+     * answers with a precedence rule nobody can see.
+     *
+     * The **row stays**, greyed. It is what tells a reader that the input exists and is dealt
+     * with — the alternative is a port that silently vanishes, which is the same confusion the
+     * other way round.
+     */
+    fixed?: Set<string>;
+    inputs: WorkflowPort[];
+    outputs: WorkflowPort[];
+    problems: string[];
+    /** Set while a run is being shown on the canvas. */
+    outcome?: { state: WorkflowNodeState; summary: string };
+};
+
+/** What a wire draws and may do (`WorkflowEdgeWire.vue`), as {@link flowEdges} works it out. */
+export type WireData = {
+    waypoints?: WorkflowWaypoint[];
+    control?: boolean;
+    /** Written on release. Supplied by the canvas so the wire never touches the document. */
+    route?: (edgeId: string, waypoints: WorkflowWaypoint[]) => void;
+    /** Clicking the wire selects it; the canvas decides what selection means. */
+    select?: (edgeId: string) => void;
+};
+
+/** A step as vue-flow holds it. */
+export type StepNode = Node<StepData, "workflow">;
+
+/** A wire as vue-flow holds it. */
+export type WireEdge = Edge<WireData, "workflow">;
 
 /**
  * Which input ports have a wire, per node.
@@ -134,7 +187,7 @@ export interface NodeExtras {
  * The graph's nodes as vue-flow draws them: each with its shape, template, wired ports and, when a
  * run is shown, how that node fared in it.
  */
-export function flowNodes(graph: WorkflowGraph, context: NodeContext, extras: NodeExtras = {}): Node[] {
+export function flowNodes(graph: WorkflowGraph, context: NodeContext, extras: NodeExtras = {}): StepNode[] {
     const wired = wiredByNode(graph);
     return graph.nodes.map((node) => {
         const shape = shapeOf(node, context);
@@ -167,7 +220,25 @@ export function flowNodes(graph: WorkflowGraph, context: NodeContext, extras: No
                 problems: extras.problems?.get(node.id) ?? [],
                 ...(outcome && { outcome: { state: outcome.state, summary: outcome.summary } })
             }
-        } satisfies Node;
+        } satisfies StepNode;
+    });
+}
+
+/**
+ * The projection's nodes, with what vue-flow itself knows about the ones already on the canvas.
+ *
+ * A node handed to the library **replaces** the one it had, and two things it worked out live on that
+ * object: the measured size, without which it forgets where the box's handles are until the next
+ * measurement — every wire blinking on every keystroke in the panel — and whether a selection
+ * rectangle caught it, without which moving five boxes together lets go of them after the first drag.
+ *
+ * Nothing else is carried. A position always comes from the document, so an undo or a second window's
+ * move is what is drawn.
+ */
+export function keepCanvasState(nodes: readonly StepNode[], held: (id: string) => StepNode | undefined): StepNode[] {
+    return nodes.map((node) => {
+        const { measured, selected } = held(node.id) ?? {};
+        return { ...node, ...(measured && { measured }), ...(selected && { selected }) };
     });
 }
 
@@ -185,7 +256,7 @@ export interface EdgeExtras {
 }
 
 /** The graph's wires as vue-flow draws them, drawn by `WorkflowEdgeWire.vue` with their bends. */
-export function flowEdges(graph: WorkflowGraph, extras: EdgeExtras = {}): Edge[] {
+export function flowEdges(graph: WorkflowGraph, extras: EdgeExtras = {}): WireEdge[] {
     return graph.edges.map((edge: WorkflowEdge) => {
         const control = isControlWire(edge.fromPort, edge.toPort);
         return {
@@ -210,9 +281,6 @@ export function flowEdges(graph: WorkflowGraph, extras: EdgeExtras = {}): Edge[]
                 select: extras.select
             },
             class: control ? "workflow-edge-control" : "workflow-edge-data"
-            // No `satisfies Edge`: the library's *input* edge type does not name `selected`, while
-            // its store reads one off what it is handed — which is how the editor's selected wire is
-            // drawn elevated. Typed by the signature instead, so the field survives.
-        } as Edge;
+        } satisfies WireEdge;
     });
 }

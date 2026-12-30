@@ -6,6 +6,7 @@ import { fuzzyExtensionSql, fuzzyIndexSql, refreshPathsSql, searchVectorSql } fr
 import { SealedFilesystem, sealedDatabaseExists } from "./sealed-fs.js";
 import { readWarmList, warm, writeWarmList } from "./warm.js";
 import type { Warming } from "./warm.js";
+import { copyRows, majorOf, previousEngine, previousMajor } from "./engine-move.js";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
@@ -71,7 +72,7 @@ import type { Logger } from "../logger.js";
  * version-4 checkpoint holds seven of a container's columns, which is enough to find a row and not
  * enough to answer with it.
  */
-const schemaVersion = 6;
+export const schemaVersion = 6;
 
 /**
  * Tables added **without** bumping {@link schemaVersion}, run on every open, a checkpoint included.
@@ -278,7 +279,7 @@ $$;
  * than derived from the document the peer holds; the two are different answers to different
  * questions, and `search_document.body` is the third.
  */
-const schema = `
+export const schema = `
 ${fuzzyExtensionSql};
 
 create table if not exists container (
@@ -358,7 +359,12 @@ ${additions}
  * lines and nothing else, so anything not named here is Postgres's compiled-in default — which is
  * what `initdb` would have written for most of them anyway.
  */
-const settings = ["shared_buffers = 32MB", "work_mem = 4MB", "maintenance_work_mem = 32MB", "max_connections = 8"];
+export const settings = [
+    "shared_buffers = 32MB",
+    "work_mem = 4MB",
+    "maintenance_work_mem = 32MB",
+    "max_connections = 8"
+];
 
 /**
  * Lets everything else this process is waiting on go first — once per statement.
@@ -399,6 +405,13 @@ const checkpointAfterMs = 30_000;
 
 /** Where a database that would not open is kept, beside `index.pgdata`. See `setAside`. */
 const setAsideSuffix = ".unopened";
+
+/**
+ * The two names a move to the next PostgreSQL major version uses beside `index.pgdata`: the directory
+ * being filled, and the one it replaced, kept until its replacement has opened. See `moveOn`.
+ */
+const movingSuffix = ".next";
+const replacedSuffix = ".replaced";
 
 /**
  * What a datadir looks like from outside, for the log line that says it would not open.
@@ -521,8 +534,11 @@ export class DatabaseEngine {
     }
 
     private async bringUpTimed(details: Record<string, unknown>): Promise<{ loaded: boolean }> {
+        this.finishInterruptedMove();
         const held = sealedDatabaseExists(this.data);
         const importing = !held && existsSync(this.dump);
+        // Every checkpoint in the wild was dumped by the previous engine, like every directory it wrote.
+        const previous = importing || (held && majorOf(new SealedFilesystem(this.data, this.sealer)) === previousMajor);
         if (held || importing) {
             let fs: SealedFilesystem | undefined;
             // Left behind by a Postgres that never shut down, so this open replays the log first.
@@ -536,7 +552,7 @@ export class DatabaseEngine {
              */
             const warming = held ? warm(this.data, readWarmList(this.warmList)) : undefined;
             try {
-                const opened = this.pglite(importing ? this.readDump() : undefined);
+                const opened = previous ? await this.previous(importing ? this.readDump() : undefined) : this.pglite();
                 fs = opened.fs;
                 fs.record();
                 const db = opened.db;
@@ -562,15 +578,8 @@ export class DatabaseEngine {
                     await db.exec(additions);
                     details.additionsMs = Date.now() - at;
                     this.keepWhatWasRead(fs, warming, details);
-                    this.db = db;
-                    if (importing) {
-                        // Only once it has opened and answered: a dump deleted before that is a copy
-                        // thrown away on the strength of a migration nobody has seen work.
-                        rmSync(this.dump, { force: true });
-                        this.log.info("moved the local database out of its checkpoint and onto the disk");
-                    } else {
-                        this.log.info("opened the local database");
-                    }
+                    this.db = previous ? await this.moveOn(db, details) : db;
+                    this.dropDump(importing);
                     // A database this build opened makes one it could not open history.
                     this.dropSetAside();
                     return { loaded: true };
@@ -588,6 +597,18 @@ export class DatabaseEngine {
         }
 
         return this.startEmpty();
+    }
+
+    /** After an open that worked: says so, and deletes the dump when it was what was opened. */
+    private dropDump(imported: boolean): void {
+        if (!imported) {
+            this.log.info("opened the local database");
+            return;
+        }
+        // Only once it has opened and answered: a dump deleted before that is a copy
+        // thrown away on the strength of a migration nobody has seen work.
+        rmSync(this.dump, { force: true });
+        this.log.info("moved the local database out of its checkpoint and onto the disk");
     }
 
     /**
@@ -657,15 +678,96 @@ export class DatabaseEngine {
      * `extensions` at construction, not `create extension` in SQL: PGlite compiles each one in, so a
      * database opened without it cannot gain it afterwards.
      */
-    private pglite(dump?: Buffer): { db: PGlite; fs: SealedFilesystem } {
-        const fs = new SealedFilesystem(this.data, this.sealer);
-        const db = new PGlite({
-            fs,
-            extensions: { pg_trgm },
-            postgresqlconf: settings,
-            ...(dump && { loadDataDir: new Blob([new Uint8Array(dump)]) })
-        });
+    private pglite(root = this.data): { db: PGlite; fs: SealedFilesystem } {
+        const fs = new SealedFilesystem(root, this.sealer);
+        const db = new PGlite({ fs, extensions: { pg_trgm }, postgresqlconf: settings });
         return { db, fs };
+    }
+
+    /** The engine of the previous major version, over the same directory. See `engine-move.ts`. */
+    private async previous(dump?: Buffer): Promise<{ db: PGlite; fs: SealedFilesystem }> {
+        const fs = new SealedFilesystem(this.data, this.sealer);
+        const db = await previousEngine(fs, settings, dump && new Blob([new Uint8Array(dump)]));
+        return { db, fs };
+    }
+
+    /**
+     * Moves the copy `old` has open to the current engine, and returns the database to go on with.
+     *
+     * The new directory is filled beside the old one and takes its place only when every row is in it.
+     * The old one goes when the new one has opened. So an app killed at any point of this still has a
+     * whole copy: {@link finishInterruptedMove} puts the names right and the next launch starts over.
+     *
+     * **A move that fails costs nothing but the attempt.** A full disk is the likely reason, since both
+     * directories exist for a while. The previous engine answers the same statements, so the copy is
+     * used through it for this launch and the next one tries again.
+     */
+    private async moveOn(old: PGlite, details: Record<string, unknown>): Promise<PGlite> {
+        const started = Date.now();
+        const next = `${this.data}${movingSuffix}`;
+        const replaced = `${this.data}${replacedSuffix}`;
+        let current: { db: PGlite; fs: SealedFilesystem } | undefined;
+        let oldClosed = false;
+        try {
+            rmSync(next, { recursive: true, force: true });
+            rmSync(replaced, { recursive: true, force: true });
+            current = this.pglite(next);
+            await current.db.waitReady;
+            await current.db.exec(schema);
+            const { rows, bytes, buildIndexes } = await copyRows(old, current.db);
+            oldClosed = true;
+            await old.close();
+            await buildIndexes();
+            await current.db.close();
+            renameSync(this.data, replaced);
+            renameSync(next, this.data);
+            current = this.pglite();
+            await current.db.waitReady;
+            await current.db.query("select value from meta where key = 'schema'");
+            details.moved = { rows, bytes, ms: Date.now() - started };
+        } catch (error) {
+            this.log.warn({ err: error }, "could not move the local database to the new engine; using the old one");
+            // best-effort: an open file would keep a directory from being replaced on Windows.
+            await current?.fs.closeFs().catch(() => undefined);
+            if (sealedDatabaseExists(replaced)) {
+                rmSync(this.data, { recursive: true, force: true, maxRetries: 3 });
+                renameSync(replaced, this.data);
+            }
+            this.removeQuietly(next);
+            if (!oldClosed) {
+                return old;
+            }
+            const again = await this.previous();
+            await again.db.waitReady;
+            return again.db;
+        }
+        // The blocks the old engine read say nothing about the new directory.
+        rmSync(this.warmList, { force: true });
+        this.removeQuietly(replaced);
+        this.log.info(details.moved as Record<string, unknown>, "moved the local database to the new engine");
+        return current.db;
+    }
+
+    /**
+     * Puts the names right after an app that ended in the middle of {@link moveOn}: between its two
+     * renames there is no `index.pgdata`, and the old directory is still whole, so it goes back.
+     */
+    private finishInterruptedMove(): void {
+        const replaced = `${this.data}${replacedSuffix}`;
+        if (!sealedDatabaseExists(this.data) && sealedDatabaseExists(replaced)) {
+            rmSync(this.data, { recursive: true, force: true });
+            renameSync(replaced, this.data);
+        }
+        this.removeQuietly(`${this.data}${movingSuffix}`);
+    }
+
+    /** Removes a directory nothing needs any more; one that will not go is tried again at the next open. */
+    private removeQuietly(path: string): void {
+        try {
+            rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+            this.log.warn({ err: error, path }, "could not remove a directory the local database has left");
+        }
     }
 
     /**
@@ -707,9 +809,8 @@ export class DatabaseEngine {
     }
 
     private dropSetAside(): void {
-        const aside = `${this.data}${setAsideSuffix}`;
-        if (existsSync(aside)) {
-            rmSync(aside, { recursive: true, force: true });
+        for (const suffix of [setAsideSuffix, replacedSuffix]) {
+            rmSync(`${this.data}${suffix}`, { recursive: true, force: true });
         }
     }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { BaseEdge, useVueFlow } from "@vue-flow/core";
+import { BaseEdge, useVueFlow } from "@xyflow/vue";
 import type { WorkflowWaypoint } from "@note/protocol";
 import { computed, ref } from "vue";
+import type { WireData } from "../lib/canvas";
 import { defaultRoute, orthogonal, pointsOf, runsOf, slideSegment, type Runs } from "../lib/route";
 
 /**
@@ -55,7 +56,7 @@ import { defaultRoute, orthogonal, pointsOf, runsOf, slideSegment, type Runs } f
  * the eight it uses. The rest have nowhere to land on a fragment, and Vue says so — once per edge, per
  * render, in the console:
  *
- * > Extraneous non-props attributes (sourceNode, targetNode, source, target, …) were passed to
+ * > Extraneous non-props attributes (source, target, sourceHandleId, …) were passed to
  * > component but could not be automatically inherited because component renders fragment or text or
  * > teleport root nodes.
  *
@@ -72,14 +73,7 @@ const props = defineProps<{
     targetY: number;
     selected?: boolean;
     markerEnd?: string;
-    data?: {
-        waypoints?: WorkflowWaypoint[];
-        control?: boolean;
-        /** Written on release. Supplied by the canvas so this component never touches the document. */
-        route?: (edgeId: string, waypoints: WorkflowWaypoint[]) => void;
-        /** Clicking the wire selects it; the canvas decides what selection means. */
-        select?: (edgeId: string) => void;
-    };
+    data?: WireData;
 }>();
 
 const { getViewport } = useVueFlow();

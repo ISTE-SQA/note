@@ -15,16 +15,16 @@
     },
     "devDependencies": {
         "@codemirror/autocomplete": "^6.20.4",
-        "@codemirror/lang-markdown": "^6.5.2",
+        "@codemirror/lang-markdown": "^6.5.3",
         "@codemirror/state": "^6.7.6",
-        "@lucide/vue": "^1.68.0",
+        "@lucide/vue": "^1.96.0",
         "@note/editor-document": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/ui": "^1.0.0",
         "@vue/tsconfig": "^0.9.1",
-        "tsx": "^4.23.15",
-        "vite": "^8.3.5",
-        "vue": "^3.5.44",
-        "vue-tsc": "^3.3.14"
+        "tsx": "^4.23.16",
+        "vite": "^8.4.6",
+        "vue": "^3.5.48",
+        "vue-tsc": "^3.4.5"
     }
 }

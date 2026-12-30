@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import type { NodeContext } from "@note/container-model";
 import type { WorkflowCatalogue, WorkflowContainerType, WorkflowNodeTemplate } from "@note/protocol";
-import { getRectOfNodes, useVueFlow, VueFlow, type Edge, type Node } from "@vue-flow/core";
+import { setupVueFlow, VueFlow } from "@xyflow/vue";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, ref, watch } from "vue";
 import WorkflowEdgeWire from "../components/WorkflowEdgeWire.vue";
 import WorkflowNodeCard from "../components/WorkflowNodeCard.vue";
-import { flowEdges, flowNodes } from "../lib/canvas";
+import { flowEdges, flowNodes, type StepNode, type WireEdge } from "../lib/canvas";
 import { useWorkflowGraph } from "../lib/useWorkflowGraph";
-import "@vue-flow/core/dist/style.css";
+import "@xyflow/vue/base.css";
 import "../style.css";
 
 /**
@@ -83,9 +83,9 @@ const context = computed<NodeContext>(() => ({
     containerTypes: containerTypes.value
 }));
 
-const { getNodes, onNodesInitialized, setViewport, updateNodeInternals } = useVueFlow(
-    `workflow-export-${containerId.value}`
-);
+const { getNodes, getNodesBounds, onNodesInitialized, setViewport } = setupVueFlow<StepNode, WireEdge>({
+    id: `workflow-export-${containerId.value}`
+});
 
 /**
  * No run and no problems.
@@ -96,17 +96,16 @@ const { getNodes, onNodesInitialized, setViewport, updateNodeInternals } = useVu
  * telling the person editing it what will fail, and they belong on the canvas rather than in a file
  * that outlives them.
  */
-const nodes = computed<Node[]>(() => flowNodes(graph.graph.value, context.value));
-const edges = computed<Edge[]>(() => flowEdges(graph.graph.value));
+const nodes = computed<StepNode[]>(() => flowNodes(graph.graph.value, context.value));
+const edges = computed<WireEdge[]>(() => flowEdges(graph.graph.value));
 
 /**
  * The catalogue, which is not optional here.
  *
  * A card's ports, its label and its one line of detail are all worked out against it, so a canvas
- * mounted before it arrives draws boxes with no handles — and vue-flow resolves an edge against its
- * endpoints' handle bounds *once*, when the edge enters its store, and silently drops it otherwise.
- * In the editor that is a graph that fills in a moment later; in an export it is a photograph of a
- * pipeline with no wires in it.
+ * mounted before it arrives draws boxes with no handles — and vue-flow leaves out a wire whose handles
+ * it has not measured. In the editor that is a graph that fills in a moment later; in an export it is
+ * a photograph of a pipeline with no wires in it.
  */
 async function loadCatalogue(): Promise<void> {
     try {
@@ -126,7 +125,7 @@ async function loadCatalogue(): Promise<void> {
 
 /** Cuts the page to the graph, once the boxes have been laid out. */
 async function frame(): Promise<void> {
-    const rect = getRectOfNodes(getNodes.value);
+    const rect = getNodesBounds([...getNodes.value]);
     if (rect.width <= 0 || rect.height <= 0) {
         empty.value = true;
         ready.value = true;
@@ -142,7 +141,7 @@ async function frame(): Promise<void> {
     await nextTick();
     // `zoom * (padding - rect.x)`, because the transform scales after it translates: the point
     // (rect.x, rect.y) has to land `padding` canvas units inside the top-left corner.
-    setViewport({ x: zoom * (padding - rect.x), y: zoom * (padding - rect.y), zoom });
+    await setViewport({ x: zoom * (padding - rect.x), y: zoom * (padding - rect.y), zoom });
     // One more tick so the wires have been re-drawn under the new transform before the attribute goes
     // up. The render service screenshots the frame it finds the moment it appears.
     await nextTick();
@@ -168,10 +167,6 @@ watch([() => graph.loaded.value, () => graph.graph.value.nodes.length], ([loaded
         // would spend its whole timeout waiting for a canvas with nothing on it.
         empty.value = true;
         ready.value = true;
-        return;
-    }
-    if (loaded) {
-        void nextTick(() => updateNodeInternals());
     }
 });
 
@@ -203,26 +198,23 @@ watch(
         <!--
             Everything a pointer could do to a canvas is off, and not because there is no pointer: the
             library reads these flags when it decides what to render — grips on a wire, a drag layer
-            over a box — and a photograph should not contain the affordances of an editor.
+            over a box — and a photograph should not contain the affordances of an editor. The nodes
+            and edges are bound one way for the same reason: nothing here changes them.
         -->
         <VueFlow
             v-else-if="graph.loaded.value && catalogueLoaded"
-            :id="`workflow-export-${containerId}`"
             :nodes="nodes"
             :edges="edges"
             :nodes-draggable="false"
             :nodes-connectable="false"
-            :edges-updatable="false"
+            :edges-reconnectable="false"
             :elements-selectable="false"
             :pan-on-drag="false"
             :pan-on-scroll="false"
             :zoom-on-scroll="false"
             :zoom-on-pinch="false"
             :zoom-on-double-click="false"
-            :fit-view-on-init="false"
             :delete-key-code="null"
-            :auto-connect="false"
-            :apply-default="false"
             :min-zoom="0.05"
             :max-zoom="1"
             class="h-full w-full"

@@ -48,19 +48,21 @@ export default notePluginConfig({
  * apart from one line the library prepends, `URL.revokeObjectURL(import.meta.url)`, which only
  * tidies up the blob URL; so that line goes, and so does `type: "module"`.
  *
- * Exact text, and loud: a library upgrade that writes either differently fails this build rather
- * than shipping a viewer that cannot start.
+ * Loud: a library upgrade that writes either differently fails this build rather than shipping a
+ * viewer that cannot start. Spacing is left open and `marker` is looked for on its own, because 0.91
+ * began shipping minified, the exact text stopped matching, and the build passed with no worker changed.
  */
 function classicParseWorkers(): Plugin {
-    const prelude = 'new Blob(["URL.revokeObjectURL(import.meta.url);", ';
-    const moduleWorker = /(new Worker\([^{]*\{)\s*type: "module",/g;
+    const marker = "URL.revokeObjectURL(import.meta.url)";
+    const prelude = /new Blob\(\[\s*"URL\.revokeObjectURL\(import\.meta\.url\);",\s*/g;
+    const moduleWorker = /(new Worker\([^{]*\{)\s*type:\s*"module",/g;
     return {
         name: "note:classic-ooxml-parse-workers",
         transform(code, id) {
-            if (!id.includes("/@silurus/ooxml/dist/") || !code.includes(prelude)) {
+            if (!id.includes("/@silurus/ooxml/dist/") || !code.includes(marker)) {
                 return null;
             }
-            const preludes = code.split(prelude).length - 1;
+            const preludes = code.match(prelude)?.length ?? 0;
             const workers = code.match(moduleWorker)?.length ?? 0;
             if (preludes !== 1 || workers !== 2) {
                 throw new Error(

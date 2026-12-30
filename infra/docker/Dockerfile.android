@@ -13,7 +13,7 @@
 
 # The base image before the first `FROM`, because an `ARG` after one belongs to that stage alone —
 # the mistake `Dockerfile.desktop` documents having shipped with.
-ARG BUILDER_IMAGE=node:24-bookworm
+ARG BUILDER_IMAGE=node:24-trixie
 
 FROM ${BUILDER_IMAGE} AS build
 
@@ -22,13 +22,13 @@ FROM ${BUILDER_IMAGE} AS build
 # `.deb`s it pins. Debian's `patchelf` rather than the pip wheel the README suggests — the same
 # program, and one fewer toolchain in the image.
 ENV ANDROID_HOME=/opt/android-sdk
-ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip zip patchelf binutils curl ca-certificates \
+ && apt-get install -y --no-install-recommends openjdk-21-jdk-headless unzip zip patchelf binutils curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # The SDK, by its command-line tools alone. `sdkmanager` then fetches what
-# `packages/android/app/build.gradle.kts` asks for (compileSdk 36, build-tools 36), and the accepted
+# `packages/android/app/build.gradle.kts` asks for (compileSdk 37, build-tools 36), and the accepted
 # licences are also what lets the Android Gradle Plugin fetch a component this list turns out to be
 # missing, rather than failing with a sentence about `sdkmanager --licenses`.
 #
@@ -48,7 +48,7 @@ RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
  && rm /tmp/tools.zip \
  && yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null \
  && ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \
-      "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+      "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
 
 WORKDIR /app
 

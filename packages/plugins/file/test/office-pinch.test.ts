@@ -17,7 +17,7 @@ describe("the Office viewers' zoom anchor", () => {
             expect(chunks, `no ${format} chunk in the library's dist`).not.toHaveLength(0);
             // The scroll viewer's `setScale` (the single-page viewer's is `async` and is not this one).
             const sources = chunks.map((name) => readFileSync(dist + name, "utf8"));
-            expect(sources.some((source) => /\tsetScale\(e\) \{\n\t\tthis\._zoom\.setScale\(e\);/.test(source))).toBe(
+            expect(sources.some((source) => /\bsetScale\(e\)\s*\{\s*this\._zoom\.setScale\(e\)/.test(source))).toBe(
                 true
             );
         });
@@ -27,10 +27,12 @@ describe("the Office viewers' zoom anchor", () => {
         const sources = readdirSync(dist)
             .filter((name) => name.endsWith(".js"))
             .map((name) => readFileSync(dist + name, "utf8"));
-        // Its first line takes the anchor and the next clears it.
+        // Its first statement takes the anchor and the next clears it. Spacing is open: 0.91 is minified.
         expect(
             sources.some((source) =>
-                /\tsetScale\(e\) \{\n[^\n]*= this\.pendingAnchor;\n\t\tif \(this\.pendingAnchor = null/.test(source)
+                /\bsetScale\(e\)\s*\{[^;{}]*=\s*this\.pendingAnchor;\s*if\s*\(this\.pendingAnchor\s*=\s*null/.test(
+                    source
+                )
             )
         ).toBe(true);
     });

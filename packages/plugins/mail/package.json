@@ -12,9 +12,9 @@
         "@note/editor-model": "^1.0.0",
         "@note/plugin-sdk-server": "^1.0.0",
         "@note/protocol": "^1.0.0",
-        "imapflow": "^2.10.2",
-        "mailparser": "^3.14.2",
-        "nodemailer": "^10.3.1",
+        "imapflow": "^2.15.2",
+        "mailparser": "^3.15.15",
+        "nodemailer": "^11.4.1",
         "turndown": "^7.2.5"
     },
     "devDependencies": {
@@ -25,9 +25,9 @@
         "@types/nodemailer": "^8.0.2",
         "@types/turndown": "^5.0.6",
         "@vue/tsconfig": "^0.9.1",
-        "tsx": "^4.23.15",
-        "vite": "^8.3.5",
-        "vue": "^3.5.44",
-        "vue-tsc": "^3.3.14"
+        "tsx": "^4.23.16",
+        "vite": "^8.4.6",
+        "vue": "^3.5.48",
+        "vue-tsc": "^3.4.5"
     }
 }

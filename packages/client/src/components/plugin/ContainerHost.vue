@@ -589,8 +589,8 @@ watch(theme, () => {
                 <Puzzle class="size-5" />
                 <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
                 No installed plugin provides the container type
-                <code class="rounded bg-muted px-1 py-0.5 text-xs">{{ container?.type }}</code
-                >. Install or enable its plugin to see it.
+                <code class="rounded bg-muted px-1 py-0.5 text-xs">{{ container?.type }}</code>. Install or enable its
+                plugin to see it.
             </p>
         </div>
     </div>

@@ -379,8 +379,7 @@ function onOpen(open: boolean): void {
                             data-testid="command-form-unmatched"
                         >
                             <p v-if="waiting.length > 0">
-                                Still to add: <span class="text-foreground">{{ waiting.join(", ") }}</span
-                                >{{ addHint }}
+                                Still to add: <span class="text-foreground">{{ waiting.join(", ") }}</span>{{ addHint }}
                             </p>
                             <p v-for="(entry, index) in refusedChoices" :key="index">
                                 “{{ entry.value }}” is not a choice{{ entry.label ? ` for ${entry.label}` : "" }}.

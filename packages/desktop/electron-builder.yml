@@ -5,7 +5,7 @@
 # Pinned, not a range: electron-builder downloads the platform binaries for one exact release and
 # refuses to guess which. `package.json` carries the same number and is the one that matters for
 # `npm install`; this is here so a build in a container with no `node_modules` still knows.
-electronVersion: 45.2.3
+electronVersion: 45.8.2
 
 appId: org.note.desktop
 productName: Note
@@ -69,6 +69,9 @@ asar: true
 # what is claimed here is that the risk is removed, not that the alternative was observed to fail.
 asarUnpack:
   - node_modules/@electric-sql/pglite/dist/**
+  # The engine of the previous PostgreSQL major version, which reads the copies it wrote so that they
+  # can be moved to the current one (`src/store/engine-move.ts`). The same loader, the same reason.
+  - node_modules/pglite-pg18/dist/**
 
 win:
   target:

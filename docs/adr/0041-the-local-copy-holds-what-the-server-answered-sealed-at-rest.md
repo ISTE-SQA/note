@@ -120,6 +120,17 @@ not a schema change**: it goes in `additions` (`database-engine.ts`), run idempo
 `container_blob_listed`, the source dates. The push writes rows into the database and never into the
 cache, so a bump would come back without them and never be sent them again.
 
+**A new PostgreSQL major version moves the rows** (`store/engine-move.ts`). A datadir opens only with
+the major version that wrote it, there is no `pg_upgrade` in WebAssembly, and the rows are never sent
+again. So the app carries the previous engine beside the current one (`pglite-pg18`, an npm alias,
+loaded only when a copy needs it), reads the old datadir with it and copies every table in pieces into
+`index.pgdata.next`, builds the indexes, and swaps the two directories by renaming. The old one goes
+once the new one has opened. An app killed at any point still has a whole copy and starts over; a move
+that fails, for lack of disk say, leaves the copy in use through the old engine until the next launch.
+It happens once per copy, on the first launch, and reads from the copy wait for it: 33 s and 1.3 GB of
+memory at the peak for 20,000 containers of 250 words each (measured on the development box), most of
+it the full-text index. An older app cannot open a moved copy: it sets it aside and starts empty.
+
 ### 4. The database has a thread
 
 **`LocalDatabase` runs the engine (`DatabaseEngine`) on a `worker_threads` thread**
@@ -164,7 +175,8 @@ connected. They are swept for withdrawn shares like every other mode, and the se
 - Memory tracks the working set, not the instance; the copy is bounded by the user's disk.
 - **Nothing of record may live in the database or the response cache.** `fsync` is off and a crash
   loses the last turn's writes; that is a refetch for a cache and would be a loss for anything else.
-- PGlite adds ~17 MB of WASM and data to the asar, and is single-connection.
+- PGlite adds ~17 MB of WASM and data to the asar, twice while the previous engine is carried, and is
+  single-connection. The previous one can go when no copy it wrote is left to open.
 - The thread is one more isolate (~10–20 MB). A crash of it rejects every call, is logged, and is not
   restarted — the same state as a database that would not open.
 - A full sweep of every document's text is slower (~0.12 ms a container) — the projection and the
@@ -192,3 +204,4 @@ connected. They are swept for withdrawn shares like every other mode, and the se
 - 2026-09-16 — Fixed file modes; an unopenable database set aside, not deleted (was ADR 0189).
 - 2026-09-23 — The engine moves to a `worker_threads` thread instead of a `utilityProcess`; clean close at Windows session end; one-time date fill; warm-up (was ADR 0215).
 - 2026-12-15 — "Nothing" keeps the rows and search index, and is swept like the other modes (security review 2026-12-14, M10).
+- 2026-12-30 — PostgreSQL 19 (PGlite 0.6); a copy written by 18 is moved on its first launch, with the old engine reading it.

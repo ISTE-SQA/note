@@ -1,4 +1,4 @@
-import { flowEdges, flowNodes } from "../src/lib/canvas.js";
+import { flowEdges, flowNodes, keepCanvasState } from "../src/lib/canvas.js";
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
@@ -82,5 +82,31 @@ describe("the canvas mapping", () => {
         expect(wire!.data.route).toBeUndefined();
         expect(wire!.data.select).toBeUndefined();
         expect(wire!.selected).toBe(false);
+    });
+
+    it("keeps what the library measured and selected, and nothing else, when the graph changes", () => {
+        const [before] = flowNodes(graphOf([node({ id: "a", kind: "transform" })]), noCatalogue);
+        const held = {
+            ...before!,
+            position: { x: 999, y: 999 },
+            measured: { width: 240, height: 120 },
+            selected: true,
+            dragging: true
+        };
+        const next = flowNodes(
+            graphOf([node({ id: "a", kind: "transform", x: 40, y: 50 }), node({ id: "b", kind: "notify" })]),
+            noCatalogue
+        );
+
+        const [a, b] = keepCanvasState(next, (id) => (id === "a" ? held : undefined));
+
+        // Without the size the library forgets the box's handles, and every wire on it blinks.
+        expect(a!.measured).toEqual({ width: 240, height: 120 });
+        expect(a!.selected).toBe(true);
+        // The document says where a box is; a position the canvas still holds must not win over it.
+        expect(a!.position).toEqual({ x: 40, y: 50 });
+        expect(a).not.toHaveProperty("dragging");
+        // A box nobody has drawn yet is handed over as the projection made it.
+        expect(b).toEqual(next[1]);
     });
 });

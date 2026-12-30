@@ -38,7 +38,7 @@ val firebase: Map<String, String> = run {
 
 android {
     namespace = "org.note.android"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "org.note.android"
@@ -103,20 +103,19 @@ kotlin {
 }
 
 dependencies {
-    // 1.18, not 1.19: core 1.19 refuses to build against anything below compileSdk 37 (its AAR
-    // metadata says so), and moving compileSdk is a change of its own rather than a library bump.
-    implementation("androidx.core:core-ktx:1.18.0")
+    // Needs compileSdk 37 (its AAR metadata says so); targetSdk is separate and decides behaviour.
+    implementation("androidx.core:core-ktx:1.20.0")
     // The launch screen (`Theme.Note.Starting`): the same system splash on Android 10 and 11 as on 12
     // and newer, and a way to keep it up until the shell has loaded rather than for one frame.
     implementation("androidx.core:core-splashscreen:1.2.0")
-    implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("androidx.activity:activity-ktx:1.13.1")
     // Declared rather than inherited: `registerForActivityResult` needs Fragment 1.3.0 or newer, and
     // what arrived transitively was older — which release lint refuses (InvalidFragmentVersionForActivityResult)
     // because an old Fragment can drop the result. Debug builds skip that lint, so only the first release
     // build found it.
-    implementation("androidx.fragment:fragment-ktx:1.9.1")
+    implementation("androidx.fragment:fragment-ktx:1.9.2")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    implementation("com.google.firebase:firebase-messaging:26.0.1")
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }

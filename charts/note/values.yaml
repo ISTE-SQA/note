@@ -281,9 +281,16 @@ postgres:
   # PodDisruptionBudget can never be satisfied, and a node drain stops at the primary.
   instances: 3
   storageSize: 20Gi
-  # PostgreSQL 17 with ICU. Pin an exact patch: a different ICU after a restore silently breaks text
-  # indexes.
-  imageName: ghcr.io/cloudnative-pg/postgresql:17.11
+  # PostgreSQL 19 with ICU, on Debian 13. Pin an exact patch and name the Debian release: another ICU
+  # under the same data silently breaks text indexes. `standard` has no barman-cloud in it, which is
+  # right for backup.method plugin; barmanObjectStore needs `19.0-system-trixie`.
+  #
+  # An existing Cluster does not follow this default to another major version: the upgrade stops and
+  # says so. To stay, set the image it runs. To move, read "Upgrading PostgreSQL" in the README.
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie
+  # The major version an existing Cluster may be upgraded to, for example "19". One-way, and the
+  # database is down while it runs. Empty refuses.
+  majorUpgrade: ""
   # ICU so that full-text search orders and matches as in development. `und`, not `und-x-icu`
   # (the latter is a collation name and fails initdb on the operand's ICU).
   localeProvider: icu
@@ -327,12 +334,12 @@ redis:
 # RustFS: S3-compatible object storage; every uploaded blob lands here.
 rustfs:
   # Pinned, because it holds every upload: `latest` would move the store to whatever was published
-  # last, at whichever restart happens to pull it. 1.0.0 is the build Note's development stack runs
+  # last, at whichever restart happens to pull it. 1.1.0 is the build Note's development stack runs
   # (infra/docker-compose.yaml, the same digest). To raise it, read RustFS's release notes for a
   # change to the on-disk format, move the compose file to the new tag first and run the blob tests
   # against it, then set the same tag here. Never lower it on a running instance. A tag can be
-  # re-pushed; `rustfs/rustfs:1.0.0@sha256:…` pins the build itself.
-  image: rustfs/rustfs:1.0.0
+  # re-pushed; `rustfs/rustfs:1.1.0@sha256:…` pins the build itself.
+  image: rustfs/rustfs:1.1.0
   storageSize: 50Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 64Mi }
@@ -363,6 +370,10 @@ backup:
   # Both write the same archive to the same place (`s3://<bucket>/postgres`, server name note-pg),
   # and the rest of this section applies to either.
   method: plugin
+  # The directory of the archive under `postgres/`. Empty: the Cluster's name, note-pg. Another one
+  # with every PostgreSQL major upgrade: the upgraded database starts its log again from the
+  # beginning, and would write over the archive of the old one.
+  serverName: ""
   # Empty: the instance's own rustfs, and the bucket is created by a Job.
   endpointURL: ""
   bucket: note-backups
@@ -378,7 +389,7 @@ backup:
   rustfsSchedule: "30 3 * * *"
   # Kept base backups and their WAL, as one knob so no base backup outlives its WAL.
   retention: 30d
-  rcloneImage: rclone/rclone:1.75.2
+  rcloneImage: rclone/rclone:1.76.1
   rcloneResources:
     requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 256Mi }
     limits: { memory: 512Mi, ephemeral-storage: 1Gi }

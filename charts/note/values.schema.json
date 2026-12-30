@@ -644,6 +644,10 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "majorUpgrade": {
+                    "type": "string",
+                    "pattern": "^([0-9]+)?$"
+                },
                 "localeProvider": {
                     "type": "string",
                     "enum": ["icu", "libc"]
@@ -812,6 +816,9 @@
                     "description": "plugin: the Barman Cloud plugin's ObjectStore. barmanObjectStore: the operator's in-tree spec.backup.barmanObjectStore (removed in CloudNativePG 1.32).",
                     "type": "string",
                     "enum": ["plugin", "barmanObjectStore"]
+                },
+                "serverName": {
+                    "type": "string"
                 },
                 "endpointURL": {
                     "type": "string",

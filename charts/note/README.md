@@ -36,7 +36,7 @@ A checkout of this repository has `image.digests` empty and deploys by tag.
 | `note-render`        | `render`                | export renderer with Chromium; optional  |
 | `note-pg`            | CloudNativePG `Cluster` | or an external database                  |
 | `note-redis`         | `redis:8-alpine`        | WS fan-out bus and BullMQ queues         |
-| `note-rustfs`        | `rustfs/rustfs:1.0.0`   | S3-compatible object storage, pinned     |
+| `note-rustfs`        | `rustfs/rustfs:1.1.0`   | S3-compatible object storage, pinned     |
 
 Each plugin serves its own bundle (ADR 0233): a plugin with a backend from that backend, the five
 without one (chat, directory, document, file, workflow) from an nginx image each. The `plugins-sync`
@@ -211,7 +211,7 @@ networkPolicy:
   serviceCIDR: 10.233.0.0/18
   # pluginEgress.deniedCIDRs: add the nodes' network here.
 rustfs:
-  image: rustfs/rustfs:1.0.0 # never lower than what runs: see "Pinning RustFS"
+  image: rustfs/rustfs:1.1.0 # never lower than what runs: see "Pinning RustFS"
 seedAdmin:
   email: admin@example.org
 llm:
@@ -351,7 +351,7 @@ instead of a file inside the container.
 
 ## Pinning RustFS
 
-`rustfs.image` is `rustfs/rustfs:1.0.0`, the build Note's development stack runs (same digest), and
+`rustfs.image` is `rustfs/rustfs:1.1.0`, the build Note's development stack runs (same digest), and
 the schema refuses `latest` or no tag at all. An instance installed with `latest` runs whatever it
 pulled at its last restart, possibly newer. **Before the first upgrade to a chart that pins it**,
 check which build is running and never set a lower version:
@@ -361,7 +361,7 @@ kubectl -n note get pod note-rustfs-0 -o jsonpath='{.status.containerStatuses[0]
 kubectl -n note exec note-rustfs-0 -- rustfs --version
 ```
 
-`1.0.0` is `sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff`. If it runs
+`1.1.0` is `sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620`. If it runs
 something newer, set `rustfs.image` to that release's tag. Changing the image restarts `note-rustfs`
 once (uploads pause for its restart). To raise it later: read RustFS's release notes for on-disk
 format changes, move `infra/docker-compose.yaml` to the new tag and run the blob tests against it,
@@ -406,6 +406,52 @@ kubectl -n note exec note-pg-1 -- psql -U postgres -d note -c \
 ```
 
 The older release's `plugins-sync` then re-reads every manifest from the origin.
+
+### Upgrading PostgreSQL
+
+New installs get PostgreSQL 19. An existing `note-pg` stays on the version it has: a chart whose
+`postgres.imageName` names another major version refuses to render and says what to set. To stay, set
+`postgres.imageName` to the image the Cluster runs:
+
+```sh
+kubectl -n note get cluster note-pg -o jsonpath='{.spec.imageName}'
+```
+
+(`helm template` and other renderers that cannot see the cluster cannot check this. Set the image
+yourself there.)
+
+To move from 17 to 19, plan for an outage and do it in two steps. The old `17.x` images without a
+suffix are built on Debian 11, and CloudNativePG upgrades only between images on the same Debian
+release, so the first step changes the system under PostgreSQL 17 and the second PostgreSQL itself.
+
+1. **Take a backup and wait for it to complete** (`kubectl cnpg backup note-pg`). The second step cannot
+   be undone once the new version has started: from then on the way back is this backup.
+2. **Stop Note** so that nothing writes: `kubectl -n note scale deployment note-server --replicas 0`.
+3. **Move to Debian 13**: `postgres.imageName: ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie`
+   (`-system-trixie` with `backup.method: barmanObjectStore`), and wait until the Cluster is healthy.
+   Its ICU library is a different version, which can sort text differently, so every index on
+   text has to be rebuilt before anything uses it:
+
+   ```sh
+   kubectl cnpg psql note-pg -n note -- note \
+     -c 'REINDEX DATABASE note' -c 'ALTER DATABASE note REFRESH COLLATION VERSION'
+   ```
+
+   Then the same for the databases `postgres` and `template1`.
+
+4. **Upgrade to 19** in one change: `postgres.imageName: ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie`,
+   `postgres.majorUpgrade: "19"` and `backup.serverName: note-pg-19`. The operator stops every instance,
+   runs `pg_upgrade`, and makes the replicas again from the upgraded primary. The new archive name
+   matters: the upgraded database starts its log from the beginning, and under the old name would write
+   over the backups of the old one. If the upgrade Job fails, set the 17.12 image again and the Cluster
+   comes back as it was.
+5. **Afterwards**: `kubectl cnpg psql note-pg -n note -- note -c 'ANALYZE'`, take a new backup at once
+   (nothing before the upgrade can be replayed onto it), and scale `note-server` up again. Keep
+   `backup.serverName` from now on. A later restore names that server, not `note-pg`.
+
+Steps 3 and 4 were rehearsed on 2026-12-30 with the operand images and a copy of a development database
+(`pg_upgrade --link`, every table with the same number of rows, no invalid index), outside Kubernetes:
+the operator's own part, and a database of production size, were not.
 
 ### How the bootstrap is ordered
 
@@ -502,7 +548,8 @@ kubectl -n note get cronjob note-rustfs-backup
 
 `ContinuousArchiving` is the condition to watch: if archiving fails, `pg_wal` grows until the
 database stops. Restoring is a new CNPG Cluster bootstrapped from the archive (`bootstrap.recovery`
-with `database: note`, `owner: note`, and an `externalClusters` entry with `serverName: note-pg`:
+with `database: note`, `owner: note`, and an `externalClusters` entry with `serverName: note-pg`, or
+`backup.serverName` where it is set:
 `plugin` naming `note-backups`, or with `barmanObjectStore` the same `barmanObjectStore` block as the
 Cluster's); read Note's ADR 0122 first, since connected clients heal the server forward.
 
@@ -634,8 +681,8 @@ default values and with every file in `ci/`, checks the rendered image reference
 The same by hand, from the repository root:
 
 ```sh
-docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 lint --strict charts/note
-docker run --rm -v "$PWD":/apps -w /apps alpine/helm:3.22.1 template note charts/note -n note \
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:4.3.3 lint --strict charts/note
+docker run --rm -v "$PWD":/apps -w /apps alpine/helm:4.3.3 template note charts/note -n note \
   -f charts/note/ci/all-features-values.yaml
 ```
 

@@ -29,7 +29,7 @@ services:
   # what makes a send-and-receive test possible without an admin API.
   greenmail:
     logging: *default-logging
-    image: greenmail/standalone:2.1.15
+    image: greenmail/standalone:2.1.19
     restart: unless-stopped
     environment:
       GREENMAIL_OPTS: >-
@@ -92,7 +92,9 @@ services:
   # a bare 404. A test target a major version behind the thing it stands in for is not a test target.
   rocketchat:
     logging: *default-logging
-    image: registry.rocket.chat/rocketchat/rocket.chat:8.9.0
+    # Not 8.9.2 or 8.9.3: both refuse every login over the realtime socket ("Invalid login attempt",
+    # by token and by password) while REST accepts the same account (measured 2026-12-30).
+    image: registry.rocket.chat/rocketchat/rocket.chat:8.9.1
     restart: unless-stopped
     depends_on:
       mongo:
@@ -140,7 +142,7 @@ services:
   # data volume; every later boot finds it there and goes straight to Apache. `down -v` starts over.
   mediawiki:
     logging: *default-logging
-    image: mediawiki:1.43
+    image: mediawiki:1.47
     restart: unless-stopped
     ports:
       - "127.0.0.1:8082:80"
@@ -175,6 +177,9 @@ services:
         # (file_exists() is false on it while the target itself is readable), so MediaWiki decides it
         # is uninstalled and every request lands on the setup wizard. The volume stays canonical.
         cp /var/www/data/LocalSettings.php /var/www/html/LocalSettings.php
+        # Brings a volume an older image made up to this version's schema; seconds when there is
+        # nothing to do. One way: the older image cannot read the volume afterwards.
+        php maintenance/run.php update --quick
         chown -R www-data:www-data /var/www/data
         exec apache2-foreground
 

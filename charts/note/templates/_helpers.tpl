@@ -384,6 +384,60 @@ data:
 {{- end }}
 {{- end -}}
 
+{{/* Refuses a postgres.imageName the running Cluster cannot be moved to. CloudNativePG starts a major
+     upgrade as soon as the image names a higher version, so without this a release that raises the
+     chart's default would upgrade every database it is applied to: with no backup asked for, onto
+     another Debian release (which pg_upgrade across images does not support), and with the new
+     database's log written over the old one's archive. Nothing to compare with on a first install, or
+     where the chart is rendered without a cluster. */}}
+{{- define "note.checkPostgresImage" -}}
+{{- $image := .Values.postgres.imageName -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.method "barmanObjectStore") (regexMatch "-(standard|minimal)-" $image) -}}
+{{- fail (printf "postgres.imageName %s has no barman-cloud in it, which backup.method barmanObjectStore runs. Use the -system- image of the same version, or backup.method plugin." $image) -}}
+{{- end -}}
+{{- $live := dict -}}
+{{- if .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" -}}
+{{- $live = lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "note-pg" | default dict -}}
+{{- end -}}
+{{- $running := dig "spec" "imageName" "" $live -}}
+{{- $from := include "note.postgresMajor" $running -}}
+{{- $to := include "note.postgresMajor" $image -}}
+{{- if and $from $to (ne $from $to) -}}
+{{- $stay := printf "To stay on it, set postgres.imageName to %s." $running -}}
+{{- $read := "See \"Upgrading PostgreSQL\" in the chart's README." -}}
+{{- if lt (int $to) (int $from) -}}
+{{- fail (printf "The database runs PostgreSQL %s and cannot go back to %s. %s" $from $to $stay) -}}
+{{- end -}}
+{{- if ne (.Values.postgres.majorUpgrade | toString) $to -}}
+{{- fail (printf "The database runs PostgreSQL %s and postgres.imageName is PostgreSQL %s. %s To upgrade, set postgres.majorUpgrade to \"%s\". %s" $from $to $stay $to $read) -}}
+{{- end -}}
+{{- if ne (include "note.postgresDebian" $running) (include "note.postgresDebian" $image) -}}
+{{- fail (printf "PostgreSQL cannot be upgraded from %s to %s in one step: the images are on different Debian releases (%s and %s). Move to %s's Debian release on PostgreSQL %s first. %s" $running $image (include "note.postgresDebian" $running) (include "note.postgresDebian" $image) $image $from $read) -}}
+{{- end -}}
+{{- if .Values.backup.enabled -}}
+{{- $archive := dig "spec" "backup" "barmanObjectStore" "serverName" "" $live -}}
+{{- range (dig "spec" "plugins" (list) $live) -}}
+{{- if eq .name "barman-cloud.cloudnative-pg.io" -}}
+{{- $archive = dig "parameters" "serverName" "" . -}}
+{{- end -}}
+{{- end -}}
+{{- if eq ($archive | default "note-pg") (.Values.backup.serverName | default "note-pg") -}}
+{{- fail (printf "Upgrading PostgreSQL to %s needs a new backup.serverName, for example note-pg-%s: under the same name the new database would write over the backups of the old one. %s" $to $to $read) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The major version in a CloudNativePG image's tag, or nothing for an image that does not say. */}}
+{{- define "note.postgresMajor" -}}
+{{- regexFind ":[0-9]+" . | trimPrefix ":" -}}
+{{- end -}}
+
+{{/* The Debian release of a CloudNativePG image. A tag without one is the old kind, built on bullseye. */}}
+{{- define "note.postgresDebian" -}}
+{{- regexFind "bullseye|bookworm|trixie" . | default "bullseye" -}}
+{{- end -}}
+
 {{- define "note.databaseURLEnv" -}}
 - name: DATABASE_URL
   valueFrom:

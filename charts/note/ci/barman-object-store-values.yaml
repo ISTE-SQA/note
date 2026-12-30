@@ -19,6 +19,8 @@ rustfs:
   podAnnotations:
     backup.velero.io/backup-volumes: data
 postgres:
+  # The operator's own barman-cloud runs in the database image, and only the system images have it.
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-system-trixie
   podAnnotations:
     example.org/tier: database
   affinity:

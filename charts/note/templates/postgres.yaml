@@ -1,4 +1,5 @@
 {{- if .Values.postgres.enabled }}
+{{- include "note.checkPostgresImage" . }}
 {{- /*
 PostgreSQL through CloudNativePG. The operator is cluster-wide and installed separately; this chart
 never installs it. ICU collation because full-text search follows the collation, and development
@@ -63,6 +64,9 @@ spec:
   backup:
     retentionPolicy: {{ .Values.backup.retention | quote }}
     barmanObjectStore:
+      {{- with .Values.backup.serverName }}
+      serverName: {{ . | quote }}
+      {{- end }}
       {{- include "note.barmanObjectStore" . | nindent 6 }}
   {{- else if .Values.backup.enabled }}
   # The Barman Cloud plugin owns archive_command. Removed with backup.enabled=false, so Postgres
@@ -72,5 +76,8 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: note-backups
+        {{- with .Values.backup.serverName }}
+        serverName: {{ . | quote }}
+        {{- end }}
   {{- end }}
 {{- end }}

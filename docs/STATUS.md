@@ -10,6 +10,10 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   down. All 43 tables have the same number of rows, 311 btree indexes passed `amcheck` before the second step.
   The images were patched on the `Cluster` with the HelmRelease suspended: a `helm upgrade` between the README's
   steps 3 and 4 may set `note-server` back to one replica, before the indexes are rebuilt.
+- **cluster4 is on RustFS 1.1.0** (!636), from 1.0.7. Rehearsed on a copy of the volume: 8,869 objects the same on
+  both versions, and 1.0.7 still reads them after 1.1.0 has run. On the cluster all 9,552 files are unchanged.
+  Watch its disk writes: rustfs/rustfs#10966 reports an idle 1.1.0 with four volumes writing 115 GB a day. Here
+  it wrote 16 KB in the first minute.
 - **There is still no Postgres backup there**, only Velero's volume copies. The dump taken for the upgrade is
   deleted. The NAS store needs an account for Note first; the chart can also archive to Note's own RustFS.
 - **The first upgrade attempt failed and the next one passed.** Flux applied the new chart before the new
